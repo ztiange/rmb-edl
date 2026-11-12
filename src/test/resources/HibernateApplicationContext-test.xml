@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<beans xmlns="http://www.springframework.org/schema/beans"
+       xmlns:context="http://www.springframework.org/schema/context"
+       xmlns:tx="http://www.springframework.org/schema/tx"
+       xmlns:util="http://www.springframework.org/schema/util"
+       xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+       xsi:schemaLocation="
+         http://www.springframework.org/schema/beans https://www.springframework.org/schema/beans/spring-beans.xsd
+         http://www.springframework.org/schema/context https://www.springframework.org/schema/context/spring-context.xsd
+         http://www.springframework.org/schema/tx https://www.springframework.org/schema/tx/spring-tx.xsd
+         http://www.springframework.org/schema/util https://www.springframework.org/schema/util/spring-util.xsd">
+
+  <context:annotation-config />
+  <util:constant id="currentLoginUserService"
+                 static-field="edu.fudan.langlab.domain.security.ICurrentLoginUserService.NULLIMPL" />
+
+  <bean id="dataSource" class="org.springframework.jdbc.datasource.DriverManagerDataSource">
+    <property name="driverClassName" value="org.hsqldb.jdbcDriver" />
+    <property name="url" value="jdbc:hsqldb:hsql://localhost/testdb" />
+    <property name="username" value="sa" />
+    <property name="password" value="" />
+  </bean>
+
+  <bean id="entityManagerFactory"
+        class="org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean">
+    <property name="dataSource" ref="dataSource" />
+    <property name="persistenceProviderClass" value="org.hibernate.jpa.HibernatePersistenceProvider" />
+    <property name="packagesToScan">
+      <list>
+        <value>edu.fudan.langlab.domain.statemachine.impl</value>
+        <value>rmb.domain.accessctl.impl</value>
+        <value>rmb.domain.organization.impl</value>
+        <value>rmb.domain.expenseaccount.impl</value>
+        <value>rmb.domain.authorder.impl</value>
+        <value>rmb.domain.fundexecution.impl</value>
+        <value>rmb.domain.external.impl</value>
+      </list>
+    </property>
+    <property name="jpaProperties">
+      <props>
+        <prop key="hibernate.hbm2ddl.auto">create-drop</prop>
+        <prop key="hibernate.max_fetch_depth">0</prop>
+        <prop key="jakarta.persistence.validation.mode">none</prop>
+      </props>
+    </property>
+  </bean>
+
+  <bean id="transactionManager" class="org.springframework.orm.jpa.JpaTransactionManager">
+    <property name="entityManagerFactory" ref="entityManagerFactory" />
+  </bean>
+
+  <bean id="objectFactoryTarget" class="edu.fudan.mylang.pf.ObjectFactoryHibernate4Impl"
+        autowire-candidate="false">
+    <property name="entityManagerFactory" ref="entityManagerFactory" />
+  </bean>
+
+  <bean id="objectFactory"
+        class="org.springframework.transaction.interceptor.TransactionProxyFactoryBean">
+    <property name="transactionManager" ref="transactionManager" />
+    <property name="target" ref="objectFactoryTarget" />
+    <property name="transactionAttributes">
+      <props>
+        <prop key="*">PROPAGATION_REQUIRED</prop>
+      </props>
+    </property>
+  </bean>
+
+  <bean id="objectFactoryInjector" class="edu.fudan.mylang.pf.ObjectFactoryInjector" />
+  <bean id="simplePyBuildInjector" class="edu.fudan.mylang.pf.SimplePyBuildInjector" />
+  <bean id="entityDateTimeInjector" class="edu.fudan.mylang.pf.EntityDateTimeInjector" />
+  <bean id="hibernateEventWiring" class="edu.fudan.mylang.pf.HibernateEventWiring" />
+
+  <context:component-scan base-package="edu.fudan.mylang.pf" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.statemachine" />
+  <context:component-scan base-package="rmb.domain.accessctl" />
+  <context:component-scan base-package="rmb.domain.organization" />
+  <context:component-scan base-package="rmb.domain.user_reactor" />
+  <context:component-scan base-package="rmb.domain.expenseaccount" />
+  <context:component-scan base-package="rmb.domain.authorder" />
+  <context:component-scan base-package="rmb.domain.fundexecution" />
+  <context:component-scan base-package="rmb.domain.external" />
+  <tx:annotation-driven transaction-manager="transactionManager" />
+</beans>

@@ -1,0 +1,536 @@
+package rmb.domain.fundexecution {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.authorder.BusinessAffair
+    import rmb.domain.authorder.CashAdvanceAuthorizationOrderDAO
+    import rmb.domain.fundexecution.integration.CashAdvanceFundService
+
+    test-case FundExecutionTest {
+
+        inject cashAdvanceOrderDAO : CashAdvanceAuthorizationOrderDAO
+        inject cashAdvanceFundService : CashAdvanceFundService
+        inject fundArrangementDAO : FundArrangementDAO
+        inject statementImportService : BankStatementImportService
+        inject statementDAO : BankStatementDAO
+        inject confirmationService : FundConfirmationService
+        inject allocationDAO : AllocationDAO
+
+        // UC-13-01 主流程 1–4 / V1：有效流水入库并留批次；重复导入按银行流水号去重。
+        test-op importsAndDeduplicatesStatements() : void {
+            // 1. 准备三行：两笔有效、一行批内重复
+            val row1 := new BankStatementRow
+            row1.setBankRef('B-001')
+            row1.setCounterpartyAccount('6222-0001')
+            row1.setCounterpartyName('张三')
+            val amount1 := new Money
+            amount1.setAmount(new BigDecimal('-1000'))
+            amount1.setCurrency('CNY')
+            row1.setAmount(amount1)
+            row1.setOccurredAt(new Date())
+
+            val row2 := new BankStatementRow
+            row2.setBankRef('B-002')
+            row2.setCounterpartyAccount('COMPANY-001')
+            row2.setCounterpartyName('公司账户')
+            val amount2 := new Money
+            amount2.setAmount(new BigDecimal('200'))
+            amount2.setCurrency('CNY')
+            row2.setAmount(amount2)
+            row2.setOccurredAt(new Date())
+
+            val row3 := new BankStatementRow
+            row3.setBankRef('B-001')
+            row3.setCounterpartyAccount('6222-0001')
+            row3.setCounterpartyName('张三')
+            val amount3 := new Money
+            amount3.setAmount(new BigDecimal('-1000'))
+            amount3.setCurrency('CNY')
+            row3.setAmount(amount3)
+            row3.setOccurredAt(new Date())
+
+            // 2. 导入 → 有效行入库、重复行只计数，批次留痕
+            val importBatch := statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row1, row2, row3))
+            assertEquals(2, importBatch.newCount)
+            assertEquals(1, importBatch.duplicateCount)
+            assertEquals(2, importBatch.statements.size)
+            assertEquals('cmb-20261111.csv', importBatch.fileName)
+            assertEquals('COMPANY-001', importBatch.accountNo)
+            assertEquals('出纳A', importBatch.importedBy)
+
+            // 3. 检查入库流水保留原始金额与对方信息
+            val statement := statementDAO.findByBankRef('B-001')
+            assertNotNull(statement)
+            assertEquals(0, statement.amount.amount.compareTo(new BigDecimal('-1000')))
+            assertEquals('CNY', statement.amount.currency)
+            assertEquals('6222-0001', statement.counterpartyAccount)
+            assertEquals('张三', statement.counterpartyName)
+            assertEquals('COMPANY-001', statement.accountNo)
+
+            // 4. 再次导入同一批 → 全部重复，不新增流水
+            val second := statementImportService.importRows('cmb-20261112.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row1, row2, row3))
+            assertEquals(0, second.newCount)
+            assertEquals(3, second.duplicateCount)
+            assertEquals(0, second.statements.size)
+        }
+
+        // UC-01-01 步骤 6–7：审批后形成付款安排（待办理），出纳声明后转已办理；凭证号可选。
+        test-op arrangesAndDeclaresPayment() : void {
+            // 1. 借款单成立
+            val applicant := new ApplicantRef
+            applicant.setId(1L)
+            applicant.setSource('employee-1')
+            applicant.setName('张三')
+            val affair := new BusinessAffair
+            affair.setPurpose('差旅')
+            val requestAmount := new Money
+            requestAmount.setAmount(new BigDecimal('1000'))
+            requestAmount.setCurrency('CNY')
+            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+
+            // 2. 形成放款安排 → 待办理，来源身份与事由快照定格
+            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0001')
+            assertTrue(arrangement.isPending)
+            assertEquals(FundDirection.payment, arrangement.fundDirection)
+            assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('差旅', arrangement.source.description)
+            assertEquals(authorizationOrder.getId(), arrangement.source.getId())
+            assertEquals('rmb.domain.authorder.CashAdvanceAuthorizationOrder', arrangement.source.getSource())
+            assertEquals(arrangement, fundArrangementDAO.findBySource(authorizationOrder.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder'))
+
+            // 3. 出纳声明已办理（带凭证号）→ 转已办理并进入待确认清单
+            arrangement.declare('出纳A', new Date(), 'V-001')
+            assertTrue(arrangement.isDeclared)
+            assertEquals('出纳A', arrangement.declaredBy)
+            assertEquals('V-001', arrangement.voucherNo)
+            assertNotNull(arrangement.declaredAt)
+            assertTrue(fundArrangementDAO.declaredArrangements.exists[it == arrangement])
+
+            // 4. 退款安排允许省略凭证号
+            val refundAmount := new Money
+            refundAmount.setAmount(new BigDecimal('100'))
+            refundAmount.setCurrency('CNY')
+            val refund := cashAdvanceFundService.arrangeRefund(authorizationOrder, 'COMPANY-001', refundAmount)
+            refund.declare('出纳A', new Date(), null)
+            assertTrue(refund.isDeclared)
+            assertNull(refund.voucherNo)
+        }
+
+        // UC-13-02 主流程 + §7 声明与确认分离：未声明不可确认；声明后 1:1 确认，安排转已匹配并退出待确认清单。
+        test-op confirmsOneToOne() : void {
+            // 1. 准备：1000 元付款安排与一笔等额出账流水
+            val applicant := new ApplicantRef
+            applicant.setId(2L)
+            applicant.setSource('employee-2')
+            applicant.setName('李四')
+            val affair := new BusinessAffair
+            affair.setPurpose('差旅')
+            val requestAmount := new Money
+            requestAmount.setAmount(new BigDecimal('1000'))
+            requestAmount.setCurrency('CNY')
+            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0002')
+
+            val row := new BankStatementRow
+            row.setBankRef('B-101')
+            row.setCounterpartyAccount('6222-0002')
+            row.setCounterpartyName('李四')
+            val statementAmount := new Money
+            statementAmount.setAmount(new BigDecimal('-1000'))
+            statementAmount.setCurrency('CNY')
+            row.setAmount(statementAmount)
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row))
+            val statement := statementDAO.findByBankRef('B-101')
+
+            val allocationAmount := new Money
+            allocationAmount.setAmount(new BigDecimal('1000'))
+            allocationAmount.setCurrency('CNY')
+
+            // 2. 尝试确认未声明安排 → 应被拒绝，安排仍待办理、流水未占用
+            try {
+                confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), newArrayList(allocationAmount), '出纳A', new Date())
+                fail('undeclared arrangement should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement.isPending)
+            assertFalse(allocationDAO.existsForStatement(statement))
+
+            // 3. 出纳声明已办理 → 进入待确认清单
+            arrangement.declare('出纳A', new Date(), 'V-101')
+            assertTrue(arrangement.isDeclared)
+            assertTrue(fundArrangementDAO.declaredArrangements.exists[it == arrangement])
+
+            // 4. 1:1 确认 → 匹配组成立，安排转已匹配、退出待确认清单
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), newArrayList(allocationAmount), '出纳A', new Date())
+            assertEquals(1, matchedGroup.allocations.size)
+            val allocation := matchedGroup.allocations.get(0)
+            assertEquals(0, allocation.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(statement, allocation.statement)
+            assertEquals(arrangement, allocation.arrangement)
+            assertTrue(arrangement.isMatched)
+            assertNotNull(arrangement.matchedAt)
+            assertFalse(fundArrangementDAO.declaredArrangements.exists[it == arrangement])
+            assertTrue(allocationDAO.existsForStatement(statement))
+            assertTrue(allocationDAO.existsForArrangement(arrangement))
+
+            // 5. 流水作为证据未被改写
+            assertEquals(0, statement.amount.amount.compareTo(new BigDecimal('-1000')))
+        }
+
+        // UC-13-02 V1：合并匹配（N:1）——两笔流水合计等于安排金额，整组成立。
+        test-op confirmsMergedPayment() : void {
+            // 1. 准备：1000 元付款安排，两笔出账流水 400 + 600
+            val applicant := new ApplicantRef
+            applicant.setId(3L)
+            applicant.setSource('employee-3')
+            applicant.setName('王五')
+            val affair := new BusinessAffair
+            affair.setPurpose('差旅')
+            val requestAmount := new Money
+            requestAmount.setAmount(new BigDecimal('1000'))
+            requestAmount.setCurrency('CNY')
+            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0003')
+            arrangement.declare('出纳A', new Date(), 'V-201')
+
+            val row1 := new BankStatementRow
+            row1.setBankRef('B-201')
+            row1.setCounterpartyAccount('6222-0003')
+            row1.setCounterpartyName('王五')
+            val amount1 := new Money
+            amount1.setAmount(new BigDecimal('-400'))
+            amount1.setCurrency('CNY')
+            row1.setAmount(amount1)
+            row1.setOccurredAt(new Date())
+
+            val row2 := new BankStatementRow
+            row2.setBankRef('B-202')
+            row2.setCounterpartyAccount('6222-0003')
+            row2.setCounterpartyName('王五')
+            val amount2 := new Money
+            amount2.setAmount(new BigDecimal('-600'))
+            amount2.setCurrency('CNY')
+            row2.setAmount(amount2)
+            row2.setOccurredAt(new Date())
+
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row1, row2))
+            val statement1 := statementDAO.findByBankRef('B-201')
+            val statement2 := statementDAO.findByBankRef('B-202')
+
+            val allocation1 := new Money
+            allocation1.setAmount(new BigDecimal('400'))
+            allocation1.setCurrency('CNY')
+            val allocation2 := new Money
+            allocation2.setAmount(new BigDecimal('600'))
+            allocation2.setCurrency('CNY')
+
+            // 2. 合并确认 → 一笔安排对应两条分配，安排转已匹配
+            val matchedGroup := confirmationService.confirm(newArrayList(statement1, statement2), newArrayList(arrangement), newArrayList(allocation1, allocation2), '出纳A', new Date())
+            assertEquals(2, matchedGroup.allocations.size)
+            assertTrue(arrangement.isMatched)
+            assertTrue(allocationDAO.existsForStatement(statement1))
+            assertTrue(allocationDAO.existsForStatement(statement2))
+            assertTrue(allocationDAO.existsForArrangement(arrangement))
+        }
+
+        // UC-13-02 V2：拆分匹配（1:N）——一笔退款流水按 400/600 分给两笔安排，分配合计＝流水全额。
+        test-op confirmsSplitRefund() : void {
+            // 1. 准备：两笔退款安排 400 / 600，一笔等额入账流水 1000
+            val applicant1 := new ApplicantRef
+            applicant1.setId(4L)
+            applicant1.setSource('employee-4')
+            applicant1.setName('赵六')
+            val affair1 := new BusinessAffair
+            affair1.setPurpose('差旅')
+            val request1 := new Money
+            request1.setAmount(new BigDecimal('400'))
+            request1.setCurrency('CNY')
+            val authorizationOrder1 := cashAdvanceOrderDAO.^create(applicant1, affair1, request1, '差旅', 'CC-001', '6222-0004')
+            val refund1 := cashAdvanceFundService.arrangeRefund(authorizationOrder1, 'COMPANY-001', request1)
+            refund1.declare('出纳A', new Date(), null)
+
+            val applicant2 := new ApplicantRef
+            applicant2.setId(5L)
+            applicant2.setSource('employee-5')
+            applicant2.setName('钱七')
+            val affair2 := new BusinessAffair
+            affair2.setPurpose('差旅')
+            val request2 := new Money
+            request2.setAmount(new BigDecimal('600'))
+            request2.setCurrency('CNY')
+            val authorizationOrder2 := cashAdvanceOrderDAO.^create(applicant2, affair2, request2, '差旅', 'CC-001', '6222-0005')
+            val refund2 := cashAdvanceFundService.arrangeRefund(authorizationOrder2, 'COMPANY-001', request2)
+            refund2.declare('出纳A', new Date(), null)
+
+            val row := new BankStatementRow
+            row.setBankRef('B-301')
+            row.setCounterpartyAccount('COMPANY-001')
+            row.setCounterpartyName('公司账户')
+            val statementAmount := new Money
+            statementAmount.setAmount(new BigDecimal('1000'))
+            statementAmount.setCurrency('CNY')
+            row.setAmount(statementAmount)
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row))
+            val statement := statementDAO.findByBankRef('B-301')
+
+            val allocation1 := new Money
+            allocation1.setAmount(new BigDecimal('400'))
+            allocation1.setCurrency('CNY')
+            val allocation2 := new Money
+            allocation2.setAmount(new BigDecimal('600'))
+            allocation2.setCurrency('CNY')
+
+            // 2. 拆分确认 → 一笔流水对应两条分配，两笔安排均转已匹配
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(refund1, refund2), newArrayList(allocation1, allocation2), '出纳A', new Date())
+            assertEquals(2, matchedGroup.allocations.size)
+            assertTrue(refund1.isMatched)
+            assertTrue(refund2.isMatched)
+            assertTrue(allocationDAO.existsForStatement(statement))
+            assertTrue(allocationDAO.existsForArrangement(refund1))
+            assertTrue(allocationDAO.existsForArrangement(refund2))
+        }
+
+        // UC-13-02 V5 + §7 同币种 / 同方向：金额、方向、币种任一不符都不得建立匹配。
+        test-op rejectsAmountDirectionCurrencyMismatch() : void {
+            // 1. 金额不符：安排 1000，流水 900 全额分配 → 分配合计≠安排金额，应被拒绝
+            val applicant := new ApplicantRef
+            applicant.setId(6L)
+            applicant.setSource('employee-6')
+            applicant.setName('孙八')
+            val affair := new BusinessAffair
+            affair.setPurpose('差旅')
+            val requestAmount := new Money
+            requestAmount.setAmount(new BigDecimal('1000'))
+            requestAmount.setCurrency('CNY')
+            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0006')
+            arrangement.declare('出纳A', new Date(), null)
+
+            val shortRow := new BankStatementRow
+            shortRow.setBankRef('B-401')
+            shortRow.setCounterpartyAccount('6222-0006')
+            shortRow.setCounterpartyName('孙八')
+            val shortAmount := new Money
+            shortAmount.setAmount(new BigDecimal('-900'))
+            shortAmount.setCurrency('CNY')
+            shortRow.setAmount(shortAmount)
+            shortRow.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(shortRow))
+            val shortStatement := statementDAO.findByBankRef('B-401')
+
+            val shortAllocation := new Money
+            shortAllocation.setAmount(new BigDecimal('900'))
+            shortAllocation.setCurrency('CNY')
+            try {
+                confirmationService.confirm(newArrayList(shortStatement), newArrayList(arrangement), newArrayList(shortAllocation), '出纳A', new Date())
+                fail('amount mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement.isDeclared)
+            assertFalse(allocationDAO.existsForStatement(shortStatement))
+
+            // 2. 方向不符：退款安排 1000 + 付款流水 -1000 → 应被拒绝
+            val refundOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val refundArrangement := cashAdvanceFundService.arrangeRefund(refundOrder, 'COMPANY-001', requestAmount)
+            refundArrangement.declare('出纳A', new Date(), null)
+
+            val paymentRow := new BankStatementRow
+            paymentRow.setBankRef('B-402')
+            paymentRow.setCounterpartyAccount('6222-0006')
+            paymentRow.setCounterpartyName('孙八')
+            val paymentAmount := new Money
+            paymentAmount.setAmount(new BigDecimal('-1000'))
+            paymentAmount.setCurrency('CNY')
+            paymentRow.setAmount(paymentAmount)
+            paymentRow.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(paymentRow))
+            val paymentStatement := statementDAO.findByBankRef('B-402')
+
+            val paymentAllocation := new Money
+            paymentAllocation.setAmount(new BigDecimal('1000'))
+            paymentAllocation.setCurrency('CNY')
+            try {
+                confirmationService.confirm(newArrayList(paymentStatement), newArrayList(refundArrangement), newArrayList(paymentAllocation), '出纳A', new Date())
+                fail('direction mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(refundArrangement.isDeclared)
+            assertFalse(allocationDAO.existsForStatement(paymentStatement))
+
+            // 3. 币种不符：CNY 安排 + USD 流水 → 应被拒绝
+            val currencyOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val currencyArrangement := cashAdvanceFundService.arrangePayment(currencyOrder, '6222-0006')
+            currencyArrangement.declare('出纳A', new Date(), null)
+
+            val usdRow := new BankStatementRow
+            usdRow.setBankRef('B-403')
+            usdRow.setCounterpartyAccount('6222-0006')
+            usdRow.setCounterpartyName('孙八')
+            val usdAmount := new Money
+            usdAmount.setAmount(new BigDecimal('-1000'))
+            usdAmount.setCurrency('USD')
+            usdRow.setAmount(usdAmount)
+            usdRow.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(usdRow))
+            val usdStatement := statementDAO.findByBankRef('B-403')
+
+            val cnyAllocation := new Money
+            cnyAllocation.setAmount(new BigDecimal('1000'))
+            cnyAllocation.setCurrency('CNY')
+            try {
+                confirmationService.confirm(newArrayList(usdStatement), newArrayList(currencyArrangement), newArrayList(cnyAllocation), '出纳A', new Date())
+                fail('currency mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(currencyArrangement.isDeclared)
+            assertFalse(allocationDAO.existsForStatement(usdStatement))
+        }
+
+        // UC-13-02 V6：两侧均大于 1 的 N:M 组合直接拒绝，不产生任何匹配与占用。
+        test-op rejectsManyToMany() : void {
+            // 1. 准备：两笔付款安排 500，两笔出账流水 500
+            val applicant := new ApplicantRef
+            applicant.setId(7L)
+            applicant.setSource('employee-7')
+            applicant.setName('周九')
+            val affair := new BusinessAffair
+            affair.setPurpose('差旅')
+            val requestAmount := new Money
+            requestAmount.setAmount(new BigDecimal('500'))
+            requestAmount.setCurrency('CNY')
+            val authorizationOrder1 := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val arrangement1 := cashAdvanceFundService.arrangePayment(authorizationOrder1, '6222-0007')
+            arrangement1.declare('出纳A', new Date(), null)
+            val authorizationOrder2 := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val arrangement2 := cashAdvanceFundService.arrangePayment(authorizationOrder2, '6222-0007')
+            arrangement2.declare('出纳A', new Date(), null)
+
+            val row1 := new BankStatementRow
+            row1.setBankRef('B-501')
+            row1.setCounterpartyAccount('6222-0007')
+            row1.setCounterpartyName('周九')
+            val amount1 := new Money
+            amount1.setAmount(new BigDecimal('-500'))
+            amount1.setCurrency('CNY')
+            row1.setAmount(amount1)
+            row1.setOccurredAt(new Date())
+
+            val row2 := new BankStatementRow
+            row2.setBankRef('B-502')
+            row2.setCounterpartyAccount('6222-0007')
+            row2.setCounterpartyName('周九')
+            val amount2 := new Money
+            amount2.setAmount(new BigDecimal('-500'))
+            amount2.setCurrency('CNY')
+            row2.setAmount(amount2)
+            row2.setOccurredAt(new Date())
+
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row1, row2))
+            val statement1 := statementDAO.findByBankRef('B-501')
+            val statement2 := statementDAO.findByBankRef('B-502')
+
+            val allocation1 := new Money
+            allocation1.setAmount(new BigDecimal('500'))
+            allocation1.setCurrency('CNY')
+            val allocation2 := new Money
+            allocation2.setAmount(new BigDecimal('500'))
+            allocation2.setCurrency('CNY')
+            val allocation3 := new Money
+            allocation3.setAmount(new BigDecimal('500'))
+            allocation3.setCurrency('CNY')
+            val allocation4 := new Money
+            allocation4.setAmount(new BigDecimal('500'))
+            allocation4.setCurrency('CNY')
+
+            // 2. 尝试 2×2 组合 → 应被拒绝，两笔安排仍待确认、流水未占用
+            try {
+                confirmationService.confirm(newArrayList(statement1, statement2), newArrayList(arrangement1, arrangement2), newArrayList(allocation1, allocation2, allocation3, allocation4), '出纳A', new Date())
+                fail('N:M should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement1.isDeclared)
+            assertTrue(arrangement2.isDeclared)
+            assertFalse(allocationDAO.existsForStatement(statement1))
+            assertFalse(allocationDAO.existsForStatement(statement2))
+            assertFalse(allocationDAO.existsForArrangement(arrangement1))
+            assertFalse(allocationDAO.existsForArrangement(arrangement2))
+        }
+
+        // UC-13-02 §7 主体唯一：一笔流水、一笔安排至多属于一个匹配组。
+        test-op enforcesSubjectUniqueness() : void {
+            // 1. 准备并完成一笔 1:1 匹配
+            val applicant := new ApplicantRef
+            applicant.setId(8L)
+            applicant.setSource('employee-8')
+            applicant.setName('吴十')
+            val affair := new BusinessAffair
+            affair.setPurpose('差旅')
+            val requestAmount := new Money
+            requestAmount.setAmount(new BigDecimal('1000'))
+            requestAmount.setCurrency('CNY')
+            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0008')
+            arrangement.declare('出纳A', new Date(), null)
+
+            val row := new BankStatementRow
+            row.setBankRef('B-601')
+            row.setCounterpartyAccount('6222-0008')
+            row.setCounterpartyName('吴十')
+            val statementAmount := new Money
+            statementAmount.setAmount(new BigDecimal('-1000'))
+            statementAmount.setCurrency('CNY')
+            row.setAmount(statementAmount)
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row))
+            val statement := statementDAO.findByBankRef('B-601')
+
+            val allocationAmount := new Money
+            allocationAmount.setAmount(new BigDecimal('1000'))
+            allocationAmount.setCurrency('CNY')
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), newArrayList(allocationAmount), '出纳A', new Date())
+            assertTrue(arrangement.isMatched)
+
+            // 2. 用同一笔流水确认另一笔安排 → 应被拒绝（流水已占用）
+            val otherOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val otherArrangement := cashAdvanceFundService.arrangePayment(otherOrder, '6222-0008')
+            otherArrangement.declare('出纳A', new Date(), null)
+            val otherAllocation := new Money
+            otherAllocation.setAmount(new BigDecimal('1000'))
+            otherAllocation.setCurrency('CNY')
+            try {
+                confirmationService.confirm(newArrayList(statement), newArrayList(otherArrangement), newArrayList(otherAllocation), '出纳A', new Date())
+                fail('statement already matched should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(otherArrangement.isDeclared)
+            assertFalse(allocationDAO.existsForArrangement(otherArrangement))
+
+            // 3. 用另一笔流水确认已匹配安排 → 应被拒绝（安排已占用）
+            val secondRow := new BankStatementRow
+            secondRow.setBankRef('B-602')
+            secondRow.setCounterpartyAccount('6222-0008')
+            secondRow.setCounterpartyName('吴十')
+            val secondAmount := new Money
+            secondAmount.setAmount(new BigDecimal('-1000'))
+            secondAmount.setCurrency('CNY')
+            secondRow.setAmount(secondAmount)
+            secondRow.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(secondRow))
+            val secondStatement := statementDAO.findByBankRef('B-602')
+
+            val secondAllocation := new Money
+            secondAllocation.setAmount(new BigDecimal('1000'))
+            secondAllocation.setCurrency('CNY')
+            try {
+                confirmationService.confirm(newArrayList(secondStatement), newArrayList(arrangement), newArrayList(secondAllocation), '出纳A', new Date())
+                fail('arrangement already matched should be rejected')
+            } catch (e : Exception) {
+            }
+            assertFalse(allocationDAO.existsForStatement(secondStatement))
+        }
+    }
+}

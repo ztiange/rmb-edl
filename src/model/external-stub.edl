@@ -1,0 +1,188 @@
+package rmb.domain.external {
+
+    import java.math.BigDecimal
+    import java.util.Collection
+    import rmb.domain.Money
+    import rmb.domain.authorder.port.EmployeeProfilePort
+    import rmb.domain.authorder.port.QuotaPolicyPort
+    import rmb.domain.authorder.port.QuotaLimits
+    import rmb.domain.authorder.port.BudgetPort
+    import rmb.domain.authorder.port.OutstandingLoanPort
+    import rmb.domain.authorder.port.OutstandingUsage
+    import rmb.domain.expenseaccount.ReimbursementAccountDAO
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 外部系统桩：组织主数据、费控政策、预算系统本期都以端口接入，桩只是端口的一个实现。
+    // 桩数据落在实体里（service 是无状态单例），测试通过 DAO 播种后即可验证门禁与失败分支。
+    // 正式集成时替换实现，本文件的实体与 DAO 随之退役。
+
+    entity EmployeeProfileFixture {
+        readonly required employeeId : String
+        readonly required payeeAccount : String
+    }
+
+    // 本人可选的费用归属候选：一个工号多行，员工在申请材料中选定其一。
+    entity EmployeeCostCenterFixture {
+        readonly required employeeId : String
+        readonly required costCenter : String
+    }
+
+    entity QuotaRuleFixture {
+        readonly required employeeId : String
+        readonly required currency : String
+        readonly required singleLimit : Money
+        readonly required outstandingCountLimit : Integer
+        readonly required outstandingAmountLimit : Money
+    }
+
+    entity BudgetFixture {
+        readonly required costCenter : String
+        readonly required currency : String
+        required available : Money
+    }
+
+    // 桩侧的占用台账：释放要凭占用凭证号找回归属、币种与金额。
+    entity BudgetOccupancyFixture {
+        readonly required occupancyRef : String
+        readonly required costCenter : String
+        readonly required currency : String
+        readonly required amount : Money
+        released : Boolean := false
+    }
+
+    entity-dao EmployeeProfileFixtureDAO for EmployeeProfileFixture {
+        op ^create(employeeId : String, payeeAccount : String) : EmployeeProfileFixture {
+            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
+            Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号不能为空')
+            create EmployeeProfileFixture(employeeId, payeeAccount)
+        }
+
+        op findByEmployeeId(employeeId : String) : EmployeeProfileFixture {
+            #[from EmployeeProfileFixture as p where p.employeeId = {employeeId}].uniqueResult
+        }
+    }
+
+    entity-dao EmployeeCostCenterFixtureDAO for EmployeeCostCenterFixture {
+        op ^create(employeeId : String, costCenter : String) : EmployeeCostCenterFixture {
+            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            create EmployeeCostCenterFixture(employeeId, costCenter)
+        }
+
+        op costCentersOf(employeeId : String) : Collection<String> {
+            val result = new java.util.ArrayList<String>()
+            for (c : #[from EmployeeCostCenterFixture as c where c.employeeId = {employeeId}].list) {
+                result.add(c.costCenter)
+            }
+            result
+        }
+    }
+
+    entity-dao QuotaRuleFixtureDAO for QuotaRuleFixture {
+        op ^create(employeeId : String, currency : String, singleLimit : Money, outstandingCountLimit : Integer, outstandingAmountLimit : Money) : QuotaRuleFixture {
+            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
+            Assert(currency !== null && currency.trim.length > 0, '币种不能为空')
+            Assert(singleLimit !== null && singleLimit.amount.signum() > 0, '单笔上限必须为正')
+            Assert(outstandingCountLimit !== null && outstandingCountLimit >= 0, '未核销笔数上限不能为负')
+            Assert(outstandingAmountLimit !== null && outstandingAmountLimit.amount.signum() >= 0, '未核销金额上限不能为负')
+            create QuotaRuleFixture(employeeId, currency, singleLimit, outstandingCountLimit, outstandingAmountLimit)
+        }
+
+        op ruleFor(employeeId : String, currency : String) : QuotaRuleFixture {
+            #[from QuotaRuleFixture as q where q.employeeId = {employeeId}].list.findFirst[it.currency == currency]
+        }
+    }
+
+    entity-dao BudgetFixtureDAO for BudgetFixture {
+        op ^create(costCenter : String, currency : String, available : Money) : BudgetFixture {
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(currency !== null && currency.trim.length > 0, '币种不能为空')
+            Assert(available !== null && available.amount.signum() >= 0, '可用预算不能为负')
+            create BudgetFixture(costCenter, currency, available)
+        }
+
+        op budgetFor(costCenter : String, currency : String) : BudgetFixture {
+            #[from BudgetFixture as b where b.costCenter = {costCenter}].list.findFirst[it.currency == currency]
+        }
+    }
+
+    entity-dao BudgetOccupancyFixtureDAO for BudgetOccupancyFixture {
+        op ^create(occupancyRef : String, costCenter : String, currency : String, amount : Money) : BudgetOccupancyFixture {
+            Assert(occupancyRef !== null && occupancyRef.trim.length > 0, '占用凭证号不能为空')
+            Assert(amount !== null && amount.amount.signum() > 0, '占用金额必须为正')
+            create BudgetOccupancyFixture(occupancyRef, costCenter, currency, amount)
+        }
+
+        op findByRef(occupancyRef : String) : BudgetOccupancyFixture {
+            #[from BudgetOccupancyFixture as o where o.occupancyRef = {occupancyRef}].uniqueResult
+        }
+    }
+
+    service StubEmployeeProfile implements EmployeeProfilePort {
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+
+        op costCentersOf(employeeId : String) : Collection<String> {
+            costCenterDAO.costCentersOf(employeeId)
+        }
+
+        op payeeAccountOf(employeeId : String) : String {
+            profileDAO.findByEmployeeId(employeeId)?.payeeAccount
+        }
+    }
+
+    service StubQuotaPolicy implements QuotaPolicyPort {
+        inject quotaDAO : QuotaRuleFixtureDAO
+
+        op limitsOf(employeeId : String, currency : String) : QuotaLimits {
+            val rule := quotaDAO.ruleFor(employeeId, currency)
+            Assert(rule !== null, '未配置该币种的额度规则')
+            new QuotaLimits(rule.singleLimit.amount, rule.outstandingCountLimit, rule.outstandingAmountLimit.amount)
+        }
+    }
+
+    service StubBudgetSystem implements BudgetPort {
+        inject budgetDAO : BudgetFixtureDAO
+        inject occupancyDAO : BudgetOccupancyFixtureDAO
+
+        op occupy(costCenter : String, currency : String, amount : BigDecimal, requestKey : String) : String {
+            val budget := budgetDAO.budgetFor(costCenter, currency)
+            Assert(budget !== null, '未配置该归属与币种的预算')
+            Assert(budget.available.amount.compareTo(amount) >= 0, '同币种部门可用预算不足')
+            Assert(occupancyDAO.findByRef(requestKey) === null, '预算占用凭证号已存在')
+
+            budget.available.amount := budget.available.amount.subtract(amount)
+            val occupied := new Money
+            occupied.amount := amount
+            occupied.currency := currency
+            occupancyDAO.^create(requestKey, costCenter, currency, occupied)
+            requestKey
+        }
+
+        op release(occupancyRef : String) : void {
+            val occupancy := occupancyDAO.findByRef(occupancyRef)
+            Assert(occupancy !== null, '预算占用记录不存在')
+            Assert(!occupancy.released, '预算占用已释放')
+
+            val budget := budgetDAO.budgetFor(occupancy.costCenter, occupancy.currency)
+            Assert(budget !== null, '预算不存在')
+            budget.available.amount := budget.available.amount.add(occupancy.amount.amount)
+            occupancy.released := true
+        }
+    }
+
+    // 未核销借款用量桩：跨费用账户边界经契约提供本人未结清借款的笔数与金额合计。
+    service StubOutstandingLoan implements OutstandingLoanPort {
+        inject accountDAO : ReimbursementAccountDAO
+
+        op outstandingUsageOf(applicantId : Long, source : String, currency : String) : OutstandingUsage {
+            val outstanding := accountDAO.accountsOfApplicant(applicantId, source)
+                .filter[it.isOpen && it.balance.currency == currency && it.balance.amount.signum() > 0]
+            var BigDecimal total = BigDecimal.ZERO
+            for (account : outstanding) {
+                total = total.add(account.balance.amount)
+            }
+            new OutstandingUsage(outstanding.size, total)
+        }
+    }
+}

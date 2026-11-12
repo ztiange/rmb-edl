@@ -1,0 +1,4 @@
+{
+  "startStateMachineInSuperTypeOnCreation": true,
+  "persistenceApi": "jakarta"
+}

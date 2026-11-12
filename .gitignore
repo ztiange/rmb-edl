@@ -1,0 +1,7 @@
+/target/
+/src/main/edl-gen/
+/.metadata/
+.DS_Store
+/testdb.log
+/testdb.properties
+/testdb.script

@@ -1,0 +1,233 @@
+package rmb.domain.authorder {
+
+    // 费用授权（UC-01-01）：借款申请 → 审批 → 借款单成立 → 放款事实登记。
+    // 额度规则、费用归属与收款账号、预算占用、未核销用量都经端口取自外部；
+    // 受理（校验+占用+冻结）与驳回（释放占用）的不变量由申请实体自身保证，跨聚合编排见 integration。
+    import java.util.Date
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.Money
+    import rmb.domain.authorder.port.BudgetPort
+    import rmb.domain.authorder.port.EmployeeProfilePort
+    import rmb.domain.authorder.port.QuotaPolicyPort
+    import rmb.domain.authorder.port.OutstandingLoanPort
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    datatype BusinessAffair {
+        purpose : String
+        periodStart : Date
+        periodEnd: Date
+    }
+
+    // 申请材料：公务事由（含起止时间）、消费场景、费用归属、金额币种。
+    // 费用归属由员工选定，可选范围由主数据端口提供，受理时校验选定值在候选内。
+    // 收款账号不由员工填写，提交时向主数据端口取并定格。
+    // 消费场景值域待费控政策模块裁决，本期用字符串承载。
+    datatype ApplicationMaterial {
+        affair : BusinessAffair
+        expenseType : String
+        costCenter : String
+        amount : Money
+    }
+
+    // 借款申请：提交即冻结材料并占用预算；批准成立借款单（终态），驳回退回可修改后按新轮次重提。
+    // 一申请一借款单由「批准是终态」保证，重复批准进不来。
+    entity CashAdvanceApplication {
+
+        readonly required applicant : ApplicantRef
+        required material : ApplicationMaterial
+
+        // 轮次：驳回后修改重提递增，占用与结论都按当前轮次登记。
+        roundNo : Integer := 1
+
+        // 提交时定格的事实（费用归属随材料一起冻结，不另设字段）
+        payeeAccount : String
+        budgetOccupancyRef : String
+        submittedAt : Date
+
+        approvedBy : String
+        approvedAt : Date
+
+        rejectedBy : String
+        rejectedAt : Date
+        rejectReason : String
+
+        abandonedBy : String
+        abandonedAt : Date
+        abandonReason : String
+
+        loanNote : CashAdvanceAuthorizationOrder
+
+        // 受理与驳回不变量所需的端口：主数据、额度、未核销用量、预算占用。
+        inject profilePort : EmployeeProfilePort
+        inject quotaPort : QuotaPolicyPort
+        inject outstandingPort : OutstandingLoanPort
+        inject budgetPort : BudgetPort
+
+        domain-behavior Lifecycle {
+            state draft "草稿"
+            state submitted "已提交"
+            state approved "已批准"
+            state rejected "已驳回"
+            state abandoned "已作废"
+
+            signal replaceMaterial
+            signal submit
+            signal abandon
+            signal approve
+            signal reject
+            signal revise
+
+            start() {
+                next state draft
+            }
+
+            on draft {
+                // V1：提交前整体替换已保存材料，不产生新轮次
+                input replaceMaterial(newMaterial : ApplicationMaterial) {
+                    Assert(newMaterial !== null, '申请材料不能为空')
+                    this.material := newMaterial
+                    next state -
+                }
+
+                // 步骤 3 受理：解析申请人身份 → 候选归属校验 → 收款账号定格 → 额度与未核销（含本笔）校验 → 预算占用 → 冻结材料。
+                // 申请人身份由实体自身从 applicant 契约解析，不依赖外部传入工号。
+                // 任一步失败抛异常，本轮提交不生效、材料不冻结、占用不残留（V5）。不变量由实体自身保证。
+                input submit(submittedAt : Date) {
+                    Assert(submittedAt !== null, '提交时间不能为空')
+                    val employee := ref-resolve this.applicant
+                    Assert(employee !== null, '申请人员工档案不存在')
+                    val employeeId := employee.employeeId
+                    Assert(employeeId !== null && employeeId.trim.length > 0, '申请人工号不能为空')
+
+                    val amount := this.material.amount
+                    val currency := amount.currency
+                    val costCenter := this.material.costCenter
+
+                    // 费用归属由员工选定，须在本人候选内；收款账号按工号取事实并定格（前置条件 1）
+                    val candidates := profilePort.costCentersOf(employeeId)
+                    Assert(candidates !== null && candidates.contains(costCenter), '费用归属不在本人可选范围内，不能提交')
+                    val payeeAccount := profilePort.payeeAccountOf(employeeId)
+                    Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号缺失，不能提交')
+
+                    // 额度校验：同币种比较不换算；未核销笔数与金额都含本笔
+                    val limits := quotaPort.limitsOf(employeeId, currency)
+                    Assert(limits !== null, '额度规则缺失，不能提交')
+                    Assert(amount.amount.compareTo(limits.singleLimit) <= 0, '申请金额超过单笔额度上限')
+                    val usage := outstandingPort.outstandingUsageOf(this.applicant.getId(), this.applicant.getSource(), currency)
+                    Assert(usage.outstandingCount + 1 <= limits.outstandingCountLimit, '未核销借款笔数超过上限')
+                    Assert(usage.amount.add(amount.amount).compareTo(limits.outstandingAmountLimit) <= 0, '未核销借款金额超过上限')
+
+                    // 预算占用：失败即抛异常，本轮提交不生效
+                    val requestKey := String.valueOf(this.getId()) + '-' + this.roundNo
+                    val occupancyRef := budgetPort.occupy(costCenter, currency, amount.amount, requestKey)
+
+                    this.payeeAccount := payeeAccount
+                    this.budgetOccupancyRef := occupancyRef
+                    this.submittedAt := submittedAt
+                    next state submitted
+                }
+
+                // V2：作废草稿，留痕后不可再提交，另起新申请
+                input abandon(abandonedBy : String, abandonedAt : Date, reason : String) {
+                    Assert(abandonedBy !== null && abandonedBy.trim.length > 0, '作废人不能为空')
+                    Assert(abandonedAt !== null, '作废时间不能为空')
+                    this.abandonedBy := abandonedBy
+                    this.abandonedAt := abandonedAt
+                    this.abandonReason := reason
+                    next state abandoned
+                }
+            }
+
+            on submitted {
+                // 步骤 4–5：只登记审批结论，借款单由批准事件监听器按批准材料成立（见 integration）
+                input approve(approvedBy : String, approvedAt : Date) {
+                    Assert(approvedBy !== null && approvedBy.trim.length > 0, '审批人不能为空')
+                    Assert(approvedAt !== null, '批准时间不能为空')
+                    this.approvedBy := approvedBy
+                    this.approvedAt := approvedAt
+                    next state approved
+                }
+
+                // V3：驳回退回可修改状态，本轮预算占用由实体自身释放（不变量随迁移成立）
+                input reject(rejectedBy : String, rejectedAt : Date, reason : String) {
+                    Assert(rejectedBy !== null && rejectedBy.trim.length > 0, '审批人不能为空')
+                    Assert(rejectedAt !== null, '驳回时间不能为空')
+                    this.rejectedBy := rejectedBy
+                    this.rejectedAt := rejectedAt
+                    this.rejectReason := reason
+                    budgetPort.release(this.budgetOccupancyRef)
+                    next state rejected
+                }
+            }
+
+            on rejected {
+                // V3：修改材料回到草稿，重新提交走新轮次占用与新结论
+                input revise(newMaterial : ApplicationMaterial) {
+                    Assert(newMaterial !== null, '申请材料不能为空')
+                    this.material := newMaterial
+                    this.roundNo := this.roundNo + 1
+                    next state draft
+                }
+            }
+        }
+    }
+
+    // 借款单：批准即成立，事由 / 归属 / 金额 / 收款账号按批准材料定格；
+    // 放款事实登记后转已放款。放款安排由借款单成立自动形成，出纳只承接不创建。
+    entity CashAdvanceAuthorizationOrder {
+        required applicant : ApplicantRef
+        required affair : BusinessAffair
+        required requestAmount : Money
+        required expenseType : String
+        required costCenter : String
+        required payeeAccount : String
+
+        disbursedAt : Date
+
+        domain-behavior Lifecycle {
+            state issued "已成立"
+            state disbursed "已放款"
+
+            signal markDisbursed
+
+            start() {
+                next state issued
+            }
+
+            on issued {
+                // 步骤 9：欠款登记完成后标记已放款；已放款是终态，重复登记进不来
+                input markDisbursed(disbursedAt : Date) {
+                    Assert(disbursedAt !== null, '放款时间不能为空')
+                    this.disbursedAt := disbursedAt
+                    next state disbursed
+                }
+            }
+        }
+    }
+
+    entity-dao CashAdvanceApplicationDAO for CashAdvanceApplication {
+
+        // 步骤 1：保存即必填齐全，不支持部分暂存
+        op ^create(applicant : ApplicantRef, material : ApplicationMaterial) : CashAdvanceApplication {
+            Assert(applicant !== null, '申请人不能为空')
+            Assert(material !== null, '申请材料不能为空')
+            Assert(material.affair !== null && material.affair.purpose !== null && material.affair.purpose.trim.length > 0, '公务事由不能为空')
+            Assert(material.expenseType !== null && material.expenseType.trim.length > 0, '消费场景不能为空')
+            Assert(material.costCenter !== null && material.costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(material.amount !== null && material.amount.amount.signum() > 0, '申请金额必须为正')
+            create CashAdvanceApplication(applicant, material)
+        }
+    }
+
+    entity-dao CashAdvanceAuthorizationOrderDAO for CashAdvanceAuthorizationOrder {
+        op ^create(applicant : ApplicantRef, affair : BusinessAffair, requestAmount : Money, expenseType : String, costCenter : String, payeeAccount : String) : CashAdvanceAuthorizationOrder {
+            Assert(applicant !== null, '申请人不能为空')
+            Assert(affair !== null, '出差事由不能为空')
+            Assert(requestAmount !== null && requestAmount.amount.signum() > 0, '申请金额必须为正')
+            Assert(expenseType !== null && expenseType.trim.length > 0, '消费场景不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号不能为空')
+            create CashAdvanceAuthorizationOrder(applicant, affair, requestAmount, expenseType, costCenter, payeeAccount)
+        }
+    }
+}

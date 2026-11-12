@@ -1,0 +1,299 @@
+package rmb.domain.accessctl {
+
+    import static com.uniquesoft.uidl.validation.Validates.*
+    import rmb.domain.accessctl.PasswordPolicy
+
+    // 访问控制：用户账号 + 角色 / 资源 / 动作 / 授权。
+    // 用户与 RBAC 主体在同一包内：User 既是账号也是授权主体，
+    // UserRole / RolePermission 直接引用同包类型，无需跨包 import。
+
+    entity User {
+        readonly required userId : String
+        displayName : String
+        passwd : String
+        readonly enabled : Boolean := true
+
+        domain-behavior Status {
+            state passwordChangeRequired "密码待修改"
+            state active "正常"
+            state inactive "禁用"
+
+            signal changePasswd
+            signal resetPassword // 管理员重置密码
+            signal activate
+            signal deactivate
+
+            start() {
+                next state passwordChangeRequired
+            }
+
+            on passwordChangeRequired, active {
+                input changePasswd(passwdHash : String) {
+                    passwd := passwdHash
+                    next state active
+                }
+
+                // 管理员重置不验旧；覆盖未首改场景——随机初始密码无人知晓，重置是必经入口
+                input resetPassword(passwdHash : String) {
+                    passwd := passwdHash
+                    next state passwordChangeRequired
+                }
+
+                // 允许在从未登录（仍未改初始密码）时直接停用：员工离职不必等首次登录
+                input deactivate() {
+                    enabled := false
+                    next state inactive
+                }
+            }
+
+            on inactive {
+                input activate() {
+                    enabled := true
+                    next state active
+                }
+            }
+        }
+    }
+
+    entity Role {
+        required code : String
+        name : String
+        description : String
+        readonly enabled : Boolean := true
+        part permissionAssignments : RolePermission[*] opposite role
+
+        domain-behavior Status {
+            state active
+            state disabled
+
+            signal enable
+            signal disable
+
+            start() {
+                next state active
+            }
+
+            on active {
+                input disable() {
+                    enabled := false
+                    next state disabled
+                }
+            }
+
+            on disabled {
+                input enable() {
+                    enabled := true
+                    next state active
+                }
+            }
+        }
+    }
+
+    entity Resource {
+        required code : String
+        name : String
+        description : String
+        part actions : Action[*] opposite resource
+
+        domain-behavior Status {
+            state active
+
+            signal createAction
+            signal updateAction
+            signal deleteAction
+
+            start() {
+                next state active
+            }
+
+            on active {
+
+                input createAction(code : String, name : String, description : String) : Action {
+                    Assert(!actions.exists[it.code == code], 'Action code already exists in this resource')
+                    createAndAddtoActions(code)=>[
+                        it.name := name
+                        it.description := description
+                    ]
+                }
+
+                input updateAction(selectedAction : Action, code : String, name : String, description : String) : Action {
+                    Assert(selectedAction.resource == this, 'Action does not belong to this resource')
+                    selectedAction.code := code
+                    selectedAction.name := name
+                    selectedAction.description := description
+                    selectedAction
+                }
+
+                input deleteAction(selectedAction : Action) {
+                    Assert(selectedAction.resource == this, 'Action does not belong to this resource')
+                    #[from RolePermission as rp where rp.^action = {selectedAction}].list.forEach[
+                        delete it
+                    ]
+                    removeFromActions(selectedAction)
+                    delete selectedAction
+                }
+            }
+
+        }
+    }
+
+    entity Action {
+        belongs to resource : Resource
+        required code : String
+        name : String
+        description : String
+    }
+
+    entity UserRole {
+        belongs to user : User
+        role : Role
+    }
+
+    entity RolePermission {
+        belongs to role : Role
+        ^action : Action
+        enabled : Boolean := true
+    }
+
+    // 注册查重专用：账号只停用不删除，同工号已存在即拒绝，保证工号终身不可复用
+    criteria UserAccountCriteria for User {
+        userId : String
+        condition self.userId = :userId
+    }
+
+    service RbacService {
+        op findUser(userId : String) : User {
+            #[from User as u where u.userId = {userId}].uniqueResult
+        }
+
+        op findRole(code : String) : Role {
+            #[from Role as r where r.code = {code}].uniqueResult
+        }
+
+        op findResource(code : String) : Resource {
+            #[from Resource as r where r.code = {code}].uniqueResult
+        }
+
+        op findAction(resourceCode : String, actionCode : String) : Action {
+            #[from Action as a where a.resource.code = {resourceCode} and a.code = {actionCode}].uniqueResult
+        }
+
+        op getRolesForUser(userId : String) : Iterable<Role> {
+            #[from UserRole as ur where ur.user.userId = {userId}].list.^map[role]
+        }
+
+        op getCapabilitiesForRole(roleCode : String) : Iterable<RolePermission> {
+            #[from RolePermission as rp where rp.role.code = {roleCode}].list
+        }
+
+        op createRole(code : String, name : String) : Role {
+            Assert(findRole(code) === null, 'Role code already exists')
+            create Role(code)=>[
+                it.name := name
+            ]
+        }
+
+        op createResource(code : String, name : String) : Resource {
+            Assert(findResource(code) === null, 'Resource code already exists')
+            create Resource(code)=>[
+                it.name := name
+            ]
+        }
+
+        op assignRole(user : User, role : Role) : UserRole {
+            val existing := #[from UserRole as ur where ur.user = {user} and ur.role = {role}].uniqueResult
+            if (existing !== null) existing else create UserRole(user)=>[
+                it.role := role
+            ]
+        }
+
+        op revokeRole(user : User, role : Role) : void {
+            val assignment := #[from UserRole as ur where ur.user = {user} and ur.role = {role}].uniqueResult
+            if (assignment !== null) delete assignment
+        }
+
+        op grantPermission(role : Role, selectedAction : Action) : RolePermission {
+            val existing := #[from RolePermission as rp where rp.role = {role} and rp.^action = {selectedAction}].uniqueResult
+            if (existing !== null) {
+                existing.enabled := true
+                existing
+            } else create RolePermission(role)=>[
+                it.^action := selectedAction
+            ]
+        }
+
+        op disablePermission(role : Role, selectedAction : Action) : void {
+            val assignment := #[from RolePermission as rp where rp.role = {role} and rp.^action = {selectedAction}].uniqueResult
+            if (assignment !== null) assignment.enabled := false
+        }
+
+        op revokePermission(role : Role, selectedAction : Action) : void {
+            val assignment := #[from RolePermission as rp where rp.role = {role} and rp.^action = {selectedAction}].uniqueResult
+            if (assignment !== null) delete assignment
+        }
+
+        op isAllowed(userId : String, resourceCode : String, actionCode : String) : Boolean {
+            #[from UserRole as ur join ur.role as r join r.permissionAssignments as rp where ur.user.userId = {userId} and ur.user.enabled = true and r.enabled = true and rp.enabled = true and rp.^action.resource.code = {resourceCode}  and rp.^action.code = {actionCode}].list.size > 0
+        }
+    }
+
+    service UserService {
+        inject rbacService : RbacService
+
+        op register(userId : String, displayName : String, passwd : String) : User {
+            Assert(userId !== null && userId.trim.length > 0, 'User ID must not be blank')
+            Assert(PasswordPolicy.isStrong(passwd), 'Password must be 8-64 chars with letters and digits')
+            // 工号终身不可复用：离职账号仍占用工号（spec R2）
+            val c := findby UserAccountCriteria()
+            c.userId := userId
+            Assert(c.list.size == 0, 'User ID already exists')
+            create User(userId)=>[
+                it.displayName := displayName
+                it.passwd := PasswordPolicy.hash(passwd)
+            ]
+        }
+
+        op findByUserId(userId : String) : User {
+            #[from User as u where u.userId = {userId}].uniqueResult
+        }
+
+        op changePasswd(user : User, oldPassword : String, newPassword : String) : void {
+            Assert(PasswordPolicy.matches(oldPassword, user.passwd), 'Old password does not match')
+            Assert(PasswordPolicy.isStrong(newPassword), 'Password must be 8-64 chars with letters and digits')
+            user.changePasswd(PasswordPolicy.hash(newPassword))
+        }
+
+        op resetPassword(user : User, newPassword : String) : void {
+            Assert(PasswordPolicy.isStrong(newPassword), 'Password must be 8-64 chars with letters and digits')
+            user.resetPassword(PasswordPolicy.hash(newPassword))
+        }
+
+        op enable(user : User) : void {
+            if (user.isInactive) {
+                user.activate
+            }
+        }
+
+        op disable(user : User) : void {
+            if (!user.isInactive) {
+                user.deactivate
+            }
+        }
+
+        op assignRole(user : User, role : Role) : UserRole {
+            rbacService.assignRole(user, role)
+        }
+
+        op revokeRole(user : User, role : Role) : void {
+            rbacService.revokeRole(user, role)
+        }
+
+        op getRoles(user : User) : Iterable<Role> {
+            rbacService.getRolesForUser(user.userId)
+        }
+
+        op isAllowed(user : User, resourceCode : String, actionCode : String) : Boolean {
+            rbacService.isAllowed(user.userId, resourceCode, actionCode)
+        }
+    }
+}

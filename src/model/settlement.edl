@@ -1,0 +1,24 @@
+package rmb.domain.settlement {
+
+/**
+
+核算单：
+
+1. 核算单应该是用来记录一次费用申请核算的结果，需要关联的信息包括：
+- 关联的费用账户（ReimbursementAccount）
+- 消费记录
+- 证据
+
+*/
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.expenseaccount.ReimbursementAccount
+
+    entity SettlementOrder {
+        readonly required account : ReimbursementAccount
+        readonly required applicant : ApplicantRef
+        readonly required settledAmount : Money
+        readonly required occurredAt : Date
+    }    
+
+}

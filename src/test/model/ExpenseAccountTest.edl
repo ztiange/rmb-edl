@@ -1,0 +1,138 @@
+package rmb.domain.expenseaccount {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+
+    test-case ExpenseAccountTest {
+
+        inject accountDAO : ReimbursementAccountDAO
+
+        // 记账 + 余额派生：开户余额为 0，正数入账、负数出账，平账后可关闭。
+        test-op postsSignedEntriesAndClosesOnZeroBalance() : void {
+            // 1. 开户：初始余额为 0，币种随额度
+            val auth := new AuthorizationOrderRef
+            auth.setId(1L)
+            auth.setSource('auth-1')
+
+            val quota := new Money
+            quota.setAmount(new BigDecimal('1000'))
+            quota.setCurrency('CNY')
+
+            val applicant := new ApplicantRef
+            applicant.setId(1L)
+            applicant.setSource('employee-1')
+            val account := accountDAO.^create(auth, applicant, quota)
+            assertTrue(account.isOpen)
+            assertEquals(0, account.balance.amount.compareTo(0bd))
+            assertEquals('CNY', account.balance.currency)
+
+            // 2. 正数入账 → 余额增加，产生一条流水
+            val transaction1 := new TransactionRef
+            transaction1.setId(1L)
+            transaction1.setSource('trans-1')
+            val inflow := new Money
+            inflow.setAmount(new BigDecimal('300'))
+            inflow.setCurrency('CNY')
+
+            account.postTransaction(transaction1, inflow, new Date())
+            assertEquals(1, account.entries.size)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('300')))
+
+            // 3. 负数出账 → 余额归零
+            val transaction2 := new TransactionRef
+            transaction2.setId(2L)
+            transaction2.setSource('trans-2')
+            val outflow := new Money
+            outflow.setAmount(new BigDecimal('-300'))
+            outflow.setCurrency('CNY')
+
+            account.postTransaction(transaction2, outflow, new Date())
+            assertEquals(2, account.entries.size)
+            assertEquals(0, account.balance.amount.compareTo(0bd))
+
+            // 4. 平账后关闭 → 成功，记录关闭凭证号与时间
+            account.close('V-001', new Date())
+            assertTrue(account.isClosed)
+            assertNotNull(account.closedAt)
+        }
+
+        // 未平账不能关闭。
+        test-op rejectsCloseWithNonZeroBalance() : void {
+            // 1. 开户并入账一笔，余额非零
+            val auth := new AuthorizationOrderRef
+            auth.setId(2L)
+            auth.setSource('auth-2')
+            val quota := new Money
+            quota.setAmount(new BigDecimal('1000'))
+            quota.setCurrency('CNY')
+            val applicant := new ApplicantRef
+            applicant.setId(2L)
+            applicant.setSource('employee-2')
+            val account := accountDAO.^create(auth, applicant, quota)
+
+            val transaction := new TransactionRef
+            transaction.setId(3L)
+            transaction.setSource('trans-3')
+            val amount := new Money
+            amount.setAmount(new BigDecimal('500'))
+            amount.setCurrency('CNY')
+            account.postTransaction(transaction, amount, new Date())
+
+            // 2. 尝试关闭 → 应被拒绝
+            try {
+                account.close('V-002', new Date())
+                fail('nonzero balance should reject close')
+            } catch (e : Exception) {
+            }
+
+            // 3. 检查账户仍开放、无关闭时间
+            assertTrue(account.isOpen)
+            assertNull(account.closedAt)
+        }
+
+        // 零金额与币种不符都不得产生流水，也不得改动余额。
+        test-op rejectsInvalidAmount() : void {
+            // 1. 开户
+            val auth := new AuthorizationOrderRef
+            auth.setId(3L)
+            auth.setSource('auth-3')
+            val quota := new Money
+            quota.setAmount(new BigDecimal('1000'))
+            quota.setCurrency('CNY')
+            val applicant := new ApplicantRef
+            applicant.setId(3L)
+            applicant.setSource('employee-3')
+            val account := accountDAO.^create(auth, applicant, quota)
+
+            val transaction := new TransactionRef
+            transaction.setId(4L)
+            transaction.setSource('trans-4')
+
+            // 2. 尝试零金额入账 → 应被拒绝
+            val zero := new Money
+            zero.setAmount(0bd)
+            zero.setCurrency('CNY')
+            try {
+                account.postTransaction(transaction, zero, new Date())
+                fail('zero amount should be rejected')
+            } catch (e : Exception) {
+            }
+
+            // 3. 尝试币种不符的金额入账 → 应被拒绝
+            val usd := new Money
+            usd.setAmount(new BigDecimal('100'))
+            usd.setCurrency('USD')
+            try {
+                account.postTransaction(transaction, usd, new Date())
+                fail('currency mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+
+            // 4. 检查未产生任何流水、余额不变
+            assertEquals(0, account.entries.size)
+            assertEquals(0, account.balance.amount.compareTo(0bd))
+        }
+    }
+}

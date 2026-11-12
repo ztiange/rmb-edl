@@ -1,0 +1,117 @@
+package rmb.domain.authorder.integration {
+
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.Employee
+    import rmb.domain.authorder.ApplicationMaterial
+    import rmb.domain.authorder.BusinessAffair
+    import rmb.domain.authorder.CashAdvanceApplication
+    import rmb.domain.authorder.CashAdvanceApplicationDAO
+    import rmb.domain.authorder.CashAdvanceAuthorizationOrder
+    import rmb.domain.authorder.CashAdvanceAuthorizationOrderDAO
+    import rmb.domain.expenseaccount.AuthorizationOrderRef
+    import rmb.domain.expenseaccount.ReimbursementAccount
+    import rmb.domain.expenseaccount.ReimbursementAccountDAO
+    import rmb.domain.expenseaccount.TransactionRef
+    import rmb.domain.fundexecution.FundArrangement
+    import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.integration.CashAdvanceFundService
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 借款单作为费用账户的授权来源：契约只留事由快照。
+    ref-binding AuthorizationOrderRefFromCashAdvance for AuthorizationOrderRef {
+        from CashAdvanceAuthorizationOrder {
+            description : affair.purpose
+        }
+    }
+
+    // 放款流水的交易来源＝资金安排（已办理＋已匹配的放款事实），不是借款单本身。
+    ref-binding TransactionRefFromFundArrangement for TransactionRef {
+        from FundArrangement {
+            description : source.description
+        }
+    }
+
+    // UC-01-01 应用服务：只保留创建申请与放款事实登记两件跨聚合的事。
+    // 受理/审批/驳回由申请实体自身与批准事件监听器完成，调用方直接调实体信号；
+    // 核心包（authorder）不依赖资金执行与费用账户，跨模块编排都收在这里。
+    service CashAdvanceService {
+
+        inject applicationDAO : CashAdvanceApplicationDAO
+        inject accountDAO : ReimbursementAccountDAO
+        inject arrangementDAO : FundArrangementDAO
+
+        // 步骤 1：员工本人发起，材料保存即必填齐全（校验在 DAO）
+        op createApplication(employee : Employee, material : ApplicationMaterial) : CashAdvanceApplication {
+            Assert(employee !== null, '员工档案不能为空')
+            applicationDAO.^create(ref-build ApplicantRef(employee), material)
+        }
+
+        // 步骤 9：按「已办理＋已匹配」登记放款事实——员工往来余额增加，借款单标记已放款。
+        // 安排未匹配则不登记欠款（安排 ≠ 已付）；已放款是终态，重复登记进不来。
+        op registerDisbursement(loanNote : CashAdvanceAuthorizationOrder, disbursedAt : Date) : ReimbursementAccount {
+            Assert(loanNote !== null, '借款单不能为空')
+            Assert(loanNote.isIssued, '借款单已登记放款')
+            Assert(disbursedAt !== null, '放款时间不能为空')
+
+            val sourceName := typeof(CashAdvanceAuthorizationOrder).getName()
+            val arrangement := arrangementDAO.findBySource(loanNote.getId(), sourceName)
+            Assert(arrangement !== null, '放款安排不存在')
+            Assert(arrangement.isMatched, '放款尚未确认已匹配，不能登记欠款')
+
+            var account := accountDAO.findByAuthorization(loanNote.getId(), sourceName)
+            if (account === null) {
+                account = accountDAO.^create(ref-build AuthorizationOrderRef(loanNote), loanNote.applicant, copyMoney(loanNote.requestAmount))
+            }
+            account.postTransaction(ref-build TransactionRef(arrangement), copyMoney(loanNote.requestAmount), disbursedAt)
+            loanNote.markDisbursed(disbursedAt)
+            account
+        }
+
+        // 费用账户与借款单各自持有嵌入金额，避免同一个 Money 实例被两个实体共享。
+        private op copyMoney(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
+        }
+    }
+
+    // 步骤 4–6 编排：批准事件触发后成立借款单并自动形成放款安排。
+    // 跨聚合编排不放进申请实体，由监听器承接（on approve 在状态迁移后同步触发，同事务，异常回滚批准）。
+    entity-events-listener CashAdvanceApprovalEvents for CashAdvanceApplication {
+        inject loanNoteDAO : CashAdvanceAuthorizationOrderDAO
+        inject fundService : CashAdvanceFundService
+
+        on approve(approvedBy : String, approvedAt : Date) {
+            val material := ^entity.material
+            val note := loanNoteDAO.^create(^entity.applicant, copyAffair(material.affair), copyMoney(material.amount),
+                material.expenseType, material.costCenter, ^entity.payeeAccount)
+            ^entity.loanNote := note
+            fundService.arrangePayment(note, note.payeeAccount)
+        }
+
+        // 生成的事件接口要求每个状态机信号都有实现；本监听器只编排 approve，其余置空。
+        on replaceMaterial(newMaterial : ApplicationMaterial) {}
+        on submit(submittedAt : Date) {}
+        on abandon(abandonedBy : String, abandonedAt : Date, reason : String) {}
+        on reject(rejectedBy : String, rejectedAt : Date, reason : String) {}
+        on revise(newMaterial : ApplicationMaterial) {}
+
+        op copyMoney(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
+        }
+
+        op copyAffair(affair : BusinessAffair) : BusinessAffair {
+            val result := new BusinessAffair
+            result.purpose := affair.purpose
+            result.periodStart := affair.periodStart
+            result.periodEnd := affair.periodEnd
+            result
+        }
+    }
+}

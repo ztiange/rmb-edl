@@ -1,0 +1,47 @@
+package  rmb.domain.organization{
+
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    
+    entity Employee{
+
+        employeeId : String
+        name : String
+
+        // 在职 → 离职；离职是终态，不支持复职；本期不引入注销概念；工号终身占用，不可复用
+        domain-behavior Status{
+            state onjob "在职"
+            state resigned "离职"
+
+            signal resign
+
+            start() {
+                next state onjob
+            }
+
+            on onjob {
+                input resign() {
+                    next state resigned
+                }
+            }
+        }
+    }
+
+    // 统一创建入口；创建后由 user_reactor.EmployeeListener 自动开通登录用户
+    entity-dao EmployeeDAO for Employee {
+
+        op ^create(newEmployeeId : String, newName : String) : Employee {
+            Assert(newEmployeeId !== null && newEmployeeId.trim.length > 0, 'Employee ID must not be blank')
+            Assert(newName !== null && newName.trim.length > 0, 'Employee name must not be blank')
+            Assert(findByEmployeeId(newEmployeeId) === null, 'Employee ID already exists')
+            create Employee()[
+                employeeId := newEmployeeId
+                name := newName
+            ]
+        }
+
+        op findByEmployeeId(employeeId : String) : Employee {
+            #[from Employee as e where e.employeeId = {employeeId}].uniqueResult
+        }
+    }
+}

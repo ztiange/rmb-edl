@@ -1,0 +1,164 @@
+package rmb.domain.accessctl {
+
+    import java.util.UUID
+    import rmb.domain.accessctl.PasswordPolicy
+
+    test-case UserModuleTest {
+        inject userService : UserService
+        inject rbacService : RbacService
+
+        // 注册与查询：账号字段正确、待首改、密码只存哈希且可验证，两种查询入口命中同一账号。
+        test-op registersAndFindsUser() : void {
+            // 1. 注册账号
+            val suffix := UUID.randomUUID.toString
+            val userId := 'user-' + suffix
+            val user := userService.register(userId, 'Test user', 'temp-pass-1')
+
+            // 2. 检查账号字段与初始状态：待首改、启用，密码只存哈希且可验证
+            assertEquals(userId, user.userId)
+            assertEquals('Test user', user.displayName)
+            assertTrue(user.isPasswordChangeRequired)
+            assertFalse(user.isActive)
+            assertTrue(user.enabled)
+            assertTrue(user.passwd.startsWith('pbkdf2:'))
+            assertTrue(PasswordPolicy.matches('temp-pass-1', user.passwd))
+            assertFalse(PasswordPolicy.matches('wrong-pass-1', user.passwd))
+
+            // 3. 检查两种查询入口命中同一账号
+            assertEquals(user, rbacService.findUser(userId))
+            assertEquals(user, userService.findByUserId(userId))
+
+            // 4. 验旧改密后账号转正常，新密码生效
+            userService.changePasswd(user, 'temp-pass-1', 'new-pass-1')
+            assertTrue(user.isActive)
+            assertTrue(PasswordPolicy.matches('new-pass-1', user.passwd))
+        }
+
+        // 账号状态机全路径：待首改 → 正常 →（重置）待首改 → 正常 → 停用 → 启用（UC-12-02）。
+        test-op enforcesPasswordChangeLifecycle() : void {
+            // 1. 注册账号，确认初始状态为待首改
+            val suffix := UUID.randomUUID.toString
+            val user := userService.register('user-' + suffix, 'Test user', 'temp-pass-1')
+
+            assertTrue(user.isPasswordChangeRequired)
+            assertFalse(user.isActive)
+            assertTrue(user.enabled)
+
+            // 2. 首改：账号转正常
+            userService.changePasswd(user, 'temp-pass-1', 'new-pass-1')
+            assertTrue(user.isActive)
+            assertFalse(user.isPasswordChangeRequired)
+            assertTrue(user.enabled)
+
+            // 3. 管理员重置：账号回待首改
+            userService.resetPassword(user, 'temp-pass-2')
+            assertTrue(user.isPasswordChangeRequired)
+            assertFalse(user.isActive)
+
+            // 4. 凭重置密码再次首改：账号转正常
+            userService.changePasswd(user, 'temp-pass-2', 'new-pass-2')
+            assertTrue(user.isActive)
+
+            // 5. 停用再启用：状态与启用标志正确迁移
+            userService.disable(user)
+            assertTrue(user.isInactive)
+            assertFalse(user.enabled)
+
+            userService.enable(user)
+            assertTrue(user.isActive)
+            assertTrue(user.enabled)
+        }
+
+        // 首改前管理员重置：不验旧、重置后仍待首改，员工凭重置密码完成首改（UC-12-02 流程 B / V3）。
+        test-op resetsPasswordBeforeFirstLogin() : void {
+            // 1. 注册账号（初始密码无人知晓，处于待首改）
+            val user := userService.register('user-' + UUID.randomUUID.toString, 'Test user', 'temp-pass-1')
+            assertTrue(user.isPasswordChangeRequired)
+
+            // 2. 首改前管理员重置：不验旧，重置后仍待首改，新凭证生效
+            userService.resetPassword(user, 'reset-pass-1')
+            assertTrue(user.isPasswordChangeRequired)
+            assertTrue(PasswordPolicy.matches('reset-pass-1', user.passwd))
+
+            // 3. 员工凭重置密码完成首改，账号转正常
+            userService.changePasswd(user, 'reset-pass-1', 'new-pass-1')
+            assertTrue(user.isActive)
+        }
+
+        // 强度门禁（P2）：过短 / 纯字母 / 纯数字 / 空密码在注册与重置时均被拒绝，原凭证不变。
+        test-op rejectsWeakPasswords() : void {
+            // 1. 逐个尝试弱密码注册（过短 / 纯字母 / 纯数字 / 空）→ 均应被拒绝
+            val userId := 'user-' + UUID.randomUUID.toString
+            for (weak : newArrayList('short1', 'abcdefgh', '12345678', '')) {
+                try {
+                    userService.register(userId, 'Test user', weak)
+                    fail('weak password should be rejected: ' + weak)
+                } catch (e : Exception) {
+                }
+            }
+
+            // 2. 检查弱密码未创建出任何账号
+            assertNull(userService.findByUserId(userId))
+
+            // 3. 强密码注册成功后尝试弱密码重置 → 应被拒绝，原凭证不变
+            val user := userService.register(userId, 'Test user', 'temp-pass-1')
+            try {
+                userService.resetPassword(user, 'weak')
+                fail('weak reset password should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(PasswordPolicy.matches('temp-pass-1', user.passwd))
+        }
+
+        // 自助改密验旧（P6）：旧密码错误拒绝改密、状态与凭证不变；验旧通过后改密成功。
+        test-op rejectsWrongOldPassword() : void {
+            // 1. 注册账号
+            val user := userService.register('user-' + UUID.randomUUID.toString, 'Test user', 'temp-pass-1')
+
+            // 2. 尝试用错误旧密码改密 → 应被拒绝，状态与凭证不变
+            try {
+                userService.changePasswd(user, 'wrong-old-1', 'new-pass-1')
+                fail('wrong old password should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(user.isPasswordChangeRequired)
+            assertTrue(PasswordPolicy.matches('temp-pass-1', user.passwd))
+
+            // 3. 用正确旧密码改密 → 成功，账号转正常
+            userService.changePasswd(user, 'temp-pass-1', 'new-pass-1')
+            assertTrue(user.isActive)
+        }
+
+        // 授权判定随账号与角色状态即时变化：赋角色可办、停用即拒、启用恢复、撤角色即拒（P7）。
+        test-op delegatesLifecycleAndAuthorizationToRbac() : void {
+            // 1. 注册账号并完成首改
+            val suffix := UUID.randomUUID.toString
+            val user := userService.register('user-' + suffix, 'Test user', 'temp-pass-1')
+            userService.changePasswd(user, 'temp-pass-1', 'new-pass-1')
+
+            // 2. 建角色 / 资源 / 动作并授权，给账号赋角色 → 判定可办
+            val role := rbacService.createRole('role-' + suffix, 'Test role')
+            val resource := rbacService.createResource('resource-' + suffix, 'Test resource')
+            val selectedAction := resource.createAction('action-' + suffix, 'Test action', 'Test action description')
+            rbacService.grantPermission(role, selectedAction)
+
+            userService.assignRole(user, role)
+            assertEquals(1, userService.getRoles(user).size)
+            assertTrue(userService.isAllowed(user, resource.code, selectedAction.code))
+
+            // 3. 停用账号 → 判定即时拒绝；启用 → 恢复
+            userService.disable(user)
+            assertFalse(user.enabled)
+            assertFalse(userService.isAllowed(user, resource.code, selectedAction.code))
+
+            userService.enable(user)
+            assertTrue(user.enabled)
+            assertTrue(userService.isAllowed(user, resource.code, selectedAction.code))
+
+            // 4. 撤销角色 → 判定即时拒绝
+            userService.revokeRole(user, role)
+            assertEquals(0, userService.getRoles(user).size)
+            assertFalse(userService.isAllowed(user, resource.code, selectedAction.code))
+        }
+    }
+}

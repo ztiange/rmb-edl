@@ -1,0 +1,488 @@
+package rmb.domain.authorder {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.authorder.integration.CashAdvanceService
+    import rmb.domain.expenseaccount.ReimbursementAccount
+    import rmb.domain.expenseaccount.ReimbursementAccountDAO
+    import rmb.domain.fundexecution.BankStatementRow
+    import rmb.domain.fundexecution.BankStatementDAO
+    import rmb.domain.fundexecution.BankStatementImportService
+    import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundConfirmationService
+    import rmb.domain.external.EmployeeProfileFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.BudgetOccupancyFixtureDAO
+
+    test-case CashAdvanceTest {
+
+        inject employeeDAO : EmployeeDAO
+        inject cashAdvanceService : CashAdvanceService
+        inject accountDAO : ReimbursementAccountDAO
+        inject arrangementDAO : FundArrangementDAO
+        inject statementDAO : BankStatementDAO
+        inject statementImportService : BankStatementImportService
+        inject confirmationService : FundConfirmationService
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
+        inject occupancyDAO : BudgetOccupancyFixtureDAO
+
+        // UC-01-01 主流程 1–3 + §7 提交即冻结：受理通过后账号/占用定格，材料（含本人选定归属）不可再改。
+        test-op submitsAndFreezesMaterial() : void {
+            // 1. 准备员工与外部桩：可选归属 CC-001、账号 6222-0001、单笔 5000、预算 10000
+            val employee := employeeDAO.^create('E001', '张三')
+            seedFixtures('E001', 'CC-001', '6222-0001', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+
+            // 2. 员工保存申请材料（含本人选定的归属 CC-001）→ 草稿；账号与占用尚未定格
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-001', new BigDecimal('1000')))
+            assertTrue(application.isDraft)
+            assertEquals(1, application.roundNo)
+            assertEquals('出差调研', application.material.affair.purpose)
+            assertEquals('CC-001', application.material.costCenter)
+            assertNull(application.budgetOccupancyRef)
+
+            // 3. 提交 → 受理通过：归属校验在候选内、账号取自主数据端口并定格，预算被占用
+            application.submit(new Date())
+            assertTrue(application.isSubmitted)
+            assertEquals('CC-001', application.material.costCenter)
+            assertEquals('6222-0001', application.payeeAccount)
+            assertNotNull(application.budgetOccupancyRef)
+            assertNotNull(application.submittedAt)
+            assertEquals(0, budgetDAO.budgetFor('CC-001', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
+            val occupancy := occupancyDAO.findByRef(application.budgetOccupancyRef)
+            assertNotNull(occupancy)
+            assertEquals(0, occupancy.amount.amount.compareTo(new BigDecimal('1000')))
+            assertFalse(occupancy.released)
+
+            // 4. 尝试修改已提交材料 → 应被拒绝，材料保持提交时的样子
+            try {
+                application.replaceMaterial(material('改成培训', '培训费', 'CC-001', new BigDecimal('2000')))
+                fail('submitted material should be frozen')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.isSubmitted)
+            assertEquals('出差调研', application.material.affair.purpose)
+            assertEquals(0, application.material.amount.amount.compareTo(new BigDecimal('1000')))
+        }
+
+        // UC-01-01 V1：提交前整体替换草稿材料，不产生新轮次，受理以新材料为对象。
+        test-op replacesDraftMaterial() : void {
+            // 1. 准备员工与草稿（1000 元差旅）
+            val employee := employeeDAO.^create('E002', '李四')
+            seedFixtures('E002', 'CC-002', '6222-0002', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-002', new BigDecimal('1000')))
+
+            // 2. 整体替换为 2000 元培训 → 仍是草稿、仍是第 1 轮
+            application.replaceMaterial(material('外部培训', '培训费', 'CC-002', new BigDecimal('2000')))
+            assertTrue(application.isDraft)
+            assertEquals(1, application.roundNo)
+            assertEquals('外部培训', application.material.affair.purpose)
+            assertEquals('培训费', application.material.expenseType)
+            assertEquals(0, application.material.amount.amount.compareTo(new BigDecimal('2000')))
+
+            // 3. 提交 → 按新材料占用预算
+            application.submit(new Date())
+            assertTrue(application.isSubmitted)
+            assertEquals(0, occupancyDAO.findByRef(application.budgetOccupancyRef).amount.amount.compareTo(new BigDecimal('2000')))
+            assertEquals(0, budgetDAO.budgetFor('CC-002', 'CNY').available.amount.compareTo(new BigDecimal('8000')))
+        }
+
+        // UC-01-01 V2：作废草稿留痕且流程终止，不可再提交或改材料，未占预算。
+        test-op abandonsDraft() : void {
+            // 1. 准备员工与草稿
+            val employee := employeeDAO.^create('E003', '王五')
+            seedFixtures('E003', 'CC-003', '6222-0003', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-003', new BigDecimal('1000')))
+
+            // 2. 作废 → 留痕作废人、时间与原因
+            application.abandon('王五', new Date(), '行程取消')
+            assertTrue(application.isAbandoned)
+            assertEquals('王五', application.abandonedBy)
+            assertEquals('行程取消', application.abandonReason)
+            assertNotNull(application.abandonedAt)
+
+            // 3. 尝试提交已作废申请 → 应被拒绝，预算未被占用
+            try {
+                application.submit(new Date())
+                fail('abandoned application should not be submitted')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.isAbandoned)
+            assertNull(application.budgetOccupancyRef)
+            assertEquals(0, budgetDAO.budgetFor('CC-003', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+
+            // 4. 尝试修改已作废材料 → 应被拒绝
+            try {
+                application.replaceMaterial(material('改个事由', '差旅费', 'CC-003', new BigDecimal('500')))
+                fail('abandoned material should not be replaced')
+            } catch (e : Exception) {
+            }
+            assertEquals('出差调研', application.material.affair.purpose)
+        }
+
+        // UC-01-01 V3：驳回释放本轮占用，修改后按新轮次重提并登记新结论。
+        test-op rejectsAndResubmitsInNewRound() : void {
+            // 1. 准备员工与首轮提交（1000 元，预算 10000 → 9000）
+            val employee := employeeDAO.^create('E004', '赵六')
+            seedFixtures('E004', 'CC-004', '6222-0004', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-004', new BigDecimal('1000')))
+            application.submit(new Date())
+            val firstOccupancyRef := application.budgetOccupancyRef
+
+            // 2. 驳回 → 退回可修改状态，本轮占用全额释放
+            application.reject('审批人A', new Date(), '事由不充分')
+            assertTrue(application.isRejected)
+            assertEquals('审批人A', application.rejectedBy)
+            assertEquals('事由不充分', application.rejectReason)
+            assertEquals(0, budgetDAO.budgetFor('CC-004', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+            assertTrue(occupancyDAO.findByRef(firstOccupancyRef).released)
+            assertNull(application.loanNote)
+
+            // 3. 修改材料 → 回到草稿，轮次递增
+            application.revise(material('补充事由后重提', '差旅费', 'CC-004', new BigDecimal('800')))
+            assertTrue(application.isDraft)
+            assertEquals(2, application.roundNo)
+
+            // 4. 重提 → 新轮次占用，旧占用保持已释放
+            application.submit(new Date())
+            assertTrue(application.isSubmitted)
+            assertFalse(application.budgetOccupancyRef == firstOccupancyRef)
+            assertTrue(occupancyDAO.findByRef(firstOccupancyRef).released)
+            assertFalse(occupancyDAO.findByRef(application.budgetOccupancyRef).released)
+            assertEquals(0, budgetDAO.budgetFor('CC-004', 'CNY').available.amount.compareTo(new BigDecimal('9200')))
+
+            // 5. 新结论批准 → 借款单按重提后的材料成立
+            application.approve('审批人A', new Date())
+            val loanNote := application.loanNote
+            assertTrue(application.isApproved)
+            assertEquals(0, loanNote.requestAmount.amount.compareTo(new BigDecimal('800')))
+            assertEquals('补充事由后重提', loanNote.affair.purpose)
+        }
+
+        // UC-01-01 V5：预算不足阻断提交，材料不冻结、占用不残留；改小金额后可重提。
+        test-op blocksSubmitWhenBudgetInsufficient() : void {
+            // 1. 准备员工与只有 500 元可用预算的归属
+            val employee := employeeDAO.^create('E005', '钱七')
+            seedFixtures('E005', 'CC-005', '6222-0005', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('500'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-005', new BigDecimal('1000')))
+
+            // 2. 尝试提交 1000 元 → 应被拒绝，仍是草稿、无占用、预算不变
+            try {
+                application.submit(new Date())
+                fail('insufficient budget should block submit')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.isDraft)
+            assertNull(application.budgetOccupancyRef)
+            assertNull(application.submittedAt)
+            assertEquals(0, budgetDAO.budgetFor('CC-005', 'CNY').available.amount.compareTo(new BigDecimal('500')))
+
+            // 3. 改小金额到 400 后重提 → 受理通过，预算扣减
+            application.replaceMaterial(material('出差调研', '差旅费', 'CC-005', new BigDecimal('400')))
+            application.submit(new Date())
+            assertTrue(application.isSubmitted)
+            assertEquals(0, budgetDAO.budgetFor('CC-005', 'CNY').available.amount.compareTo(new BigDecimal('100')))
+        }
+
+        // UC-01-01 前置条件 2：申请金额超过本人单笔额度上限时阻断提交。
+        test-op rejectsOverSingleLimit() : void {
+            // 1. 准备员工：单笔上限 1000，预算充足
+            val employee := employeeDAO.^create('E006', '孙八')
+            seedFixtures('E006', 'CC-006', '6222-0006', new BigDecimal('1000'), 5, new BigDecimal('50000'), new BigDecimal('100000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-006', new BigDecimal('1500')))
+
+            // 2. 尝试提交 → 应被拒绝，仍是草稿且预算未占用
+            try {
+                application.submit(new Date())
+                fail('over single limit should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.isDraft)
+            assertNull(application.budgetOccupancyRef)
+            assertEquals(0, budgetDAO.budgetFor('CC-006', 'CNY').available.amount.compareTo(new BigDecimal('100000')))
+        }
+
+        // UC-01-01 前置条件 2：未核销借款笔数含本笔，达到上限后再申请被阻断。
+        test-op rejectsOverOutstandingCount() : void {
+            // 1. 准备员工：未核销笔数上限 1，先完成一笔 1000 元借款形成欠款
+            val employee := employeeDAO.^create('E007', '周九')
+            seedFixtures('E007', 'CC-007', '6222-0007', new BigDecimal('5000'), 1, new BigDecimal('50000'), new BigDecimal('100000'))
+            val first := cashAdvanceService.createApplication(employee, material('第一次出差', '差旅费', 'CC-007', new BigDecimal('1000')))
+            first.submit(new Date())
+            first.approve('审批人A', new Date())
+            val firstNote := first.loanNote
+            val firstAccount := disburse(firstNote, 'B-701', 'COMPANY-001')
+            assertEquals(0, firstAccount.balance.amount.compareTo(new BigDecimal('1000')))
+
+            // 2. 再申请 500 元 → 未核销 1 笔 + 本笔 = 2 超过上限 1，应被拒绝
+            val second := cashAdvanceService.createApplication(employee, material('第二次出差', '差旅费', 'CC-007', new BigDecimal('500')))
+            try {
+                second.submit(new Date())
+                fail('over outstanding count should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(second.isDraft)
+            assertNull(second.budgetOccupancyRef)
+
+            // 3. 既有欠款事实不受影响
+            assertEquals(0, firstAccount.balance.amount.compareTo(new BigDecimal('1000')))
+            assertTrue(firstAccount.isOpen)
+        }
+
+        // UC-01-01 前置条件 2：未核销借款金额含本笔，超上限被阻断，降到上限内可提交。
+        test-op rejectsOverOutstandingAmount() : void {
+            // 1. 准备员工：未核销金额上限 1500，先完成一笔 1000 元借款
+            val employee := employeeDAO.^create('E008', '吴十')
+            seedFixtures('E008', 'CC-008', '6222-0008', new BigDecimal('5000'), 5, new BigDecimal('1500'), new BigDecimal('100000'))
+            val first := cashAdvanceService.createApplication(employee, material('第一次出差', '差旅费', 'CC-008', new BigDecimal('1000')))
+            first.submit(new Date())
+            first.approve('审批人A', new Date())
+            val firstNote := first.loanNote
+            disburse(firstNote, 'B-801', 'COMPANY-001')
+
+            // 2. 再申请 600 元 → 1000 + 600 = 1600 超过上限 1500，应被拒绝
+            val second := cashAdvanceService.createApplication(employee, material('第二次出差', '差旅费', 'CC-008', new BigDecimal('600')))
+            try {
+                second.submit(new Date())
+                fail('over outstanding amount should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(second.isDraft)
+
+            // 3. 改小到 400 元 → 1000 + 400 = 1400 在上限内，提交生效
+            second.replaceMaterial(material('第二次出差', '差旅费', 'CC-008', new BigDecimal('400')))
+            second.submit(new Date())
+            assertTrue(second.isSubmitted)
+        }
+
+        // UC-01-01 步骤 4–6 + §7 一申请一借款单 / 安排自动形成：批准即成立借款单并自动形成放款安排。
+        test-op approvesAndArrangesPayment() : void {
+            // 1. 准备员工并提交 1000 元申请
+            val employee := employeeDAO.^create('E009', '郑一')
+            seedFixtures('E009', 'CC-009', '6222-0009', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-009', new BigDecimal('1000')))
+            application.submit(new Date())
+
+            // 2. 批准 → 借款单按批准材料全额定格
+            application.approve('审批人A', new Date())
+            val loanNote := application.loanNote
+            assertTrue(application.isApproved)
+            assertEquals('审批人A', application.approvedBy)
+            assertEquals(loanNote, application.loanNote)
+            assertTrue(loanNote.isIssued)
+            assertEquals(0, loanNote.requestAmount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('CNY', loanNote.requestAmount.currency)
+            assertEquals('出差调研', loanNote.affair.purpose)
+            assertEquals('差旅费', loanNote.expenseType)
+            assertEquals('CC-009', loanNote.costCenter)
+            assertEquals('6222-0009', loanNote.payeeAccount)
+
+            // 3. 放款安排自动形成 → 待办理，金额与收款账号来自借款单
+            val arrangement := arrangementDAO.findBySource(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder')
+            assertNotNull(arrangement)
+            assertTrue(arrangement.isPending)
+            assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('6222-0009', arrangement.counterpartyAccount)
+            assertEquals('出差调研', arrangement.source.description)
+
+            // 4. 尝试重复批准 → 应被拒绝，不产生第二张借款单或第二笔安排
+            try {
+                application.approve('审批人A', new Date())
+                fail('duplicate approval should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(loanNote, application.loanNote)
+            assertEquals(arrangement, arrangementDAO.findBySource(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder'))
+        }
+
+        // UC-01-01 步骤 7–9 + §7 安排≠已付：只有「已办理＋已匹配」才登记欠款，且只登记一次。
+        test-op registersDisbursementOnlyAfterMatch() : void {
+            // 1. 准备员工、提交并批准，形成 1000 元放款安排
+            val employee := employeeDAO.^create('E010', '冯二')
+            seedFixtures('E010', 'CC-010', '6222-0010', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-010', new BigDecimal('1000')))
+            application.submit(new Date())
+            application.approve('审批人A', new Date())
+            val loanNote := application.loanNote
+            val arrangement := arrangementDAO.findBySource(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder')
+
+            // 2. 尝试在出纳声明前登记欠款 → 应被拒绝，借款单仍已成立、费用账户未开立
+            try {
+                cashAdvanceService.registerDisbursement(loanNote, new Date())
+                fail('undeclared arrangement should not register debt')
+            } catch (e : Exception) {
+            }
+            assertTrue(loanNote.isIssued)
+            assertNull(accountDAO.findByAuthorization(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder'))
+
+            // 3. 出纳声明已办理，但尚未匹配 → 仍不登记欠款
+            arrangement.declare('出纳A', new Date(), 'V-1001')
+            assertTrue(arrangement.isDeclared)
+            try {
+                cashAdvanceService.registerDisbursement(loanNote, new Date())
+                fail('unmatched arrangement should not register debt')
+            } catch (e : Exception) {
+            }
+            assertTrue(loanNote.isIssued)
+            assertNull(accountDAO.findByAuthorization(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder'))
+
+            // 4. 导入等额出账流水并确认 → 安排转已匹配
+            val row := new BankStatementRow
+            row.setBankRef('B-1001')
+            row.setCounterpartyAccount('6222-0010')
+            row.setCounterpartyName('冯二')
+            row.setAmount(money(new BigDecimal('-1000')))
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row))
+            val statement := statementDAO.findByBankRef('B-1001')
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), newArrayList(money(new BigDecimal('1000'))), '出纳A', new Date())
+            assertTrue(arrangement.isMatched)
+
+            // 5. 登记放款事实 → 员工欠款成立，流水指向资金安排，借款单转已放款
+            val account := cashAdvanceService.registerDisbursement(loanNote, new Date())
+            assertTrue(account.isOpen)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('CNY', account.balance.currency)
+            assertEquals(1, account.entries.size)
+            val entry := account.entries.get(0)
+            assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(arrangement.getId(), entry.transaction.getId())
+            assertEquals('rmb.domain.fundexecution.FundArrangement', entry.transaction.getSource())
+            assertTrue(loanNote.isDisbursed)
+            assertNotNull(loanNote.disbursedAt)
+
+            // 6. 尝试重复登记 → 应被拒绝，欠款不翻倍
+            try {
+                cashAdvanceService.registerDisbursement(loanNote, new Date())
+                fail('duplicate disbursement should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(1, account.entries.size)
+
+            // 7. 后置条件：预算占用保留，不因放款完成而释放
+            assertFalse(occupancyDAO.findByRef(application.budgetOccupancyRef).released)
+            assertEquals(0, budgetDAO.budgetFor('CC-010', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
+        }
+
+        // UC-01-01 步骤 1 + 前置条件 1：费用归属由员工选定，选定值不在本人候选范围内时阻断提交。
+        test-op rejectsCostCenterOutsideCandidates() : void {
+            // 1. 准备员工：可选归属只有 CC-011，账号 6222-0011
+            val employee := employeeDAO.^create('E011', '陈一一')
+            seedFixtures('E011', 'CC-011', '6222-0011', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+
+            // 2. 材料选定不在候选内的 CC-999 → 提交应被拒绝，仍是草稿、无占用、未定格
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-999', new BigDecimal('1000')))
+            try {
+                application.submit(new Date())
+                fail('cost center outside candidates should block submit')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.isDraft)
+            assertNull(application.budgetOccupancyRef)
+            assertNull(application.submittedAt)
+
+            // 3. 改选候选内的 CC-011 → 提交生效，预算扣减
+            application.replaceMaterial(material('出差调研', '差旅费', 'CC-011', new BigDecimal('1000')))
+            application.submit(new Date())
+            assertTrue(application.isSubmitted)
+            assertEquals(0, budgetDAO.budgetFor('CC-011', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
+        }
+
+        // UC-01-01 V3 + 聚合不变量：直接调实体 submit/reject（不经编排服务），驳回即由实体自身释放本轮占用。
+        test-op rejectReleasesBudgetViaEntity() : void {
+            // 1. 准备员工，直接调实体受理 1000 元申请（预算 10000 → 9000）
+            val employee := employeeDAO.^create('E012', '测试甲')
+            seedFixtures('E012', 'CC-012', '6222-0012', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-012', new BigDecimal('1000')))
+            application.submit(new Date())
+            val occupancyRef := application.budgetOccupancyRef
+            assertTrue(application.isSubmitted)
+            assertEquals(0, budgetDAO.budgetFor('CC-012', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
+
+            // 2. 直接调实体 reject → 退回已驳回，本轮占用由实体自身释放，预算复原
+            application.reject('审批人A', new Date(), '事由不充分')
+            assertTrue(application.isRejected)
+            assertTrue(occupancyDAO.findByRef(occupancyRef).released)
+            assertEquals(0, budgetDAO.budgetFor('CC-012', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+        }
+
+        // UC-01-01 步骤 4–6 + 事件驱动编排：直接调实体 approve，借款单与放款安排由监听器自动形成（证明 listener 真触发，不依赖服务）。
+        test-op approveOrchestratesViaListener() : void {
+            // 1. 准备员工，直接调实体受理与批准（全程不经编排服务）
+            val employee := employeeDAO.^create('E013', '测试乙')
+            seedFixtures('E013', 'CC-013', '6222-0013', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', 'CC-013', new BigDecimal('1000')))
+            application.submit(new Date())
+            application.approve('审批人A', new Date())
+
+            // 2. 检查监听器副作用：借款单已成立并链接到申请，按批准材料全额定格
+            assertTrue(application.isApproved)
+            val loanNote := application.loanNote
+            assertNotNull(loanNote)
+            assertTrue(loanNote.isIssued)
+            assertEquals(0, loanNote.requestAmount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('6222-0013', loanNote.payeeAccount)
+
+            // 3. 检查放款安排已由监听器自动形成 → 待办理，金额与收款账号来自借款单
+            val arrangement := arrangementDAO.findBySource(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder')
+            assertNotNull(arrangement)
+            assertTrue(arrangement.isPending)
+            assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('6222-0013', arrangement.counterpartyAccount)
+        }
+
+        // 播种外部桩：主数据（收款账号 + 可选归属候选）、额度规则、部门可用预算（本期都由端口接入，桩只是端口的一个实现）。
+        private op seedFixtures(employeeId : String, costCenter : String, payeeAccount : String,
+                singleLimit : BigDecimal, countLimit : Integer, amountLimit : BigDecimal, budgetAvailable : BigDecimal) : void {
+            profileDAO.^create(employeeId, payeeAccount)
+            costCenterDAO.^create(employeeId, costCenter)
+            quotaDAO.^create(employeeId, 'CNY', money(singleLimit), countLimit, money(amountLimit))
+            budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
+        }
+
+        private op money(amount : BigDecimal) : Money {
+            val result := new Money
+            result.setAmount(amount)
+            result.setCurrency('CNY')
+            result
+        }
+
+        private op material(purpose : String, expenseType : String, costCenter : String, amount : BigDecimal) : ApplicationMaterial {
+            val affair := new BusinessAffair
+            affair.setPurpose(purpose)
+            affair.setPeriodStart(new Date())
+            affair.setPeriodEnd(new Date())
+            val result := new ApplicationMaterial
+            result.setAffair(affair)
+            result.setExpenseType(expenseType)
+            result.setCostCenter(costCenter)
+            result.setAmount(money(amount))
+            result
+        }
+
+        // 步骤 7–9 的完整放款：出纳声明 → 流水导入 → 执行确认 → 登记欠款。
+        private op disburse(loanNote : CashAdvanceAuthorizationOrder, bankRef : String, companyAccount : String) : ReimbursementAccount {
+            val arrangement := arrangementDAO.findBySource(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder')
+            arrangement.declare('出纳A', new Date(), 'V-' + bankRef)
+
+            val row := new BankStatementRow
+            row.setBankRef(bankRef)
+            row.setCounterpartyAccount(loanNote.payeeAccount)
+            row.setCounterpartyName('员工')
+            row.setAmount(money(loanNote.requestAmount.amount.negate()))
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-20261111.csv', companyAccount, '出纳A', new Date(), newArrayList(row))
+
+            val statement := statementDAO.findByBankRef(bankRef)
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), newArrayList(money(loanNote.requestAmount.amount)), '出纳A', new Date())
+            cashAdvanceService.registerDisbursement(loanNote, new Date())
+        }
+    }
+}

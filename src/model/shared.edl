@@ -1,0 +1,23 @@
+package rmb.domain {
+
+    import java.math.BigDecimal
+
+    datatype Money {
+        amount : BigDecimal := 0bd
+        currency : String := 'CNY'
+    }
+
+    entity Account {
+        required accountNumber : String
+        owner : String
+        balance : Money
+    }
+
+    // 退款方式（多退）：费用账户的退款交易、核销生效登记共用同一值域。
+    // .ddd 的 code-set/枚举在 EDL 里用 enum 表达；新增成员意味着代码变更。
+    enum RefundMethod {
+        salaryDeduction : "工资扣回"
+        bankTransfer : "对公转账退回"
+    }
+
+}

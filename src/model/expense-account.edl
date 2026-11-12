@@ -1,0 +1,104 @@
+package rmb.domain.expenseaccount {
+
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.RefundMethod
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+
+    // .ddd 的 `ref AuthorizationOrder { owner: Employee }` 是“契约内嵌身份”。
+    // EDL 的 ref-contract 字段不能是另一个 ref-contract，owner 只能展平为坐标列。
+    ref-contract AuthorizationOrderRef {
+        description : String
+    }
+
+    ref-contract TransactionRef{
+        description : String
+    }
+
+    // 简化：.ddd 的 AccountTransaction + AccountEntry 合并成一条流水。
+    // direction 不再单独存字段，改由 amount 的符号承载（正=入账，负=出账）。
+    entity Entry{
+        belongs to account : ReimbursementAccount
+        readonly required amount : Money
+        readonly required occurredAt : Date
+        readonly required transaction : TransactionRef
+
+    }
+
+    /*
+    * ReimbursementAccount是某个申请人费用账户实体，代表了某人 (ApplicantRef)对于某个授权单据（AuthorizationOrderRef） 当前欠款公司金额，账户开立时余额为 0，正数入账、负数出账，平账后可关闭。
+    */
+    entity ReimbursementAccount {
+
+        readonly required authorization : AuthorizationOrderRef
+        readonly required applicant : ApplicantRef     // 按人查欠款
+        balance: Money
+
+        // .ddd 的 derived balance 落成字段：totalInflow - totalOutflow（正数=员工欠公司）。
+        // 不设 required：账户开立时余额为 0，由流水累加；币种在创建时跟随 quota。
+
+        part entries : Entry[*] opposite account
+
+        readonly closedAt : Date
+
+        domain-behavior Lifecycle {
+            state open "进行中"
+            state closed "已关闭"
+
+            signal postTransaction
+            signal close
+
+            start() {
+                next state open
+            }
+
+            on open {
+
+                // 简化模型没有 EntryDirection：金额带符号，正数入账（员工欠公司增加），负数出账。
+                input postTransaction( transaction : TransactionRef, amount : Money, occurredAt : Date) {
+                    Assert(transaction !== null, '交易引用不能为空')
+                    Assert(amount !== null && amount.amount.compareTo(0bd) != 0, '流水金额不能为零')
+                    Assert(amount.currency == balance.currency, '流水币种必须与账户币种一致')
+
+                    createAndAddtoEntries(amount, occurredAt, transaction)
+                    balance.amount := balance.amount.add(amount.amount)
+                    next state -
+                }
+
+                input close(voucherNo : String, closedAt : Date) {
+                    Assert(balance.amount.compareTo(0bd) == 0, '平账后才能关闭账户')
+                    this.closedAt := closedAt
+                    next state closed
+                }
+            }
+        }
+    }
+
+
+    entity-dao ReimbursementAccountDAO for ReimbursementAccount {
+
+        // .ddd 的授权单据驱动出生：同一授权单据至多一个账户；额度非负。
+        // 这里用 DAO 查重，数据库唯一约束仍需实现侧补。
+        op ^create(authorization : AuthorizationOrderRef, applicant : ApplicantRef, quota : Money) : ReimbursementAccount {
+            Assert(findByAuthorization(authorization.getId(), authorization.source) === null, '同一授权单据至多一个费用账户')
+            Assert(quota !== null && quota.amount.signum() >= 0, '额度不能为负')
+            create ReimbursementAccount(authorization, applicant)[
+                it.balance.amount := 0bd
+                it.balance.currency := quota.currency
+            ]
+        }
+
+        // .ddd 的 lookup findByAuthorization：按授权单据完整身份定位。
+        op findByAuthorization(authorizationId : Long, source : String) : ReimbursementAccount {
+            #[from ReimbursementAccount as a where a.authorization.id = {authorizationId}].list.findFirst[it.authorization.getSource() == source]
+        }
+
+        // 按人查全部费用账户（含已关闭），未核销口径由调用方按状态与余额筛选。
+        op accountsOfApplicant(applicantId : Long, source : String) : Iterable<ReimbursementAccount> {
+            #[from ReimbursementAccount as a where a.applicant.id = {applicantId}].list.filter[it.applicant.getSource() == source]
+        }
+
+    }
+}

@@ -1,0 +1,42 @@
+package rmb.domain.fundexecution.integration {
+
+    import rmb.domain.authorder.CashAdvanceAuthorizationOrder
+    import rmb.domain.fundexecution.FundArrangement
+    import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundDirection
+    import rmb.domain.fundexecution.FundSourceRef
+    import rmb.domain.Money
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 借款单作为资金来源：契约只留事由快照，安排与单据类型解耦。
+    ref-binding FundSourceRefFromCashAdvance for FundSourceRef {
+        from CashAdvanceAuthorizationOrder {
+            description : affair.purpose
+        }
+    }
+
+    // 消费方集成缝：
+    //   UC-01-01 审批通过后形成放款安排（步骤 6）；
+    //   员工退回借款时形成退款安排，金额可小于申请额。
+    // 来源单据由消费方建立，本服务只把单据身份写成契约并形成安排，不判定办理结果。
+    service CashAdvanceFundService {
+        inject fundArrangementDAO : FundArrangementDAO
+
+        op arrangePayment(document : CashAdvanceAuthorizationOrder, payeeAccount : String) : FundArrangement {
+            fundArrangementDAO.^create(ref-build FundSourceRef(document), FundDirection.payment, payeeAccount, copy(document.requestAmount))
+        }
+
+        op arrangeRefund(document : CashAdvanceAuthorizationOrder, companyAccount : String, amount : Money) : FundArrangement {
+            Assert(amount !== null && amount.amount.signum() > 0, '退款金额必须为正')
+            fundArrangementDAO.^create(ref-build FundSourceRef(document), FundDirection.refund, companyAccount, copy(amount))
+        }
+
+        // 安排各自持有嵌入金额，避免同一个 Money 实例被多个实体共享。
+        private op copy(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
+        }
+    }
+}
