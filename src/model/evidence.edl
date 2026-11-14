@@ -1,0 +1,178 @@
+package rmb.domain.evidence {
+
+    // 票据归集与准入（module-16，UC-16-01/02）：先收票后报销，企业级凭证池。
+    // 归属上传人（征召限归属人），查重企业级（形态＋编号），准入制不冒充验真。
+    // 与报销同上下文：报销明细直接引用票据；征召占用反查经 InvoiceClaimPort（打断 entity↔DAO 循环，不变量仍归实体）。
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.evidence.port.InvoiceClaimPort
+    import rmb.domain.evidence.port.TaxVerifyPort
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 票据形态（UC2-T4：本期发票为主＋特殊票据免验；收据/海外/行程单挂 TODO）。
+    enum InvoiceForm {
+        taxInvoice : "税务发票"
+        special : "特殊票据"
+    }
+
+    // 票据（消费凭证）：收票登记归属上传人，分形态校验＋企业级查重后准入凭证池。
+    // 查重键＝形态＋编号（税务发票代码＋号码，全电仅号码；特殊票据票面编号），金额/日期不参与。
+    entity Invoice {
+
+        readonly required owner : ApplicantRef
+        readonly required form : InvoiceForm
+        required faceAmount : Money
+        required invoiceNo : String
+
+        invoiceCode : String
+        issuedAt : Date
+        buyerName : String
+
+        // 查重键由形态＋编号规范化派生，收票登记与修正时重算。
+        dedupKey : String
+
+        verifiedAt : Date
+        verifyResult : String
+        rejectedReason : String
+
+        voidedBy : String
+        voidedAt : Date
+        voidReason : String
+
+        inject claimPort : InvoiceClaimPort
+
+        // 查重键派生：税务发票有代码用代码＋号码，全电仅号码；特殊票据用票面编号。
+        op computeDedupKey() : String {
+            val no := this.invoiceNo.trim
+            if (this.form == InvoiceForm.taxInvoice && this.invoiceCode !== null && this.invoiceCode.trim.length > 0) {
+                'taxInvoice:' + this.invoiceCode.trim + ':' + no
+            } else if (this.form == InvoiceForm.taxInvoice) {
+                'taxInvoice:' + no
+            } else {
+                'special:' + no
+            }
+        }
+
+        domain-behavior Admission {
+            state received "收票登记"
+            state admitted "已准入"
+            state rejected "被拒"
+            state voided "已作废"
+
+            signal replaceFace
+            signal admit
+            signal reject
+            signal invalidate
+
+            start() {
+                next state received
+            }
+
+            // 收票登记与被拒两态共用修正/准入/拒绝动作（35 §6.2 多状态单块，避免同名 input 重复生成）。
+            on received, rejected {
+                // V3：校验通过前整体替换票面（OCR 修正），重算查重键；被拒纠正后回到收票登记态。
+                input replaceFace(invoiceCode : String, invoiceNo : String, faceAmount : Money, issuedAt : Date, buyerName : String) {
+                    Assert(invoiceNo !== null && invoiceNo.trim.length > 0, '票据编号不能为空')
+                    Assert(faceAmount !== null && faceAmount.amount.signum() > 0, '票面金额必须为正')
+                    this.invoiceCode := invoiceCode
+                    this.invoiceNo := invoiceNo
+                    this.faceAmount := faceAmount
+                    this.issuedAt := issuedAt
+                    this.buyerName := buyerName
+                    this.dedupKey := this.computeDedupKey()
+                    next state received
+                }
+
+                // 步骤 6：准入（验真＋查重已由编排服务完成）；无编号不入池由查重键非空保证。
+                input admit(verifiedAt : Date, verifyResult : String) {
+                    Assert(verifiedAt !== null, '校验时间不能为空')
+                    Assert(this.dedupKey !== null && this.dedupKey.trim.length > 0, '无编号不入池')
+                    Assert(this.faceAmount !== null && this.faceAmount.amount.signum() > 0, '票面金额必须为正')
+                    this.verifiedAt := verifiedAt
+                    this.verifyResult := verifyResult
+                    next state admitted
+                }
+
+                // V2：验真失败/抬头不符/查重命中，被拒留痕不入池。
+                input reject(reason : String) {
+                    this.rejectedReason := reason
+                    next state rejected
+                }
+            }
+
+            on admitted {
+                // UC-16-02：作废终局留痕，释放查重占用；征召后不可作废（V1，经端口反查报销占用）。
+                input invalidate(voidedBy : String, voidedAt : Date, reason : String) {
+                    Assert(voidedBy !== null && voidedBy.trim.length > 0, '作废人不能为空')
+                    Assert(voidedAt !== null, '作废时间不能为空')
+                    Assert(!claimPort.isClaimed(this.getId()), '票据已被报销单征召，须先释放征召再作废')
+                    this.voidedBy := voidedBy
+                    this.voidedAt := voidedAt
+                    this.voidReason := reason
+                    next state voided
+                }
+            }
+        }
+    }
+
+    entity-dao InvoiceDAO for Invoice {
+
+        // 步骤 1–2：收票登记，归属上传人，必填齐全，查重键派生。
+        op ^create(owner : ApplicantRef, form : InvoiceForm, faceAmount : Money, invoiceNo : String,
+                invoiceCode : String, issuedAt : Date, buyerName : String) : Invoice {
+            Assert(owner !== null, '票据归属人不能为空')
+            Assert(form !== null, '票据形态不能为空')
+            Assert(faceAmount !== null && faceAmount.amount.signum() > 0, '票面金额必须为正')
+            Assert(invoiceNo !== null && invoiceNo.trim.length > 0, '票据编号不能为空，无编号不入池')
+            val invoice := create Invoice(owner, form, faceAmount, invoiceNo)[
+                it.invoiceCode := invoiceCode
+                it.issuedAt := issuedAt
+                it.buyerName := buyerName
+            ]
+            invoice.dedupKey := invoice.computeDedupKey()
+            invoice
+        }
+
+        // 步骤 5：企业级查重（范围不随提交人变化），只对在池（已准入）票据判重。
+        op findAdmittedByDedupKey(dedupKey : String) : Invoice {
+            #[from Invoice as i where i.dedupKey = {dedupKey}].list.findFirst[it.isAdmitted]
+        }
+
+        // 征召来源：本人归属且已准入的票据（UC2-T10 征召限归属人）。
+        op admittedOfOwner(ownerId : Long, source : String) : Iterable<Invoice> {
+            #[from Invoice as i where i.owner.id = {ownerId}].list.filter[it.owner.getSource() == source && it.isAdmitted]
+        }
+    }
+
+    // UC-16-01 步骤 4–6 编排：分形态校验（税务发票验真＋抬头，特殊票据免验）→ 企业级查重 → 准入。
+    // 验真经外部端口，查重经 DAO；准入/被拒的不变量由票据实体自身保证。
+    service InvoiceAdmissionService {
+        inject invoiceDAO : InvoiceDAO
+        inject taxVerifyPort : TaxVerifyPort
+
+        op admit(invoice : Invoice, companyName : String, verifiedAt : Date) : Invoice {
+            Assert(invoice !== null, '票据不能为空')
+            Assert(invoice.isReceived || invoice.isRejected, '只有收票登记或被拒票据可准入')
+            Assert(verifiedAt !== null, '校验时间不能为空')
+
+            // 步骤 4：分形态校验。税务发票验真＋抬头比对；特殊票据免验（不记为验真通过）。
+            if (invoice.form == InvoiceForm.taxInvoice) {
+                Assert(invoice.buyerName !== null && invoice.buyerName == companyName, '发票抬头与公司全称不符')
+                Assert(taxVerifyPort.verify(invoice.invoiceCode, invoice.invoiceNo, invoice.issuedAt, invoice.faceAmount.amount), '税务验真未通过')
+            }
+
+            // 步骤 5：企业级查重，命中即被拒留痕（V1），不得强制通过。
+            val dup := invoiceDAO.findAdmittedByDedupKey(invoice.dedupKey)
+            if (dup !== null && dup != invoice) {
+                invoice.reject('查重命中，原票据已准入：' + dup.dedupKey)
+                return invoice
+            }
+
+            // 步骤 6：准入凭证池。
+            val result := if (invoice.form == InvoiceForm.taxInvoice) '税务验真通过' else '特殊票据免验'
+            invoice.admit(verifiedAt, result)
+            invoice
+        }
+    }
+}

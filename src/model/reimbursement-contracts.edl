@@ -1,0 +1,9 @@
+package rmb.domain.reimbursement {
+
+    // 报销跨模块契约独立成文件（25-ref §2.3）：与消费实体分资源声明，避免推断重入。
+    // 报销单→借款单契约（绑定见 integration）；只留事由快照，身份 (id, source)。
+    // 票据不另立契约：reimbursement↔evidence 同上下文，LineInvoice 直接引用 Invoice（见 reimbursement.edl）。
+    ref-contract LoanNoteRef {
+        description : String
+    }
+}

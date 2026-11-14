@@ -183,12 +183,15 @@ package rmb.domain.authorder {
         required payeeAccount : String
 
         disbursedAt : Date
+        economicallySettledAt : Date
 
         domain-behavior Lifecycle {
             state issued "已成立"
             state disbursed "已放款"
+            state economicallySettled "经济结清"
 
             signal markDisbursed
+            signal markEconomicallySettled
 
             start() {
                 next state issued
@@ -200,6 +203,16 @@ package rmb.domain.authorder {
                     Assert(disbursedAt !== null, '放款时间不能为空')
                     this.disbursedAt := disbursedAt
                     next state disbursed
+                }
+            }
+
+            on disbursed {
+                // UC2-T11：子账户平账（余额归零）触发借款单转经济结清（可关闭），是借款单聚合自身状态行为；
+                // 由平账事件经 service 触发（见 reimbursement.integration）。法律关闭（凭证回写）归 UC3，不在本期。
+                input markEconomicallySettled(settledAt : Date) {
+                    Assert(settledAt !== null, '经济结清时间不能为空')
+                    this.economicallySettledAt := settledAt
+                    next state economicallySettled
                 }
             }
         }
