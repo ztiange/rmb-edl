@@ -4,7 +4,12 @@
 
 ## 目录
 
+- `spec/`：业务用例需求；具体用例位于 `spec/modules/module-*/use-cases/`
+- `doc/`：业务理解与已确认决策
+- `design/uml/`：UML 领域模型源码、渲染图与设计说明
 - `src/model/`：EDL 模型源文件
+- `src/test/model/`：EDL 模型单元测试
+- `src/test/acceptance/`：针对用例的验收测试约定目录
 - `src/model/shared.edl`：共享值对象 `Money` 与退款方式 `RefundMethod`
 - `src/model/accessctl.edl`：访问控制模型——用户账号、角色、资源、动作、权限与授权服务
 - `src/model/organization.edl`：组织与员工（`Employee`）及其 DAO

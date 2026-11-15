@@ -1,0 +1,34 @@
+@startuml
+!include style.puml
+title 05 · 往来结算 / 往来事实视图
+class "员工费用往来" as Account {
+  往来标识
+  员工 : 员工身份
+  币种 : CNY
+  /余额 : 金额
+}
+class "往来变动" as Entry <<事实>> {
+  发生时间
+  有符号金额 : 金额
+  业务事实引用
+}
+class "借款" as Loan <<事实>> {
+  放款金额 : 金额
+  放款时间
+  经济结清时间 [0..1]
+}
+class "费用申请单" as Application <<引用>>
+class "认账事实" as Recognition <<引用>>
+class "收付事实" as Payment <<事实>> {
+  种类 : 放款 / 退款 / 补付
+  金额 : 金额
+  登记时间
+  有效匹配引用
+}
+Application "1" -- "0..1" Account : 对应往来
+Account "1" *-- "0..*" Entry
+Application "1" -- "0..1" Loan : 备用金放款后成立
+Loan "0..1" --> "1" Account : 欠款变化载体
+Entry ..> Recognition : 来源之一
+Entry ..> Payment : 来源之一
+@enduml

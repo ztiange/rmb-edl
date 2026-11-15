@@ -38,6 +38,7 @@
 | [REV-EXP-16：解除匹配边界](2026-11-14-match-revocation-boundary.md) | 收付事实登记前可按权限解除，登记后禁止直接解除 |
 | [REV-EXP-17：银行失败与退汇延期](2026-11-14-bank-return-deferred.md) | 特殊记录的导入、匹配与恢复处理本期暂不考虑，保留后续待办 |
 | [REV-EXP-18：终止放款待定分支](2026-11-14-loan-termination-pending.md) | UC-01-01 新增 V11 待定分支，终止职责、条件与预算释放仍待裁决 |
+| [REV-EXP-19：备用金收款账户必填](2026-11-15-advance-receiving-account-required.md) | 收款账号和户名为备用金申请必填；缺失时不保存、不提交 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 

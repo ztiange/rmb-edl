@@ -1,0 +1,23 @@
+@startuml
+!include style.puml
+title 06 · 往来结算 / 业务职责视图
+package "结算业务职责" as Responsibilities {
+class "备用金结清" as AdvanceSettlement <<领域职责>> {
+  负责发起退款安排
+  负责承接认账差额
+  负责凭有效匹配登记收付并结清
+}
+class "直报结算" as DirectSettlement <<领域职责>> {
+  负责在认账后形成补付安排
+  负责凭有效匹配登记补付并完成报销
+}
+}
+class "员工费用往来" as Account <<引用>>
+class "资金安排" as Arrangement <<引用>>
+class "匹配组" as Match <<引用>>
+class "收付事实" as Payment <<引用>>
+Responsibilities ..> Account : 判断余额与登记影响
+Responsibilities ..> Arrangement : 形成收付安排
+Responsibilities ..> Match : 核对仍有效且已办理
+Responsibilities ..> Payment : 登记
+@enduml

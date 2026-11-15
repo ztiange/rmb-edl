@@ -1,0 +1,19 @@
+skinparam backgroundColor #FFFFFF
+skinparam defaultFontName "PingFang SC"
+skinparam defaultFontSize 14
+skinparam shadowing false
+skinparam roundcorner 8
+skinparam ArrowColor #52647A
+skinparam classAttributeIconSize 0
+skinparam classBackgroundColor #EFF6FF
+skinparam classBorderColor #416B9B
+skinparam classBackgroundColor<<引用>> #F1F3F5
+skinparam classBorderColor<<引用>> #929AA5
+skinparam noteBackgroundColor #FFF7DD
+skinparam noteBorderColor #C6A854
+skinparam packageBackgroundColor #F7FAFC
+skinparam packageBorderColor #70849B
+skinparam nodesep 45
+skinparam ranksep 55
+hide circle
+hide empty members

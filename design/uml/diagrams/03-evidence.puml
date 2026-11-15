@@ -1,0 +1,31 @@
+@startuml
+!include style.puml
+title 03 · 票据管理 — 接收、校验与准入
+class "票据" as Evidence {
+  票据标识
+  归属人 : 员工身份
+  形态 : 税务发票
+  状态 : 收票登记 / 被拒 / 已准入
+  发票号码 : 文本
+  发票代码 : 文本 [0..1]
+  开票日期 : 日期
+  票面金额 : 金额
+  购买方名称 : 文本
+  购买方纳税人识别号 : 文本
+}
+class "校验记录" as Check <<事实>> {
+  校验时间
+  验真结论
+  主体校验结论
+  查重结果
+  拒绝原因 [0..1]
+}
+class "公司登记资料" as Company <<引用>> {
+  公司全称
+  纳税人识别号
+}
+class "票据占用" as Claim <<引用>>
+Evidence "1" -- "0..*" Check : 校验留痕
+Check ..> Company : 主体校验依据
+Claim "0..1" --> "1" Evidence : 有效占用
+@enduml

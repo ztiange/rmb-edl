@@ -1,0 +1,16 @@
+@startuml
+!include style.puml
+title 02 · 消费登记 — 主张独立存在
+class "消费主张" as Expense {
+  消费标识
+  归属人 : 员工身份
+  消费时间 : 精确到分钟
+  消费金额 : 金额
+  消费场景
+  费用类型
+  支付方式
+  状态 : 有效 / 已作废
+}
+class "消费占用" as Occupation <<引用>>
+Occupation "0..1" --> "1" Expense : 有效占用
+@enduml
