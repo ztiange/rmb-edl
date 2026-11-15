@@ -103,6 +103,19 @@ package rmb.domain.fundexecution {
         readonly required matchedAt : Date
 
         part allocations : Allocation[*] opposite matchGroup
+        part reverseRelations : ReverseStatementRelation[*] opposite matchGroup
+    }
+
+    // 出纳对反向流水与原安排退款或退回关系的人工确认。
+    entity ReverseStatementRelation {
+        belongs to matchGroup : MatchGroup
+        readonly required statement : BankStatement
+        readonly required arrangement : FundArrangement
+    }
+
+    datatype ReverseStatementRelationInput {
+        statement : BankStatement
+        arrangement : FundArrangement
     }
 
     // 分配明细：一条 (流水, 安排) 对应及其分配金额。
@@ -202,6 +215,12 @@ package rmb.domain.fundexecution {
         // allocatedAmounts 按行优先展平：下标 i * arrangements.size + j 表示
         // 第 i 笔流水分给第 j 个安排的金额。仅 1:1 / N:1 / 1:N，N:M 直接拒绝。
         op confirm(statements : java.util.List<BankStatement>, arrangements : java.util.List<FundArrangement>, allocatedAmounts : java.util.List<Money>, confirmedBy : String, confirmedAt : Date) : MatchGroup {
+            confirm(statements, arrangements, allocatedAmounts, null, confirmedBy, confirmedAt)
+        }
+
+        // 人工匹配额外提供反向流水与原安排的确认关系；无反向流水时传空列表。
+        op confirm(statements : java.util.List<BankStatement>, arrangements : java.util.List<FundArrangement>, allocatedAmounts : java.util.List<Money>,
+                reverseRelations : java.util.List<ReverseStatementRelationInput>, confirmedBy : String, confirmedAt : Date) : MatchGroup {
             Assert(statements !== null && !statements.isEmpty, '至少选择一笔流水')
             Assert(arrangements !== null && !arrangements.isEmpty, '至少选择一笔安排')
             Assert(allocatedAmounts !== null && allocatedAmounts.size == statements.size * arrangements.size, '分配明细必须覆盖每个流水与安排组合')
@@ -218,6 +237,28 @@ package rmb.domain.fundexecution {
                 Assert(!allocationDAO.existsForArrangement(arrangement), '安排已被其他匹配组占用')
             ]
 
+            var Boolean hasOppositeDirection = false
+            for (arrangement : arrangements) {
+                for (statement : statements) {
+                    if ((statement.amount.amount.signum() < 0) != (arrangement.fundDirection == FundDirection.payment)) {
+                        hasOppositeDirection = true
+                    }
+                }
+            }
+            if (hasOppositeDirection) {
+                Assert(reverseRelations !== null && !reverseRelations.isEmpty, '反向流水须人工确认与原安排的退款或退回关系')
+                reverseRelations.forEach[relation |
+                    Assert(statements.contains(relation.statement), '反向流水不属于本次匹配')
+                    Assert(arrangements.contains(relation.arrangement), '反向流水关联的原安排不属于本次匹配')
+                    val statement := relation.statement
+                    val arrangement := relation.arrangement
+                    val outflow := statement.amount.amount.signum() < 0
+                    Assert(outflow != (arrangement.fundDirection == FundDirection.payment), '只能确认与原安排方向相反的流水')
+                ]
+            } else {
+                Assert(reverseRelations === null || reverseRelations.isEmpty, '同向流水不需要反向关联确认')
+            }
+
             statements.forEach[statement |
                 Assert(statement.amount.amount.signum() != 0, '流水金额不能为零')
                 Assert(statement.amount.currency == currency, '流水币种必须与安排一致')
@@ -229,20 +270,8 @@ package rmb.domain.fundexecution {
                 Assert(amount.currency == currency, '分配金额币种必须一致')
             ]
 
-            // 同方向：付款＝流水出账（负数），退款＝流水入账（正数）
-            var si := 0
-            while (si < statements.size) {
-                var aj := 0
-                while (aj < arrangements.size) {
-                    val outflow := statements.get(si).amount.amount.signum() < 0
-                    Assert(outflow == (arrangements.get(aj).fundDirection == FundDirection.payment), '流水方向与安排不一致')
-                    aj = aj + 1
-                }
-                si = si + 1
-            }
-
             // 每笔流水全额分配：分配合计＝流水金额
-            si = 0
+            var si := 0
             while (si < statements.size) {
                 var BigDecimal allocated = BigDecimal.ZERO
                 var aj := 0
@@ -254,13 +283,20 @@ package rmb.domain.fundexecution {
                 si = si + 1
             }
 
-            // 每笔安排全额分配：分配合计＝安排金额
+            // 每笔安排全额分配：同向分配相加、确认退回的反向分配相减，净额＝安排金额。
             var aj2 := 0
             while (aj2 < arrangements.size) {
                 var BigDecimal allocated = BigDecimal.ZERO
                 var si2 := 0
                 while (si2 < statements.size) {
-                    allocated = allocated.add(allocatedAmounts.get(si2 * arrangements.size + aj2).amount)
+                    val statement := statements.get(si2)
+                    val arrangement := arrangements.get(aj2)
+                    val outflow := statement.amount.amount.signum() < 0
+                    if (outflow == (arrangement.fundDirection == FundDirection.payment)) {
+                        allocated = allocated.add(allocatedAmounts.get(si2 * arrangements.size + aj2).amount)
+                    } else {
+                        allocated = allocated.subtract(allocatedAmounts.get(si2 * arrangements.size + aj2).amount)
+                    }
                     si2 = si2 + 1
                 }
                 Assert(allocated.compareTo(arrangements.get(aj2).amount.amount) == 0, '分配合计必须等于安排金额')
@@ -277,6 +313,11 @@ package rmb.domain.fundexecution {
                     aj = aj + 1
                 }
                 si = si + 1
+            }
+            if (reverseRelations !== null) {
+                reverseRelations.forEach[relation |
+                    matchedGroup.createAndAddtoReverseRelations(relation.statement, relation.arrangement)
+                ]
             }
             arrangements.forEach[arrangement | arrangement.markMatched(confirmedBy, confirmedAt)]
             matchedGroup

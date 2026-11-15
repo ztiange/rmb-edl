@@ -464,15 +464,15 @@ package rmb.domain.reimbursement {
 
         // 直报报销：先登记并提交直报费用申请，再以该申请创建报销单。
         private op directReimbursementOrder(employee : Employee, purpose : String, costCenter : String) : ReimbursementOrder {
-            val application := applicationService.createDirectApplication(employee, purpose, costCenter)
-            applicationService.submit(application, new Date())
+            val application := applicationService.createDirectApplication(employee, employee, purpose, costCenter)
+            applicationService.submit(employee, application, new Date())
             reimbursementService.createDirectOrder(employee, application)
         }
 
         // 成立并放款一笔借款（UC-01-01 全流程）：申请→受理→批准→放款登记，返回已放款借款单。
         private op disbursedLoan(employee : Employee, amount : BigDecimal, costCenter : String, bankRef : String) : CashAdvanceAuthorizationOrder {
-            val application := applicationService.createAdvanceApplication(employee, '出差调研', costCenter, money(amount))
-            applicationService.submit(application, new Date())
+            val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, money(amount))
+            applicationService.submit(employee, application, new Date())
             val form := application.currentProposal.advanceForm
             form.approveAndActivate(new Date())
             disburse(application, bankRef, 'COMPANY-001')

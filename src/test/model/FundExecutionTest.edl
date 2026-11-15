@@ -546,8 +546,8 @@ package rmb.domain.fundexecution {
             costCenterDAO.^create(applicant.getSource(), costCenter)
             quotaDAO.^create(applicant.getSource(), 'CNY', copyMoney(amount), 3, copyMoney(amount))
             budgetDAO.^create(costCenter, 'CNY', copyMoney(amount))
-            val application := applicationService.createAdvanceApplication(employee, purpose, costCenter, copyMoney(amount))
-            applicationService.submit(application, new Date())
+            val application := applicationService.createAdvanceApplication(employee, employee, purpose, costCenter, copyMoney(amount))
+            applicationService.submit(employee, application, new Date())
             application.currentProposal.advanceForm.approveAndActivate(new Date())
             val arrangement := fundArrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(arrangement)
@@ -573,6 +573,78 @@ package rmb.domain.fundexecution {
             val result := new ReceivingAccount
             result.setAccountNo(accountNo)
             result.setAccountName('员工')
+            result
+        }
+
+        // UC-13-02 V1/V5 + REV-EXP-11：付款与确认退回按净额匹配；缺反向关系或净额不符均拒绝。
+        test-op confirmsDirectionalNetAmountWithReverseStatementRelation() : void {
+            // 1. 准备 1000 元已声明付款安排，以及付出 1200、退回 200 两笔流水
+            val applicant := new ApplicantRef
+            applicant.setId(9L)
+            applicant.setSource('employee-net')
+            applicant.setName('净额测试')
+            val arrangementAmount := new Money
+            arrangementAmount.setAmount(new BigDecimal('1000'))
+            arrangementAmount.setCurrency('CNY')
+            val arrangement := newPaymentArrangement(applicant, arrangementAmount, '差旅', '6222-0009')
+            arrangement.declare('出纳A', new Date(), null)
+            val payment := importStatement('B-NET-PAY', new BigDecimal('-1200'))
+            val returned := importStatement('B-NET-RETURN', new BigDecimal('200'))
+
+            // 2. 尝试不提供反向关系确认 → 应被拒绝，安排与流水均未占用
+            try {
+                confirmationService.confirm(newArrayList(payment, returned), newArrayList(arrangement),
+                    newArrayList(newMoney('1200'), newMoney('200')), '出纳A', new Date())
+                fail('reverse statement must require explicit relation')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement.isDeclared)
+            assertFalse(allocationDAO.existsForStatement(payment))
+
+            // 3. 尝试净额不符组合 → 应被拒绝，原安排保持已声明
+            val wrongPayment := importStatement('B-NET-WRONG', new BigDecimal('-1100'))
+            try {
+                confirmWithReverseRelation(newArrayList(wrongPayment, returned), arrangement, 1100, 200)
+                fail('net amount mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement.isDeclared)
+
+            // 4. 出纳确认退回关系且净额 1000 元 → 匹配组保留关系，原始流水不改写
+            val matchedGroup := confirmWithReverseRelation(newArrayList(payment, returned), arrangement, 1200, 200)
+            assertTrue(arrangement.isMatched)
+            assertEquals(1, matchedGroup.reverseRelations.size)
+            assertEquals(returned, matchedGroup.reverseRelations.get(0).statement)
+            assertEquals(arrangement, matchedGroup.reverseRelations.get(0).arrangement)
+            assertEquals(0, payment.amount.amount.compareTo(new BigDecimal('-1200')))
+            assertEquals(0, returned.amount.amount.compareTo(new BigDecimal('200')))
+        }
+
+        private op importStatement(bankRef : String, amount : BigDecimal) : BankStatement {
+            val row := new BankStatementRow
+            row.setBankRef(bankRef)
+            row.setCounterpartyAccount('6222-0009')
+            row.setCounterpartyName('净额测试')
+            row.setAmount(newMoney(amount.toPlainString))
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('cmb-net.csv', 'COMPANY-001', '出纳A', new Date(), newArrayList(row))
+            statementDAO.findByBankRef(bankRef)
+        }
+
+        private op confirmWithReverseRelation(statements : java.util.List<BankStatement>, arrangement : FundArrangement,
+                paymentAmount : Integer, returnAmount : Integer) : MatchGroup {
+            val relation := new ReverseStatementRelationInput
+            relation.setStatement(statements.get(1))
+            relation.setArrangement(arrangement)
+            confirmationService.confirm(statements, newArrayList(arrangement),
+                newArrayList(newMoney(paymentAmount.toString), newMoney(returnAmount.toString)),
+                newArrayList(relation), '出纳A', new Date())
+        }
+
+        private op newMoney(amount : String) : Money {
+            val result := new Money
+            result.setAmount(new BigDecimal(amount))
+            result.setCurrency('CNY')
             result
         }
     }

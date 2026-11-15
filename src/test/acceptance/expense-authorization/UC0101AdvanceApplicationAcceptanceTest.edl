@@ -1,0 +1,369 @@
+package rmb.domain.authorder {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.expenseaccount.ReimbursementAccountDAO
+    import rmb.domain.fundexecution.BankStatementRow
+    import rmb.domain.fundexecution.BankStatementDAO
+    import rmb.domain.fundexecution.BankStatementImportService
+    import rmb.domain.fundexecution.FundArrangement
+    import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundConfirmationService
+    import rmb.domain.fundexecution.ReverseStatementRelationInput
+    import rmb.domain.external.EmployeeProfileFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.BudgetOccupancyFixtureDAO
+
+    test-case UC0101AdvanceApplicationAcceptanceTest {
+        inject employeeDAO : EmployeeDAO
+        inject applicationService : ExpenseApplicationService
+        inject approvalActorDAO : ApprovalActorDAO
+        inject approvalAssignmentDAO : ApprovalActorRoleAssignmentDAO
+        inject approvalService : ExpenseApplicationApprovalService
+        inject accountDAO : ReimbursementAccountDAO
+        inject arrangementDAO : FundArrangementDAO
+        inject statementDAO : BankStatementDAO
+        inject statementImportService : BankStatementImportService
+        inject confirmationService : FundConfirmationService
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
+        inject occupancyDAO : BudgetOccupancyFixtureDAO
+
+        // 员工提交备用金申请，经流程批准、出纳声明和流水匹配后成立借款及欠款（UC-01-01 主流程 1–10）。
+        test-op completesApplicationApprovalAndConfirmedDisbursement() : void {
+            // 1. 准备申请人、审批责任人及可受理的收款、额度、预算事实
+            val applicant := employeeDAO.^create('UC0101-MAIN', '验收申请人')
+            val approver := employeeDAO.^create('UC0101-APPROVER', '验收审批人')
+            seedFixtures(applicant, 'CC-UC0101', '6222-UC0101', new BigDecimal('10000'))
+            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+
+            // 2. 申请人保存并提交 1000 元备用金申请 → 方案冻结、预算占用、审批待办成立
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '出差调研', 'CC-UC0101', money(new BigDecimal('1000')))
+            assertTrue(application.currentProposal.directForm === null)
+            assertEquals('6222-UC0101', application.currentProposal.advanceForm.receivingAccount.accountNo)
+            assertEquals('验收申请人', application.currentProposal.advanceForm.receivingAccount.accountName)
+            applicationService.submit(applicant, application, new Date())
+            assertTrue(application.currentProposal.isFrozen)
+            assertTrue(application.currentProposal.advanceForm.isPending)
+            assertFalse(occupancyDAO.findByRef(application.currentProposal.budgetOccupancyRef).released)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
+            val approval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            assertEquals('PENDING', approval.outcome)
+
+            // 3. 审批人批准 → 申请生效并形成以待放款申请为来源的付款安排，尚无借款
+            approval.pendingApproval_approve('同意备用金申请')
+            assertTrue(approval.isFinished)
+            assertEquals('APPROVED', approval.outcome)
+            assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
+            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertNotNull(arrangement)
+            assertTrue(arrangement.isPending)
+            assertEquals('6222-UC0101', arrangement.counterpartyAccount)
+            assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
+
+            // 4. 出纳声明已办理，资金执行以等额出账流水确认匹配
+            arrangement.declare('验收出纳', new Date(), 'V-UC0101')
+            assertTrue(arrangement.isDeclared)
+            matchArrangement(arrangement, 'B-UC0101', 'COMPANY-001')
+            assertTrue(arrangement.isMatched)
+
+            // 5. 系统登记放款 → 借款与欠款成立，申请形式已放款且预算继续占用
+            val account := applicationService.registerDisbursement(application, new Date())
+            val loanNote := application.effectiveProposal.advanceForm.loanNote
+            assertNotNull(loanNote)
+            assertTrue(loanNote.isDisbursed)
+            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(1, account.entries.size)
+            assertFalse(occupancyDAO.findByRef(application.effectiveProposal.budgetOccupancyRef).released)
+        }
+
+        // 草稿整体修改保持方案身份，作废后不可修改或提交且不产生预算、审批事实（UC-01-01 V1、V2）。
+        test-op editsDraftAndAbandonsItWithoutStartingApproval() : void {
+            // 1. 申请人保存草稿并整体替换内容 → 同一方案，新草稿形式承载修改结果
+            val applicant := employeeDAO.^create('UC0101-DRAFT', '草稿申请人')
+            seedFixtures(applicant, 'CC-UC0101D', '6222-UC0101D', new BigDecimal('10000'))
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '原始事由', 'CC-UC0101D', money(new BigDecimal('1000')))
+            val proposal := application.currentProposal
+            val originalForm := application.currentProposal.advanceForm
+            applicationService.editAdvanceDraft(applicant, application, '修改后事由', 'CC-UC0101D', money(new BigDecimal('800')))
+            assertEquals(proposal.getId(), application.currentProposal.getId())
+            assertFalse(originalForm.getId() == application.currentProposal.advanceForm.getId())
+            assertEquals('修改后事由', application.currentProposal.purpose)
+            assertEquals(0, application.currentProposal.advanceForm.amount.amount.compareTo(new BigDecimal('800')))
+
+            // 2. 申请人作废草稿 → 留痕，未占预算、未进入审批
+            application.abandon(applicant.name, new Date(), '行程取消')
+            assertTrue(application.currentProposal.advanceForm.isAbandoned)
+            assertEquals(applicant.name, application.abandonedBy)
+            assertEquals('行程取消', application.abandonReason)
+            assertNull(application.currentProposal.budgetOccupancyRef)
+            assertEquals(0, approvalService.approvalsOf(application).size)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101D', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+
+            // 3. 尝试修改或提交已作废草稿 → 应被拒绝，作废事实不变
+            try {
+                applicationService.editAdvanceDraft(applicant, application, '再次修改', 'CC-UC0101D', money(new BigDecimal('500')))
+                fail('abandoned draft must not be edited')
+            } catch (e : Exception) {
+            }
+            try {
+                applicationService.submit(applicant, application, new Date())
+                fail('abandoned draft must not be submitted')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.currentProposal.advanceForm.isAbandoned)
+            assertNull(application.currentProposal.budgetOccupancyRef)
+        }
+
+        // 驳回释放旧轮预算并保留旧方案旧流程，修订重提形成新方案新流程（UC-01-01 V3）。
+        test-op rejectsThenResubmitsWhilePreservingPreviousProposalAndProcess() : void {
+            // 1. 申请人提交首轮申请，审批人驳回 → 首轮预算释放且旧流程结束
+            val applicant := employeeDAO.^create('UC0101-REJECT', '驳回申请人')
+            val approver := employeeDAO.^create('UC0101-REJECT-A', '驳回审批人')
+            seedFixtures(applicant, 'CC-UC0101R', '6222-UC0101R', new BigDecimal('10000'))
+            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '原始事由', 'CC-UC0101R', money(new BigDecimal('1000')))
+            applicationService.submit(applicant, application, new Date())
+            val firstProposal := application.currentProposal
+            val firstForm := firstProposal.advanceForm
+            val firstOccupancyRef := firstProposal.budgetOccupancyRef
+            val firstApproval := approvalService.startApproval(firstForm, applicant, 'ROLE_FINANCE')
+            firstApproval.pendingApproval_reject('请补充公务事由')
+            assertTrue(firstForm.isRejected)
+            assertTrue(firstApproval.isFinished)
+            assertEquals('REJECTED', firstApproval.outcome)
+            assertTrue(occupancyDAO.findByRef(firstOccupancyRef).released)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101R', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+
+            // 2. 申请人以新内容修订并重提 → 新方案、新形式与新占用，旧事实不被覆盖
+            applicationService.reviseAdvance(applicant, application, '补充事由后重提', 'CC-UC0101R', money(new BigDecimal('800')))
+            applicationService.submit(applicant, application, new Date())
+            assertEquals(2, application.currentProposal.sequenceNo)
+            assertFalse(application.currentProposal.getId() == firstProposal.getId())
+            assertFalse(application.currentProposal.advanceForm.getId() == firstForm.getId())
+            assertFalse(application.currentProposal.budgetOccupancyRef == firstOccupancyRef)
+            assertTrue(firstProposal.isFrozen)
+            assertTrue(firstForm.isRejected)
+            assertEquals('原始事由', firstProposal.purpose)
+            assertTrue(firstApproval.activities.exists[it.comment == '请补充公务事由'])
+            assertEquals(firstApproval, approvalService.approvalOf(firstForm))
+
+            // 3. 新轮审批批准 → 两轮流程均可查询，生效内容取新方案
+            val secondApproval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            secondApproval.pendingApproval_approve('同意重提申请')
+            assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
+            assertEquals('补充事由后重提', application.effectiveProposal.purpose)
+            assertEquals(2, approvalService.approvalsOf(application).size)
+            assertEquals(firstApproval, approvalService.approvalOf(firstForm))
+        }
+
+        // 预算不足阻断提交并保留草稿，降低金额后可重提成功（UC-01-01 V5）。
+        test-op blocksInsufficientBudgetThenResubmitsWithinAvailableAmount() : void {
+            // 1. 准备仅有 500 元预算的申请，尝试提交 1000 元 → 应被拒绝
+            val applicant := employeeDAO.^create('UC0101-BUDGET', '预算申请人')
+            seedFixtures(applicant, 'CC-UC0101B', '6222-UC0101B', new BigDecimal('500'))
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '出差调研', 'CC-UC0101B', money(new BigDecimal('1000')))
+            try {
+                applicationService.submit(applicant, application, new Date())
+                fail('insufficient budget must block submission')
+            } catch (e : Exception) {
+            }
+
+            // 2. 检查提交未生效：草稿可编辑、未冻结、无占用和审批
+            assertTrue(application.currentProposal.isDraft)
+            assertTrue(application.currentProposal.advanceForm.isDraft)
+            assertNull(application.currentProposal.submittedAt)
+            assertNull(application.currentProposal.budgetOccupancyRef)
+            assertEquals(0, approvalService.approvalsOf(application).size)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101B', 'CNY').available.amount.compareTo(new BigDecimal('500')))
+
+            // 3. 申请人降低金额到 400 元后重提 → 占用 400 元并进入审批
+            applicationService.editAdvanceDraft(applicant, application, '出差调研', 'CC-UC0101B', money(new BigDecimal('400')))
+            applicationService.submit(applicant, application, new Date())
+            assertTrue(application.currentProposal.advanceForm.isPending)
+            assertEquals(0, occupancyDAO.findByRef(application.currentProposal.budgetOccupancyRef).amount.amount.compareTo(new BigDecimal('400')))
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101B', 'CNY').available.amount.compareTo(new BigDecimal('100')))
+        }
+
+        // 外部收款资料缺失时不保存备用金申请（UC-01-01 V7、REV-EXP-19）。
+        test-op rejectsCreationWhenReceivingAccountIsMissing() : void {
+            // 1. 准备员工、额度与预算，但外部人员主数据没有收款账号和户名
+            val applicant := employeeDAO.^create('UC0101-ACCOUNT', '账户申请人')
+            costCenterDAO.^create(applicant.employeeId, 'CC-UC0101A')
+            quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
+            budgetDAO.^create('CC-UC0101A', 'CNY', money(new BigDecimal('10000')))
+
+            // 2. 尝试创建备用金申请 → 应被拒绝，不形成申请与预算占用
+            try {
+                applicationService.createAdvanceApplication(applicant, applicant, '出差调研', 'CC-UC0101A', money(new BigDecimal('1000')))
+                fail('missing receiving account must block creation')
+            } catch (e : Exception) {
+            }
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101A', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+        }
+
+        // 他人代填、代修改和代提交均被拒绝，原申请内容、状态与预算事实不变（UC-01-01 V10、REV-EXP-13）。
+        test-op rejectsAnotherEmployeeActingForApplicant() : void {
+            // 1. 准备申请人、代办人及一份原始草稿
+            val applicant := employeeDAO.^create('UC0101-SELF', '本人申请人')
+            val other := employeeDAO.^create('UC0101-OTHER', '代办人')
+            seedFixtures(applicant, 'CC-UC0101S', '6222-UC0101S', new BigDecimal('10000'))
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '本人原始事由', 'CC-UC0101S', money(new BigDecimal('1000')))
+
+            // 2. 尝试由他人代填 → 应被拒绝，不产生新申请
+            try {
+                applicationService.createAdvanceApplication(other, applicant, '他人代填', 'CC-UC0101S', money(new BigDecimal('500')))
+                fail('another employee must not create an application for applicant')
+            } catch (e : Exception) {
+            }
+
+            // 3. 尝试由他人修改原草稿 → 应被拒绝，内容与草稿状态不变
+            try {
+                applicationService.editAdvanceDraft(other, application, '他人修改', 'CC-UC0101S', money(new BigDecimal('500')))
+                fail('another employee must not edit the application')
+            } catch (e : Exception) {
+            }
+            assertEquals('本人原始事由', application.currentProposal.purpose)
+            assertEquals(0, application.currentProposal.advanceForm.amount.amount.compareTo(new BigDecimal('1000')))
+            assertTrue(application.currentProposal.advanceForm.isDraft)
+
+            // 4. 尝试由他人代提交 → 应被拒绝，不占预算、不进入审批
+            try {
+                applicationService.submit(other, application, new Date())
+                fail('another employee must not submit the application')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.currentProposal.isDraft)
+            assertTrue(application.currentProposal.advanceForm.isDraft)
+            assertNull(application.currentProposal.budgetOccupancyRef)
+            assertEquals(0, approvalService.approvalsOf(application).size)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101S', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+        }
+
+        // 放款未完成时保留预算且不成立借款；付款后部分退回、净额匹配原安排后继续放款，无需重新审批（UC-01-01 V8、V9）。
+        test-op resumesDisbursementAfterPartialReturnWithoutNewApproval() : void {
+            // 1. 申请人提交 1000 元申请并经审批人批准，形成待办理放款安排
+            val applicant := employeeDAO.^create('UC0101-RESUME', '恢复申请人')
+            val approver := employeeDAO.^create('UC0101-RESUME-A', '恢复审批人')
+            seedFixtures(applicant, 'CC-UC0101R2', '6222-UC0101R2', new BigDecimal('10000'))
+            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '出差调研', 'CC-UC0101R2', money(new BigDecimal('1000')))
+            applicationService.submit(applicant, application, new Date())
+            val approval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            approval.pendingApproval_approve('同意')
+            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val occupancyRef := application.effectiveProposal.budgetOccupancyRef
+
+            // 2. 等待办理及声明后等待流水时均不登记借款，预算持续占用
+            assertTrue(arrangement.isPending)
+            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            assertFalse(occupancyDAO.findByRef(occupancyRef).released)
+            try {
+                applicationService.registerDisbursement(application, new Date())
+                fail('pending arrangement must not register disbursement')
+            } catch (e : Exception) {
+            }
+            arrangement.declare('验收出纳', new Date(), 'V-UC0101-RESUME')
+            try {
+                applicationService.registerDisbursement(application, new Date())
+                fail('declared but unmatched arrangement must not register disbursement')
+            } catch (e : Exception) {
+            }
+            assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
+            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            assertFalse(occupancyDAO.findByRef(occupancyRef).released)
+
+            // 3. 付款 1200 元后退回 200 元；出纳尝试净额 900 元的错误组合 → 应被拒绝
+            val paymentStatement := importStatement('B-UC0101-PAY', arrangement.counterpartyAccount, new BigDecimal('-1200'), 'COMPANY-001')
+            val returnStatement := importStatement('B-UC0101-RETURN', arrangement.counterpartyAccount, new BigDecimal('200'), 'COMPANY-001')
+            val wrongPayment := importStatement('B-UC0101-WRONG', arrangement.counterpartyAccount, new BigDecimal('-1100'), 'COMPANY-001')
+            try {
+                confirmWithReturn(newArrayList(wrongPayment, returnStatement), arrangement, newArrayList(1100, 200))
+                fail('net amount different from arrangement must be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement.isDeclared)
+            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            assertFalse(occupancyDAO.findByRef(occupancyRef).released)
+
+            // 4. 出纳确认退回 200 元属于原安排，净额 1000 元匹配成立 → 原申请前向登记放款
+            val matchedGroup := confirmWithReturn(newArrayList(paymentStatement, returnStatement), arrangement, newArrayList(1200, 200))
+            assertEquals(1, matchedGroup.reverseRelations.size)
+            assertEquals(returnStatement, matchedGroup.reverseRelations.get(0).statement)
+            assertEquals(arrangement, matchedGroup.reverseRelations.get(0).arrangement)
+            assertTrue(arrangement.isMatched)
+            assertEquals(approval, approvalService.approvalOf(application.effectiveProposal.advanceForm))
+            val account := applicationService.registerDisbursement(application, new Date())
+            assertNotNull(application.effectiveProposal.advanceForm.loanNote)
+            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(1, approvalService.approvalsOf(application).size)
+            assertFalse(occupancyDAO.findByRef(occupancyRef).released)
+        }
+
+        private op seedFixtures(employee : Employee, costCenter : String, accountNo : String, budgetAvailable : BigDecimal) : void {
+            profileDAO.^create(employee.employeeId, accountNo, employee.name)
+            costCenterDAO.^create(employee.employeeId, costCenter)
+            quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
+            budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
+        }
+
+        private op money(amount : BigDecimal) : Money {
+            val result := new Money
+            result.setAmount(amount)
+            result.setCurrency('CNY')
+            result
+        }
+
+        private op matchArrangement(arrangement : FundArrangement, bankRef : String, companyAccount : String) : void {
+            val row := new BankStatementRow
+            row.setBankRef(bankRef)
+            row.setCounterpartyAccount(arrangement.counterpartyAccount)
+            row.setCounterpartyName('验收申请人')
+            row.setAmount(money(arrangement.amount.amount.negate()))
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('uc-01-01.csv', companyAccount, '验收出纳', new Date(), newArrayList(row))
+            val statement := statementDAO.findByBankRef(bankRef)
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement),
+                newArrayList(money(arrangement.amount.amount)), '验收出纳', new Date())
+        }
+
+        private op importStatement(bankRef : String, counterpartyAccount : String, amount : BigDecimal, companyAccount : String) : rmb.domain.fundexecution.BankStatement {
+            val row := new BankStatementRow
+            row.setBankRef(bankRef)
+            row.setCounterpartyAccount(counterpartyAccount)
+            row.setCounterpartyName('验收申请人')
+            row.setAmount(money(amount))
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('uc-01-01-resume.csv', companyAccount, '验收出纳', new Date(), newArrayList(row))
+            statementDAO.findByBankRef(bankRef)
+        }
+
+        private op confirmWithReturn(statements : java.util.List<rmb.domain.fundexecution.BankStatement>, arrangement : FundArrangement,
+                allocations : java.util.List<Integer>) : rmb.domain.fundexecution.MatchGroup {
+            val relation := new ReverseStatementRelationInput
+            relation.setStatement(statements.get(1))
+            relation.setArrangement(arrangement)
+            val allocatedAmounts := newArrayList(money(new BigDecimal(allocations.get(0))), money(new BigDecimal(allocations.get(1))))
+            confirmationService.confirm(statements, newArrayList(arrangement), allocatedAmounts,
+                newArrayList(relation), '验收出纳', new Date())
+        }
+    }
+}
