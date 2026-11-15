@@ -8,7 +8,7 @@
 
 | 来源范围 | 当前入口 | 迁移记录与依据 |
 |---|---|---|
-| 旧 module-01 的申请、审批及 module-05 的付款办理 | [UC-01-01 备用金申请](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)；执行确认由 module-13 支持 | 现归备用金申请主流程；直报另见 [UC-01-02](modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)；[来源 01–02](../doc/history/2026-11-14-migration.md#source-01)、[UC1-N1](../doc/decisions/2026-11-14-import.md#uc1-n1) |
+| 旧 module-01 的申请、审批及 module-05 的付款办理 | [UC-01-01 备用金申请](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)；执行确认由 module-13 支持 | 现归备用金申请主流程；直报另见 [UC-01-02](modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)；[来源 01–02](../doc/history/2026-11-14-migration.md#source-01)、[UC1-N1](../doc/decisions/2026-11-14-import.md#uc1-n1)。2026-11-15 起申请方案与处理记录按 [REV-EXP-20](../doc/decisions/2026-11-15-expense-application-proposal.md) 迁移，审批流程归备用金形式按 [REV-EXP-23](../doc/decisions/2026-11-15-approval-record-on-advance-form.md) 调整，申请形式多态承接类别行为、申请单只保留共同事实按 [REV-EXP-24](../doc/decisions/2026-11-15-form-polymorphic-behavior.md) 落地；备用金形式成为申请状态唯一权威，借款仅保留资金事实，首次放款与直报开户来源归费用申请单。审批参与者来源按 [REV-ORG-02](../doc/decisions/2026-11-15-approval-actor-resolution.md) 适配；借款时点与直报开户见 [REV-EXP-21](../doc/decisions/2026-11-15-advance-loan-at-disbursement.md) |
 | 旧 module-02 消费记账；旧 UC-02-02 归属改判与作废重录、UC-02-03 修改 | [UC-02-01 消费登记](modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md) | 采用先记后组单，修改/作废见当前 V1/V2；旧扫码/平台编号已失效；[来源 04](../doc/history/2026-11-14-migration.md#source-04)、[UC2-T1](../doc/decisions/2026-11-14-import.md#uc2-t1) |
 | 旧 module-04 的整理核销、审批生效、结算移交 | [UC-02-02 报销填报与结算](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | 合为本张报销的端到端办理；[来源 03](../doc/history/2026-11-14-migration.md#source-03)、[来源 05](../doc/history/2026-11-14-migration.md#source-05) |
 | 旧 module-05 的 UC-05-03 流水导入、UC-05-04 匹配核对 | [module-13 资金执行](modules/module-13-fund-execution/README.md) | 办理及声明归消费方，导入与匹配归支持用例；[来源 06](../doc/history/2026-11-14-migration.md#source-06)。该历史说明自述 2026-11-11 口径，未取得独立原始确认记录 |
@@ -18,6 +18,12 @@
 组织与访问控制模块原 README 标为“新建模块，无前版直接对应”，原文见[本轮快照](../doc/history/2026-11-14-module-readmes.md)。本次沿用该来源说明，未补造独立历史确认日期。
 
 ## 迁移待办入口
+
+2026-11-15 module-11 暂退出本期，[旧用例入口](modules/module-11-organization/README.md)保留 UC-11-01/02/04 的追溯；UC-11-03 为 R4 中已移除的注销编号，不复用。各流程现自行提供责任人查询接口，原 UC-11-04 的规则迁入[流程引擎公共衔接说明](cross-cutting/workflow-integration.md)，[流程与责任人索引](cross-cutting/process-responsibilities.md)保留。依据见 [REV-ORG-01D](../doc/decisions/2026-11-15-workflow-owned-assignee-query.md)，原文见[历史快照](../doc/history/2026-11-15-module-11-before-exit.md)。
+
+2026-11-15 原 UC-11-01 的账号开通职责由 [UC-12-02](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) 流程 D 承接，停用 / 启用统一归其流程 C；员工入离职触发的账号联动不随职责迁移恢复。依据见 [REV-AC-03](../doc/decisions/2026-11-15-local-account-provisioning.md)：本期管理员独立开通本地账号，账号标识不强制等于工号。此处记录需求归属调整；账号开通、凭证状态与访问控制的模型及验收同步情况见 [AC-03](reviews/organization-access-control.md#ac-03-账号生命周期有两个家)。
+
+员工管理、员工标识通用政策及员工状态与账号联动随 [ORG-03](reviews/organization-access-control.md#org-03-r1r2r4-把单一-hr-政策写成系统规则)、[ORG-04](reviews/organization-access-control.md#org-04-同事务整体回滚与外部员工源不兼容) 延期，不作为本期 RBAC 的前置；历史 R1/R2/R4 保留供追溯。
 
 只维护任务入口，不复制业务待决问题的完整正文。
 

@@ -1,28 +1,41 @@
 package rmb.domain.authorder.integration {
 
+    import java.math.BigDecimal
     import java.util.Date
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
-    import rmb.domain.authorder.ApplicationMaterial
-    import rmb.domain.authorder.BusinessAffair
-    import rmb.domain.authorder.CashAdvanceApplication
-    import rmb.domain.authorder.CashAdvanceApplicationDAO
+    import rmb.domain.authorder.AdvanceApplicationForm
+    import rmb.domain.authorder.ApplicationForm
     import rmb.domain.authorder.CashAdvanceAuthorizationOrder
     import rmb.domain.authorder.CashAdvanceAuthorizationOrderDAO
+    import rmb.domain.authorder.DirectApplicationForm
+    import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.ExpenseApplicationCategory
+    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.ReceivingAccount
+    import rmb.domain.authorder.port.EmployeeProfilePort
     import rmb.domain.expenseaccount.AuthorizationOrderRef
     import rmb.domain.expenseaccount.ReimbursementAccount
     import rmb.domain.expenseaccount.ReimbursementAccountDAO
     import rmb.domain.expenseaccount.TransactionRef
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
-    import rmb.domain.fundexecution.integration.CashAdvanceFundService
+    import rmb.domain.fundexecution.integration.ExpenseApplicationFundService
     import static com.uniquesoft.uidl.validation.Validates.*
 
     // 借款单作为费用账户的授权来源：契约只留事由快照。
     ref-binding AuthorizationOrderRefFromCashAdvance for AuthorizationOrderRef {
         from CashAdvanceAuthorizationOrder {
-            description : affair.purpose
+            description : purpose
+        }
+    }
+
+    // 直报费用账户以费用申请单为授权来源；账户在申请登记生效时开立。
+    // 开户事件先于生效指针写入触发，引用投影取当前已冻结方案，不读取生效指针。
+    ref-binding AuthorizationOrderRefFromExpenseApplication for AuthorizationOrderRef {
+        from ExpenseApplication {
+            description : currentProposal.purpose
         }
     }
 
@@ -33,85 +46,165 @@ package rmb.domain.authorder.integration {
         }
     }
 
-    // UC-01-01 应用服务：只保留创建申请与放款事实登记两件跨聚合的事。
-    // 受理/审批/驳回由申请实体自身与批准事件监听器完成，调用方直接调实体信号；
-    // 核心包（authorder）不依赖资金执行与费用账户，跨模块编排都收在这里。
-    service CashAdvanceService {
+    // UC-01-01 / UC-01-02 应用服务：创建、编辑、提交、修订与放款确认。
+    // 受理与状态迁移归申请形式实体；跨聚合账户与资金编排归本服务与事件监听器。
+    service ExpenseApplicationService {
 
-        inject applicationDAO : CashAdvanceApplicationDAO
+        inject applicationDAO : ExpenseApplicationDAO
+        inject loanNoteDAO : CashAdvanceAuthorizationOrderDAO
         inject accountDAO : ReimbursementAccountDAO
         inject arrangementDAO : FundArrangementDAO
+        inject profilePort : EmployeeProfilePort
 
-        // 步骤 1：员工本人发起，材料保存即必填齐全（校验在 DAO）
-        op createApplication(employee : Employee, material : ApplicationMaterial) : CashAdvanceApplication {
+        // 步骤 1：创建备用金申请；收款账户从外部主数据取得并复制为方案快照。
+        op createAdvanceApplication(employee : Employee, purpose : String, costCenter : String, amount : Money) : ExpenseApplication {
             Assert(employee !== null, '员工档案不能为空')
-            applicationDAO.^create(ref-build ApplicantRef(employee), material)
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
+            val account := profilePort.receivingAccountOf(employee.employeeId)
+            Assert(account !== null, '收款账户缺失，不能保存')
+            Assert(account.accountNo !== null && account.accountNo.trim.length > 0, '收款账号不能为空')
+            Assert(account.accountName !== null && account.accountName.trim.length > 0, '收款户名不能为空')
+
+            val application := applicationDAO.^create(ref-build ApplicantRef(employee), ExpenseApplicationCategory.advance)
+            val proposal := application.createAndAddtoProposals(1, purpose, costCenter)
+            proposal.replaceContent(purpose, costCenter,
+                create AdvanceApplicationForm(application, copyMoney(amount), receivingAccount(account.accountNo, account.accountName)),
+                new Date())
+            application.replaceCurrentProposal(proposal)
+            application
         }
 
-        // 步骤 9：按「已办理＋已匹配」登记放款事实——员工往来余额增加，借款单标记已放款。
-        // 安排未匹配则不登记欠款（安排 ≠ 已付）；已放款是终态，重复登记进不来。
-        op registerDisbursement(loanNote : CashAdvanceAuthorizationOrder, disbursedAt : Date) : ReimbursementAccount {
-            Assert(loanNote !== null, '借款单不能为空')
-            Assert(loanNote.isIssued, '借款单已登记放款')
-            Assert(disbursedAt !== null, '放款时间不能为空')
+        // UC-01-02 步骤 1：直报只登记事由与费用归属，不填写金额、不占预算、不审批。
+        op createDirectApplication(employee : Employee, purpose : String, costCenter : String) : ExpenseApplication {
+            Assert(employee !== null, '员工档案不能为空')
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
 
-            val sourceName := typeof(CashAdvanceAuthorizationOrder).getName()
-            val arrangement := arrangementDAO.findBySource(loanNote.getId(), sourceName)
+            val application := applicationDAO.^create(ref-build ApplicantRef(employee), ExpenseApplicationCategory.direct)
+            val proposal := application.createAndAddtoProposals(1, purpose, costCenter)
+            proposal.replaceContent(purpose, costCenter, create DirectApplicationForm(application), new Date())
+            application.replaceCurrentProposal(proposal)
+            application
+        }
+
+        // V1：提交前整体替换当前草稿方案的内容，不新增方案。
+        op editAdvanceDraft(application : ExpenseApplication, purpose : String, costCenter : String, amount : Money) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.advanceForm !== null, '只有备用金申请可编辑备用金方案')
+            val employee := ref-resolve application.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            val account := profilePort.receivingAccountOf(employee.employeeId)
+            Assert(account !== null, '收款账户缺失，不能保存')
+            application.editCurrentProposal(purpose, costCenter,
+                create AdvanceApplicationForm(application, copyMoney(amount), receivingAccount(account.accountNo, account.accountName)))
+        }
+
+        op editDirectDraft(application : ExpenseApplication, purpose : String, costCenter : String) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.directForm !== null, '只有直报申请可编辑直报方案')
+            application.editCurrentProposal(purpose, costCenter, create DirectApplicationForm(application))
+        }
+
+        op submit(application : ExpenseApplication, submittedAt : Date) : void {
+            Assert(application !== null, '费用申请不能为空')
+            application.submit(submittedAt)
+        }
+
+        // V3：复制被驳回方案的业务内容，建立新方案及同类型的新形式对象。
+        op reviseAdvance(application : ExpenseApplication, purpose : String, costCenter : String, amount : Money) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.advanceForm !== null, '只有备用金申请可按备用金形式修订')
+            val employee := ref-resolve application.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            val account := profilePort.receivingAccountOf(employee.employeeId)
+            Assert(account !== null, '收款账户缺失，不能保存')
+            val currentForm := application.currentProposal.advanceForm
+            currentForm.revise(purpose, costCenter,
+                create AdvanceApplicationForm(application, copyMoney(amount), receivingAccount(account.accountNo, account.accountName)))
+        }
+
+        // 步骤 9–10：按「已办理＋已匹配」登记放款；此时才成立借款、费用账户与放款流水。
+        op registerDisbursement(application : ExpenseApplication, disbursedAt : Date) : ReimbursementAccount {
+            Assert(application !== null, '费用申请不能为空')
+            Assert(disbursedAt !== null, '放款时间不能为空')
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null && proposal.isFrozen, '生效方案不存在')
+            val form := proposal.advanceForm
+            Assert(form !== null && form.isAwaitingFund, '生效备用金形式不在待放款状态')
+
+            val sourceName := typeof(ExpenseApplication).getName()
+            val arrangement := arrangementDAO.findBySource(application.getId(), sourceName)
             Assert(arrangement !== null, '放款安排不存在')
             Assert(arrangement.isMatched, '放款尚未确认已匹配，不能登记欠款')
+            Assert(form.loanNote === null, '该备用金形式已成立借款')
 
-            var account := accountDAO.findByAuthorization(loanNote.getId(), sourceName)
-            if (account === null) {
-                account = accountDAO.^create(ref-build AuthorizationOrderRef(loanNote), loanNote.applicant, copyMoney(loanNote.requestAmount))
-            }
-            account.postTransaction(ref-build TransactionRef(arrangement), copyMoney(loanNote.requestAmount), disbursedAt)
-            loanNote.markDisbursed(disbursedAt)
+            val note := loanNoteDAO.^create(application.applicant, application, proposal.purpose,
+                copyMoney(form.amount), proposal.costCenter, copyReceivingAccount(form.receivingAccount))
+            Assert(accountDAO.findByAuthorization(note.getId(), typeof(CashAdvanceAuthorizationOrder).getName()) === null,
+                '该借款单已开立费用账户')
+            val account := accountDAO.^create(ref-build AuthorizationOrderRef(note), application.applicant, copyMoney(form.amount))
+            account.postTransaction(ref-build TransactionRef(arrangement), copyMoney(form.amount), disbursedAt)
+
+            form.loanNote := note
+            form.markDisbursed(disbursedAt)
+            note.markDisbursed(disbursedAt)
             account
         }
 
-        // 费用账户与借款单各自持有嵌入金额，避免同一个 Money 实例被两个实体共享。
         private op copyMoney(amount : Money) : Money {
             val result := new Money
             result.amount := amount.amount
             result.currency := amount.currency
             result
         }
+
+        private op copyReceivingAccount(account : ReceivingAccount) : ReceivingAccount {
+            receivingAccount(account.accountNo, account.accountName)
+        }
+
+        private op receivingAccount(accountNo : String, accountName : String) : ReceivingAccount {
+            val result := new ReceivingAccount
+            result.accountNo := accountNo
+            result.accountName := accountName
+            result
+        }
     }
 
-    // 步骤 4–6 编排：批准事件触发后成立借款单并自动形成放款安排。
-    // 跨聚合编排不放进申请实体，由监听器承接（on approve 在状态迁移后同步触发，同事务，异常回滚批准）。
-    entity-events-listener CashAdvanceApprovalEvents for CashAdvanceApplication {
-        inject loanNoteDAO : CashAdvanceAuthorizationOrderDAO
-        inject fundService : CashAdvanceFundService
+    // 备用金形式批准后形成首次放款安排；状态机触发事件，跨模块事实由编排层落地。
+    entity-events-listener AdvanceApplicationFormEvents for AdvanceApplicationForm {
+        inject fundService : ExpenseApplicationFundService
 
-        on approve(approvedBy : String, approvedAt : Date) {
-            val material := ^entity.material
-            val note := loanNoteDAO.^create(^entity.applicant, copyAffair(material.affair), copyMoney(material.amount),
-                material.expenseType, material.costCenter, ^entity.payeeAccount)
-            ^entity.loanNote := note
-            fundService.arrangePayment(note, note.payeeAccount)
+        on approve(approvedAt : Date) {
+            val application := ^entity.application
+            if (application !== null && ^entity.isAwaitingFund) {
+                fundService.arrangeAdvancePayment(application)
+            }
         }
 
-        // 生成的事件接口要求每个状态机信号都有实现；本监听器只编排 approve，其余置空。
-        on replaceMaterial(newMaterial : ApplicationMaterial) {}
-        on submit(submittedAt : Date) {}
-        on abandon(abandonedBy : String, abandonedAt : Date, reason : String) {}
-        on reject(rejectedBy : String, rejectedAt : Date, reason : String) {}
-        on revise(newMaterial : ApplicationMaterial) {}
+        on submitForApproval(submittedAt : Date) {}
+        on reject(rejectedAt : Date) {}
+        on markDisbursed(disbursedAt : Date) {}
+        on markEconomicallySettled(settledAt : Date) {}
+        on abandon(abandonedAt : Date) {}
 
-        op copyMoney(amount : Money) : Money {
-            val result := new Money
-            result.amount := amount.amount
-            result.currency := amount.currency
-            result
+    }
+
+    // 直报形式登记生效时开立零余额往来账户；直报没有处理记录或流程实例。
+    entity-events-listener DirectApplicationFormEvents for DirectApplicationForm {
+        inject accountDAO : ReimbursementAccountDAO
+
+        on activate(activatedAt : Date) {
+            val application := ^entity.application
+            if (application !== null && ^entity.isEffective) {
+                val zero := new Money
+                zero.amount := 0bd
+                zero.currency := 'CNY'
+                accountDAO.^create(ref-build AuthorizationOrderRef(application), application.applicant, zero)
+            }
         }
 
-        op copyAffair(affair : BusinessAffair) : BusinessAffair {
-            val result := new BusinessAffair
-            result.purpose := affair.purpose
-            result.periodStart := affair.periodStart
-            result.periodEnd := affair.periodEnd
-            result
-        }
+        on abandon(abandonedAt : Date) {}
     }
 }

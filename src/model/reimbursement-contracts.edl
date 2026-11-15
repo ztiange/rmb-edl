@@ -6,4 +6,9 @@ package rmb.domain.reimbursement {
     ref-contract LoanNoteRef {
         description : String
     }
+
+    // 直报费用申请作为报销单的来源（替代原“报销单自身开立往来账户”的直报入口）。
+    ref-contract ExpenseApplicationRef {
+        description : String
+    }
 }

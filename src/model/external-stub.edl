@@ -5,6 +5,7 @@ package rmb.domain.external {
     import java.util.Date
     import rmb.domain.Money
     import rmb.domain.authorder.port.EmployeeProfilePort
+    import rmb.domain.authorder.port.EmployeeReceivingAccount
     import rmb.domain.authorder.port.QuotaPolicyPort
     import rmb.domain.authorder.port.QuotaLimits
     import rmb.domain.authorder.port.BudgetPort
@@ -20,7 +21,8 @@ package rmb.domain.external {
 
     entity EmployeeProfileFixture {
         readonly required employeeId : String
-        readonly required payeeAccount : String
+        readonly required accountNo : String
+        readonly required accountName : String
     }
 
     // 本人可选的费用归属候选：一个工号多行，员工在申请材料中选定其一。
@@ -67,10 +69,11 @@ package rmb.domain.external {
     }
 
     entity-dao EmployeeProfileFixtureDAO for EmployeeProfileFixture {
-        op ^create(employeeId : String, payeeAccount : String) : EmployeeProfileFixture {
+        op ^create(employeeId : String, accountNo : String, accountName : String) : EmployeeProfileFixture {
             Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
-            Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号不能为空')
-            create EmployeeProfileFixture(employeeId, payeeAccount)
+            Assert(accountNo !== null && accountNo.trim.length > 0, '收款账号不能为空')
+            Assert(accountName !== null && accountName.trim.length > 0, '收款户名不能为空')
+            create EmployeeProfileFixture(employeeId, accountNo, accountName)
         }
 
         op findByEmployeeId(employeeId : String) : EmployeeProfileFixture {
@@ -166,8 +169,12 @@ package rmb.domain.external {
             costCenterDAO.costCentersOf(employeeId)
         }
 
-        op payeeAccountOf(employeeId : String) : String {
-            profileDAO.findByEmployeeId(employeeId)?.payeeAccount
+        op receivingAccountOf(employeeId : String) : EmployeeReceivingAccount {
+            val fixture := profileDAO.findByEmployeeId(employeeId)
+            if (fixture === null) {
+                return null
+            }
+            new EmployeeReceivingAccount(fixture.accountNo, fixture.accountName)
         }
     }
 

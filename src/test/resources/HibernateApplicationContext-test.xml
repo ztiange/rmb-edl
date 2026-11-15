@@ -25,13 +25,30 @@
         class="org.springframework.orm.jpa.LocalContainerEntityManagerFactoryBean">
     <property name="dataSource" ref="dataSource" />
     <property name="persistenceProviderClass" value="org.hibernate.jpa.HibernatePersistenceProvider" />
+    <property name="mappingResources">
+      <list>
+        <value>META-INF/rmb-orm.xml</value>
+      </list>
+    </property>
     <property name="packagesToScan">
       <list>
+        <value>edu.fudan.langlab.domain.workflow.impl</value>
+        <value>edu.fudan.langlab.domain.task.impl</value>
+        <value>edu.fudan.langlab.domain.security.impl</value>
+        <value>edu.fudan.langlab.domain.organization.impl</value>
+        <value>edu.fudan.langlab.domain.saas.impl</value>
+        <value>edu.fudan.langlab.domain.common.impl</value>
+        <value>edu.fudan.langlab.domain.code.impl</value>
+        <value>edu.fudan.langlab.domain.document.impl</value>
+        <value>edu.fudan.langlab.domain.log.impl</value>
+        <value>edu.fudan.langlab.domain.region.impl</value>
+        <value>edu.fudan.langlab.domain.updater.impl</value>
         <value>edu.fudan.langlab.domain.statemachine.impl</value>
         <value>rmb.domain.accessctl.impl</value>
         <value>rmb.domain.organization.impl</value>
         <value>rmb.domain.expenseaccount.impl</value>
         <value>rmb.domain.authorder.impl</value>
+        <value>rmb.domain.authorder.integration.impl</value>
         <value>rmb.domain.fundexecution.impl</value>
         <value>rmb.domain.external.impl</value>
         <value>rmb.domain.evidence.impl</value>
@@ -73,10 +90,24 @@
   <bean id="hibernateEventWiring" class="edu.fudan.mylang.pf.HibernateEventWiring" />
 
   <context:component-scan base-package="edu.fudan.mylang.pf" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.workflow">
+    <context:exclude-filter
+        expression="edu\.fudan\.langlab\.domain\.workflow\.impl\.CommonProcessTask2TskTaskAdaptorImpl"
+        type="regex" />
+  </context:component-scan>
+  <context:component-scan base-package="edu.fudan.langlab.domain.task" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.security" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.organization" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.saas" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.common" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.code" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.document" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.log" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.region" />
+  <context:component-scan base-package="edu.fudan.langlab.domain.updater" />
   <context:component-scan base-package="edu.fudan.langlab.domain.statemachine" />
   <context:component-scan base-package="rmb.domain.accessctl" />
   <context:component-scan base-package="rmb.domain.organization" />
-  <context:component-scan base-package="rmb.domain.user_reactor" />
   <context:component-scan base-package="rmb.domain.expenseaccount" />
   <context:component-scan base-package="rmb.domain.authorder" />
   <context:component-scan base-package="rmb.domain.fundexecution" />

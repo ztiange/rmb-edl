@@ -1,0 +1,68 @@
+package rmb.domain.accessctl {
+
+    import java.util.UUID
+
+    test-case UC1203AuthenticationAcceptanceTest {
+        inject accountService : AccountService
+        inject rbacService : RbacService
+
+        // 账号加密码认证按状态放行：正常进入系统，待首改仅进入改密门禁，停用拒绝（UC-12-03 主流程、V2、V3）。
+        test-op authenticatesByPasswordAndAccountState() : void {
+            // 1. 开通账号并重置已知临时密码
+            val accountId := 'local-' + UUID.randomUUID.toString
+            val account := accountService.provisionAccount(accountId)
+            accountService.resetPassword(account, 'temp-pass-1')
+
+            // 2. 待首改账号凭正确密码登录 → 登录成功但只能改密
+            val pendingLogin := accountService.authenticate(accountId, 'temp-pass-1')
+            assertEquals(account, pendingLogin)
+            assertTrue(pendingLogin.isPasswordChangeRequired)
+
+            // 3. 完成首改后凭新密码登录 → 正常账号
+            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+            val activeLogin := accountService.authenticate(accountId, 'new-pass-1')
+            assertEquals(account, activeLogin)
+            assertTrue(activeLogin.isActive)
+
+            // 4. 停用账号 → 即使密码正确也拒绝登录
+            accountService.disable(account)
+            assertEquals(null, accountService.authenticate(accountId, 'new-pass-1'))
+        }
+
+        // 密码不符拒绝登录且不产生状态迁移（UC-12-03 V1）。
+        test-op rejectsWrongPasswordWithoutChangingState() : void {
+            // 1. 开通正常账号
+            val accountId := 'local-' + UUID.randomUUID.toString
+            val account := accountService.provisionAccount(accountId)
+            accountService.resetPassword(account, 'temp-pass-1')
+            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+
+            // 2. 错误密码登录 → 应拒绝，账号仍正常
+            assertEquals(null, accountService.authenticate(accountId, 'wrong-pass-1'))
+            assertTrue(account.isActive)
+        }
+
+        // 待首改账号即使拥有角色和授权也不能办业务，改密后才获得通行权（UC-12-03 V3、UC-12-01 §7）。
+        test-op keepsPendingLoginBehindBusinessGate() : void {
+            // 1. 待首改账号拥有完整角色授权
+            val suffix := UUID.randomUUID.toString
+            val accountId := 'account-' + suffix
+            val account := accountService.provisionAccount(accountId)
+            accountService.resetPassword(account, 'temp-pass-1')
+            val role := rbacService.createRole('role-' + suffix, '财务经办')
+            val resource := rbacService.createResource('expense-' + suffix, '报销')
+            val selectedAction := resource.createAction('submit-' + suffix, '提交')
+            rbacService.grantPermission(role, selectedAction)
+            rbacService.assignRole(account, role)
+
+            // 2. 登录成功但业务动作判定拒绝
+            assertTrue(accountService.authenticate(accountId, 'temp-pass-1').isPasswordChangeRequired)
+            assertFalse(accountService.isAllowed(account, resource.code, selectedAction.code))
+
+            // 3. 完成首改后同一登录身份获得业务动作通行权
+            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+            assertTrue(accountService.authenticate(accountId, 'new-pass-1').isActive)
+            assertTrue(accountService.isAllowed(account, resource.code, selectedAction.code))
+        }
+    }
+}

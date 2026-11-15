@@ -82,6 +82,9 @@ package rmb.domain.reimbursement {
         // 指定借款单（可空＝直报）；一单冲一借。
         loanNote : LoanNoteRef
 
+        // 直报费用的来源申请；与借款单二选一。
+        directApplication : ExpenseApplicationRef
+
         roundNo : Integer := 1
 
         part lines : ReimbursementLine[*] opposite reimbursementOrder
@@ -261,13 +264,17 @@ package rmb.domain.reimbursement {
 
     entity-dao ReimbursementOrderDAO for ReimbursementOrder {
 
-        // 步骤 1：员工创建报销单，指定借款单（loanNote 可空＝直报），币种与费用归属定格。
-        op ^create(applicant : ApplicantRef, loanNote : LoanNoteRef, currency : String, costCenter : String) : ReimbursementOrder {
+        // 步骤 1：员工创建报销单，指定借款单或直报费用申请；币种与费用归属定格。
+        op ^create(applicant : ApplicantRef, loanNote : LoanNoteRef, directApplication : ExpenseApplicationRef,
+                currency : String, costCenter : String) : ReimbursementOrder {
             Assert(applicant !== null, '申请人不能为空')
             Assert(currency !== null && currency.trim.length > 0, '币种不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(loanNote !== null || directApplication !== null, '报销单必须关联借款单或直报费用申请')
+            Assert(loanNote === null || directApplication === null, '报销单不能同时关联借款单与直报费用申请')
             create ReimbursementOrder(applicant, currency, costCenter)[
                 it.loanNote := loanNote
+                it.directApplication := directApplication
             ]
         }
     }

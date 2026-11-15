@@ -27,7 +27,7 @@ package  rmb.domain.organization{
         }
     }
 
-    // 统一创建入口；创建后由 user_reactor.EmployeeListener 自动开通登录用户
+    // 统一创建入口；员工与本地账号的联动已退出本期。
     entity-dao EmployeeDAO for Employee {
 
         op ^create(newEmployeeId : String, newName : String) : Employee {

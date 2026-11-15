@@ -1,0 +1,24 @@
+package rmb.domain.authorder {
+
+    import edu.fudan.langlab.domain.organization.Party
+    import edu.fudan.langlab.domain.security.ISystemUserService
+    import edu.fudan.langlab.domain.security.User
+
+    // 仅测试期提供：EDL 流程运行时需要登录用户服务，模型测试没有登录态。
+    service ApprovalTestSystemUserService implements ISystemUserService {
+        op getCurrentUser() : User {
+            null
+        }
+
+        op setCurrentUser(user : User) : void {
+        }
+
+        op getCurrentUserAsParty() : Party {
+            null
+        }
+
+        op logout() : void {
+        }
+    }
+
+}

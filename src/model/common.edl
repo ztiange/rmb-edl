@@ -1,7 +1,7 @@
 package rmb.domain.common{
 
         // 申请人身份契约：承载 (id, source) 身份 + name 快照；来源固定为 Employee。
-    // 绑定见 rmb.domain.user_reactor 的 ApplicantRefFromEmployee。
+    // 绑定见 rmb.domain.organization.integration 的 ApplicantRefFromEmployee。
     ref-contract ApplicantRef {
         name : String
     }

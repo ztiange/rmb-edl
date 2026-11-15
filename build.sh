@@ -47,6 +47,33 @@ fi
 }
 echo "==> 使用编译器：$COMPILER"
 
+# 模型中的 ApprovalActor 等实体继承运行时 Party，编译器需要在 source 中看到
+# 运行时 EDL 模型；--ignore-classpath-models 仍用于排除 jar 内嵌的旧模型。
+RUNTIME_MODEL_DIRS=()
+find_runtime_models() {
+  local root
+  for root in \
+    "${EDL_RUNTIME_DIR:-}" \
+    "$REPO_DIR/lang-edl-v5/edl-runtime" \
+    "$REPO_DIR/edl-runtime" \
+    "$HOME/Projects/lang-edl-v5/edl-runtime"; do
+    [[ -n "$root" && -d "$root" ]] || continue
+    if [[ -d "$root/edl.common/src/model" || -d "$root/edldomain/src/main/model" ]]; then
+      [[ -d "$root/edl.common/src/model" ]] && echo "$root/edl.common/src/model"
+      [[ -d "$root/edldomain/src/main/model" ]] && echo "$root/edldomain/src/main/model"
+      return 0
+    fi
+  done
+}
+while IFS= read -r dir; do
+  RUNTIME_MODEL_DIRS+=("$dir")
+done < <(find_runtime_models)
+if (( ${#RUNTIME_MODEL_DIRS[@]} > 0 )); then
+  echo "==> 使用运行时模型：${RUNTIME_MODEL_DIRS[*]}"
+else
+  echo "警告：未找到运行时 EDL 模型；继承运行时实体的模型可能无法生成。" >&2
+fi
+
 mvn_project() {
   ( cd "$PROJECT_DIR" && "$MVN" $MVN_OPTS "$@" )
 }
@@ -62,12 +89,22 @@ mvn_project compile
 GEN_DIR="$PROJECT_DIR/target/edl-gen"
 mkdir -p "$GEN_DIR"
 echo "==> 生成 EDL Java 源码"
-"$JAVA_HOME/bin/java" -jar "$COMPILER" \
-  --ignore-classpath-models \
-  --base-dir "$PROJECT_DIR" \
-  --output-dir "$GEN_DIR" \
-  --classpath "$PROJECT_DIR/target/classes:$(cat "$PROJECT_DIR/target/gen-cp.txt")" \
-  "$PROJECT_DIR/src/model"
+if (( ${#RUNTIME_MODEL_DIRS[@]} > 0 )); then
+  "$JAVA_HOME/bin/java" -jar "$COMPILER" \
+    --ignore-classpath-models \
+    --base-dir "$PROJECT_DIR" \
+    --output-dir "$GEN_DIR" \
+    --classpath "$PROJECT_DIR/target/classes:$(cat "$PROJECT_DIR/target/gen-cp.txt")" \
+    "$PROJECT_DIR/src/model" \
+    "${RUNTIME_MODEL_DIRS[@]}"
+else
+  "$JAVA_HOME/bin/java" -jar "$COMPILER" \
+    --ignore-classpath-models \
+    --base-dir "$PROJECT_DIR" \
+    --output-dir "$GEN_DIR" \
+    --classpath "$PROJECT_DIR/target/classes:$(cat "$PROJECT_DIR/target/gen-cp.txt")" \
+    "$PROJECT_DIR/src/model"
+fi
 
 echo "==> 编译生成的 Java 源码"
 mvn_project compile
@@ -78,7 +115,7 @@ mvn_project dependency:build-classpath \
   -Dmdep.outputFile="$PROJECT_DIR/target/test-gen-cp.txt" \
   -Dmdep.includeScope=test
 
-echo "==> 生成 EDL 测试源码"
+echo "==> 生成 EDL 模型单元测试与验收测试源码"
 rm -rf "$TEST_GEN_DIR"
 mkdir -p "$TEST_GEN_DIR"
 "$JAVA_HOME/bin/java" -jar "$COMPILER" \
@@ -86,7 +123,8 @@ mkdir -p "$TEST_GEN_DIR"
   --base-dir "$PROJECT_DIR" \
   --output-dir "$TEST_GEN_DIR" \
   --classpath "$PROJECT_DIR/target/classes:$(cat "$PROJECT_DIR/target/test-gen-cp.txt")" \
-  "$PROJECT_DIR/src/test/model"
+  "$PROJECT_DIR/src/test/model" \
+  "$PROJECT_DIR/src/test/acceptance"
 
 echo "==> 重新编译主源码并运行 EDL 测试"
 rm -rf "$PROJECT_DIR/target/classes"

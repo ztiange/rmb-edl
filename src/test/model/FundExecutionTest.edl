@@ -4,13 +4,29 @@ package rmb.domain.fundexecution {
     import java.util.Date
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
-    import rmb.domain.authorder.BusinessAffair
+    import rmb.domain.authorder.CashAdvanceAuthorizationOrder
     import rmb.domain.authorder.CashAdvanceAuthorizationOrderDAO
+    import rmb.domain.authorder.ExpenseApplicationCategory
+    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.ReceivingAccount
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterFixtureDAO
+    import rmb.domain.external.EmployeeProfileFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.fundexecution.integration.CashAdvanceFundService
+    import rmb.domain.organization.EmployeeDAO
 
     test-case FundExecutionTest {
 
         inject cashAdvanceOrderDAO : CashAdvanceAuthorizationOrderDAO
+        inject expenseApplicationDAO : ExpenseApplicationDAO
+        inject employeeDAO : EmployeeDAO
+        inject applicationService : ExpenseApplicationService
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
         inject cashAdvanceFundService : CashAdvanceFundService
         inject fundArrangementDAO : FundArrangementDAO
         inject statementImportService : BankStatementImportService
@@ -78,27 +94,23 @@ package rmb.domain.fundexecution {
 
         // UC-01-01 步骤 6–7：审批后形成付款安排（待办理），出纳声明后转已办理；凭证号可选。
         test-op arrangesAndDeclaresPayment() : void {
-            // 1. 借款单成立
+            // 1. 准备一张已批准的备用金申请
             val applicant := new ApplicantRef
             applicant.setId(1L)
             applicant.setSource('employee-1')
             applicant.setName('张三')
-            val affair := new BusinessAffair
-            affair.setPurpose('差旅')
             val requestAmount := new Money
             requestAmount.setAmount(new BigDecimal('1000'))
             requestAmount.setCurrency('CNY')
-            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
 
-            // 2. 形成放款安排 → 待办理，来源身份与事由快照定格
-            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0001')
+            // 2. 审批生效即形成放款安排；来源是费用申请单，不是放款后才成立的借款单
+            val arrangement := newPaymentArrangement(applicant, requestAmount, '差旅', '6222-0001')
             assertTrue(arrangement.isPending)
             assertEquals(FundDirection.payment, arrangement.fundDirection)
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
             assertEquals('差旅', arrangement.source.description)
-            assertEquals(authorizationOrder.getId(), arrangement.source.getId())
-            assertEquals('rmb.domain.authorder.CashAdvanceAuthorizationOrder', arrangement.source.getSource())
-            assertEquals(arrangement, fundArrangementDAO.findBySource(authorizationOrder.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder'))
+            assertEquals('rmb.domain.authorder.ExpenseApplication', arrangement.source.getSource())
+            assertEquals(arrangement, fundArrangementDAO.findBySource(arrangement.source.getId(), 'rmb.domain.authorder.ExpenseApplication'))
 
             // 3. 出纳声明已办理（带凭证号）→ 转已办理并进入待确认清单
             arrangement.declare('出纳A', new Date(), 'V-001')
@@ -109,6 +121,7 @@ package rmb.domain.fundexecution {
             assertTrue(fundArrangementDAO.declaredArrangements.exists[it == arrangement])
 
             // 4. 退款安排允许省略凭证号
+            val authorizationOrder := newAuthorizationOrder(applicant, requestAmount, '差旅')
             val refundAmount := new Money
             refundAmount.setAmount(new BigDecimal('100'))
             refundAmount.setCurrency('CNY')
@@ -125,13 +138,10 @@ package rmb.domain.fundexecution {
             applicant.setId(2L)
             applicant.setSource('employee-2')
             applicant.setName('李四')
-            val affair := new BusinessAffair
-            affair.setPurpose('差旅')
             val requestAmount := new Money
             requestAmount.setAmount(new BigDecimal('1000'))
             requestAmount.setCurrency('CNY')
-            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0002')
+            val arrangement := newPaymentArrangement(applicant, requestAmount, '差旅', '6222-0002')
 
             val row := new BankStatementRow
             row.setBankRef('B-101')
@@ -187,13 +197,10 @@ package rmb.domain.fundexecution {
             applicant.setId(3L)
             applicant.setSource('employee-3')
             applicant.setName('王五')
-            val affair := new BusinessAffair
-            affair.setPurpose('差旅')
             val requestAmount := new Money
             requestAmount.setAmount(new BigDecimal('1000'))
             requestAmount.setCurrency('CNY')
-            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0003')
+            val arrangement := newPaymentArrangement(applicant, requestAmount, '差旅', '6222-0003')
             arrangement.declare('出纳A', new Date(), 'V-201')
 
             val row1 := new BankStatementRow
@@ -243,12 +250,10 @@ package rmb.domain.fundexecution {
             applicant1.setId(4L)
             applicant1.setSource('employee-4')
             applicant1.setName('赵六')
-            val affair1 := new BusinessAffair
-            affair1.setPurpose('差旅')
             val request1 := new Money
             request1.setAmount(new BigDecimal('400'))
             request1.setCurrency('CNY')
-            val authorizationOrder1 := cashAdvanceOrderDAO.^create(applicant1, affair1, request1, '差旅', 'CC-001', '6222-0004')
+            val authorizationOrder1 := newAuthorizationOrder(applicant1, request1, '差旅')
             val refund1 := cashAdvanceFundService.arrangeRefund(authorizationOrder1, 'COMPANY-001', request1)
             refund1.declare('出纳A', new Date(), null)
 
@@ -256,12 +261,10 @@ package rmb.domain.fundexecution {
             applicant2.setId(5L)
             applicant2.setSource('employee-5')
             applicant2.setName('钱七')
-            val affair2 := new BusinessAffair
-            affair2.setPurpose('差旅')
             val request2 := new Money
             request2.setAmount(new BigDecimal('600'))
             request2.setCurrency('CNY')
-            val authorizationOrder2 := cashAdvanceOrderDAO.^create(applicant2, affair2, request2, '差旅', 'CC-001', '6222-0005')
+            val authorizationOrder2 := newAuthorizationOrder(applicant2, request2, '差旅')
             val refund2 := cashAdvanceFundService.arrangeRefund(authorizationOrder2, 'COMPANY-001', request2)
             refund2.declare('出纳A', new Date(), null)
 
@@ -301,13 +304,10 @@ package rmb.domain.fundexecution {
             applicant.setId(6L)
             applicant.setSource('employee-6')
             applicant.setName('孙八')
-            val affair := new BusinessAffair
-            affair.setPurpose('差旅')
             val requestAmount := new Money
             requestAmount.setAmount(new BigDecimal('1000'))
             requestAmount.setCurrency('CNY')
-            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0006')
+            val arrangement := newPaymentArrangement(applicant, requestAmount, '差旅', '6222-0006')
             arrangement.declare('出纳A', new Date(), null)
 
             val shortRow := new BankStatementRow
@@ -334,7 +334,7 @@ package rmb.domain.fundexecution {
             assertFalse(allocationDAO.existsForStatement(shortStatement))
 
             // 2. 方向不符：退款安排 1000 + 付款流水 -1000 → 应被拒绝
-            val refundOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
+            val refundOrder := newAuthorizationOrder(applicant, requestAmount, '差旅')
             val refundArrangement := cashAdvanceFundService.arrangeRefund(refundOrder, 'COMPANY-001', requestAmount)
             refundArrangement.declare('出纳A', new Date(), null)
 
@@ -362,8 +362,11 @@ package rmb.domain.fundexecution {
             assertFalse(allocationDAO.existsForStatement(paymentStatement))
 
             // 3. 币种不符：CNY 安排 + USD 流水 → 应被拒绝
-            val currencyOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val currencyArrangement := cashAdvanceFundService.arrangePayment(currencyOrder, '6222-0006')
+            val currencyApplicant := new ApplicantRef
+            currencyApplicant.setId(61L)
+            currencyApplicant.setSource('employee-6b')
+            currencyApplicant.setName('孙八')
+            val currencyArrangement := newPaymentArrangement(currencyApplicant, requestAmount, '差旅', '6222-0006')
             currencyArrangement.declare('出纳A', new Date(), null)
 
             val usdRow := new BankStatementRow
@@ -393,20 +396,20 @@ package rmb.domain.fundexecution {
         // UC-13-02 V6：两侧均大于 1 的 N:M 组合直接拒绝，不产生任何匹配与占用。
         test-op rejectsManyToMany() : void {
             // 1. 准备：两笔付款安排 500，两笔出账流水 500
-            val applicant := new ApplicantRef
-            applicant.setId(7L)
-            applicant.setSource('employee-7')
-            applicant.setName('周九')
-            val affair := new BusinessAffair
-            affair.setPurpose('差旅')
             val requestAmount := new Money
             requestAmount.setAmount(new BigDecimal('500'))
             requestAmount.setCurrency('CNY')
-            val authorizationOrder1 := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val arrangement1 := cashAdvanceFundService.arrangePayment(authorizationOrder1, '6222-0007')
+            val applicant1 := new ApplicantRef
+            applicant1.setId(71L)
+            applicant1.setSource('employee-7')
+            applicant1.setName('周九')
+            val arrangement1 := newPaymentArrangement(applicant1, requestAmount, '差旅', '6222-0007')
             arrangement1.declare('出纳A', new Date(), null)
-            val authorizationOrder2 := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val arrangement2 := cashAdvanceFundService.arrangePayment(authorizationOrder2, '6222-0007')
+            val applicant2 := new ApplicantRef
+            applicant2.setId(72L)
+            applicant2.setSource('employee-7b')
+            applicant2.setName('周九')
+            val arrangement2 := newPaymentArrangement(applicant2, requestAmount, '差旅', '6222-0007')
             arrangement2.declare('出纳A', new Date(), null)
 
             val row1 := new BankStatementRow
@@ -467,13 +470,10 @@ package rmb.domain.fundexecution {
             applicant.setId(8L)
             applicant.setSource('employee-8')
             applicant.setName('吴十')
-            val affair := new BusinessAffair
-            affair.setPurpose('差旅')
             val requestAmount := new Money
             requestAmount.setAmount(new BigDecimal('1000'))
             requestAmount.setCurrency('CNY')
-            val authorizationOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val arrangement := cashAdvanceFundService.arrangePayment(authorizationOrder, '6222-0008')
+            val arrangement := newPaymentArrangement(applicant, requestAmount, '差旅', '6222-0008')
             arrangement.declare('出纳A', new Date(), null)
 
             val row := new BankStatementRow
@@ -495,8 +495,11 @@ package rmb.domain.fundexecution {
             assertTrue(arrangement.isMatched)
 
             // 2. 用同一笔流水确认另一笔安排 → 应被拒绝（流水已占用）
-            val otherOrder := cashAdvanceOrderDAO.^create(applicant, affair, requestAmount, '差旅', 'CC-001', '6222-0000')
-            val otherArrangement := cashAdvanceFundService.arrangePayment(otherOrder, '6222-0008')
+            val otherApplicant := new ApplicantRef
+            otherApplicant.setId(81L)
+            otherApplicant.setSource('employee-8b')
+            otherApplicant.setName('吴十')
+            val otherArrangement := newPaymentArrangement(otherApplicant, requestAmount, '差旅', '6222-0008')
             otherArrangement.declare('出纳A', new Date(), null)
             val otherAllocation := new Money
             otherAllocation.setAmount(new BigDecimal('1000'))
@@ -531,6 +534,46 @@ package rmb.domain.fundexecution {
             } catch (e : Exception) {
             }
             assertFalse(allocationDAO.existsForStatement(secondStatement))
+        }
+
+        // 资金执行测试只准备已批准的备用金申请；审批通过时由事件形成首次放款安排，
+        // 不在这里重复验证额度、预算与审批门禁。
+        private op newPaymentArrangement(applicant : ApplicantRef, amount : Money, purpose : String,
+                payeeAccount : String) : FundArrangement {
+            val employee := employeeDAO.^create(applicant.getSource(), applicant.getName())
+            val costCenter := 'CC-' + applicant.getSource()
+            profileDAO.^create(applicant.getSource(), payeeAccount, applicant.getName())
+            costCenterDAO.^create(applicant.getSource(), costCenter)
+            quotaDAO.^create(applicant.getSource(), 'CNY', copyMoney(amount), 3, copyMoney(amount))
+            budgetDAO.^create(costCenter, 'CNY', copyMoney(amount))
+            val application := applicationService.createAdvanceApplication(employee, purpose, costCenter, copyMoney(amount))
+            applicationService.submit(application, new Date())
+            application.currentProposal.advanceForm.approveAndActivate(new Date())
+            val arrangement := fundArrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertNotNull(arrangement)
+            arrangement
+        }
+
+        private op copyMoney(amount : Money) : Money {
+            val result := new Money
+            result.setAmount(amount.amount)
+            result.setCurrency(amount.currency)
+            result
+        }
+
+        // 资金执行测试中的退款来源是放款后成立的借款单。
+        private op newAuthorizationOrder(applicant : ApplicantRef, amount : Money, purpose : String) : CashAdvanceAuthorizationOrder {
+            val application := expenseApplicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
+            val note := cashAdvanceOrderDAO.^create(applicant, application, purpose, amount, 'CC-001', receivingAccount('6222-0000'))
+            note.markDisbursed(new Date())
+            note
+        }
+
+        private op receivingAccount(accountNo : String) : ReceivingAccount {
+            val result := new ReceivingAccount
+            result.setAccountNo(accountNo)
+            result.setAccountName('员工')
+            result
         }
     }
 }

@@ -39,6 +39,21 @@
 | [REV-EXP-17：银行失败与退汇延期](2026-11-14-bank-return-deferred.md) | 特殊记录的导入、匹配与恢复处理本期暂不考虑，保留后续待办 |
 | [REV-EXP-18：终止放款待定分支](2026-11-14-loan-termination-pending.md) | UC-01-01 新增 V11 待定分支，终止职责、条件与预算释放仍待裁决 |
 | [REV-EXP-19：备用金收款账户必填](2026-11-15-advance-receiving-account-required.md) | 收款账号和户名为备用金申请必填；缺失时不保存、不提交 |
+| [REV-ORG-01：员工主数据按客户适配](2026-11-15-employee-reference-scope.md) | 原 module-11 能力归属已由 [REV-ORG-01D](2026-11-15-workflow-owned-assignee-query.md) 替代；员工管理及 R1/R2/R4 适用范围随 ORG-03 延期，不作为本期 RBAC 前置 |
+| [REV-ORG-01A：按申请人上下文查询流程节点责任人](2026-11-15-workflow-responsibility-query.md) | 唯一责任人、配置异常与任务系统改派边界保留；上下文由 REV-ORG-01C 扩展，能力归属由 [REV-ORG-01D](2026-11-15-workflow-owned-assignee-query.md) 调整为各流程提供接口 |
+| [REV-ORG-01B：授权角色、流程职责与节点责任人](2026-11-15-role-duty-terminology.md) | 区分功能授权、节点职责和具体办理人员，统一人员与职责查询的术语 |
+| [REV-ORG-01C：聚焦流程、节点与上下文查询](2026-11-15-process-responsibility-scope.md) | 建立流程与责任人索引，ORG-02 移出本轮范围，上下文不限于申请人 |
+| [REV-ORG-01D：module-11 退出本期，查询归各流程](2026-11-15-workflow-owned-assignee-query.md) | 保留 RBAC，各流程查询责任人，规则迁入流程引擎公共衔接说明；员工与账号联动延期；当时待决的账号开通已由 [REV-AC-03](2026-11-15-local-account-provisioning.md) 确认 |
+| [REV-AC-01：账号状态与权限判定一致性](2026-11-15-account-state-integrity.md) | 待首改只能改密、启用恢复停用前状态继续适用；其中员工可用性及离职启用限制已按 [REV-ORG-01D](2026-11-15-workflow-owned-assignee-query.md) 延期，不作为本期启用前提 |
+| [REV-AC-03：管理员独立开通本地账号](2026-11-15-local-account-provisioning.md) | 账号标识不强制等于工号；开通归 UC-12-02，沿用凭证与授权规则，外部身份接入延期 |
+| [REV-AC-05：删除动作延期](2026-11-15-delete-action-scope.md) | 本期不删除动作；保留停用授权、撤销授权和移除角色分配，后续再确认删除入口与审计留痕 |
+| [REV-AC-06：动作名称可改、动作码不可变](2026-11-15-action-name-and-code.md) | 允许修改名称；动作码创建后不可变，确需新码时新建动作并显式迁移授权 |
+| [REV-EXP-20：费用申请单、方案与流程处理记录](2026-11-15-expense-application-proposal.md) | 统一申请单与多方案；提交后冻结，驳回修订保留旧方案；每方案至多一个流程实例 |
+| [REV-EXP-21：借款时点与直报开户](2026-11-15-advance-loan-at-disbursement.md) | 放款确认后成立借款；直报生效时开户，报销单引用直报申请 |
+| [REV-EXP-22：申请形式子类承载类别状态机](2026-11-15-form-owned-state-machines.md) | 备用金与直报状态机分别落在两个具体形式子类；申请单与方案不再运行并集状态机 |
+| [REV-EXP-23：审批流程归备用金形式](2026-11-15-approval-record-on-advance-form.md) | 每份备用金形式至多一个审批流程；直报无处理记录；方案通过单一逻辑 `form()` 读取形式 |
+| [REV-EXP-24：申请形式多态承接类别行为](2026-11-15-form-polymorphic-behavior.md) | 申请单只保存共同事实；共同形式行为经 `ApplicationForm` 多态承接，类别专属事实与操作归具体形式；备用金形式为申请状态唯一权威，借款只留资金事实，首次放款与直报开户来源归申请单；收紧 REV-EXP-22 第 4、6 点 |
+| [REV-ORG-02：审批参与者经接口解析](2026-11-15-approval-actor-resolution.md) | 流程承载审批；参与者来源由接口决定，不决定审批级数或策略 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 
@@ -47,3 +62,4 @@
 - [术语与编号索引](../../spec/glossary.md#已裁决记录)
 - [可更新的移植清单](../../spec/migration.md)
 - [费用申请与报销评审台账](../../spec/reviews/expense-flow.md)：评审进度仍可更新；其中已有处理记录未全部转为独立决策日志，不能视为不可变证据。
+- [组织与访问控制评审台账](../../spec/reviews/organization-access-control.md)：逐项记录员工引用、账号状态与权限判定的处理进度。

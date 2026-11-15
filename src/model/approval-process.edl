@@ -1,0 +1,131 @@
+package rmb.domain.authorder {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import edu.fudan.langlab.domain.organization.Party
+    import rmb.domain.organization.Employee
+    import rmb.domain.authorder.port.ApprovalActorContext
+    import rmb.domain.authorder.port.ApprovalActorPort
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 流程参与者适配：process 的 actor 只能是运行时 Party；
+    // 该实体只承载“员工如何成为流程参与者”，不承担角色选择策略。
+    entity ApprovalActor extends Party {
+        required employee : Employee
+
+        op getEntityName() : String {
+            employee.name
+        }
+    }
+
+    entity-dao ApprovalActorDAO for ApprovalActor {
+        op ^create(employee : Employee) : ApprovalActor {
+            Assert(employee !== null, '员工档案不能为空')
+            Assert(findByEmployee(employee) === null, '同一员工不能重复建立流程参与者')
+            create ApprovalActor(employee)
+        }
+
+        op findByEmployee(employee : Employee) : ApprovalActor {
+            #[from ApprovalActor as a where a.employee = {employee}].uniqueResult
+        }
+    }
+
+    // 备用金审批流程：一份备用金形式对应至多一个审批流程实例。
+    // 直报没有处理记录，也不建立流程实例。
+    process ExpenseApplicationApproval '备用金申请审批' {
+
+        form : AdvanceApplicationForm
+        applicantId : String
+        costCenter : String
+        amount : BigDecimal
+        approverRole : String
+        outcome : String
+
+        inject approvalActorPort : ApprovalActorPort
+
+        op approvalContext() : ApprovalActorContext {
+            new ApprovalActorContext(form.application.getId(), form.getId(), applicantId, costCenter, amount)
+        }
+
+        op resolveApprover() : Party {
+            approvalActorPort.actorForRole(approverRole, approvalContext())
+        }
+
+        actor approver {
+            resolveApprover()
+        }
+
+        activity pendingApproval() '待审批'
+
+        start(form : AdvanceApplicationForm, applicant : Employee, approverRole : String) : pendingApproval {
+            Assert(form !== null && form.isPending, '备用金形式不在待审批状态')
+            val application := form.application
+            Assert(application !== null, '审批形式必须属于费用申请')
+            val proposal := application.currentProposal
+            Assert(proposal !== null && proposal.isFrozen, '只有已提交方案可进入审批')
+            Assert(proposal.advanceForm !== null && proposal.advanceForm.getId() == form.getId(),
+                '只能审批当前提交的备用金形式')
+            Assert(applicant !== null, '申请人不能为空')
+            Assert(approverRole !== null && approverRole.trim.length > 0, '审批角色不能为空')
+            this.form := form
+            this.applicantId := applicant.employeeId
+            this.costCenter := proposal.costCenter
+            this.amount := form.amount.amount
+            this.approverRole := approverRole
+            this.outcome := 'PENDING'
+        } log-message {
+            '提交备用金申请审批'
+        }
+
+        decision pendingApproval by approver {
+            initializer {}
+
+            branch approve(comment : String) '批准' {
+                this.outcome := 'APPROVED'
+                this.form.approveAndActivate(new Date())
+                forward end
+            } log-message {
+                comment
+            }
+
+            branch reject(comment : String) '驳回' {
+                this.outcome := 'REJECTED'
+                this.form.rejectAndReleaseBudget(new Date())
+                forward end
+            } log-message {
+                comment
+            }
+        } task-message {
+            '备用金申请待审批'
+        }
+    }
+
+    // 编排入口：提交成功后按当前备用金形式启动审批；旧形式的历史流程不被后续轮次覆盖。
+    service ExpenseApplicationApprovalService {
+
+        op startApproval(form : AdvanceApplicationForm, applicant : Employee, approverRole : String) : ExpenseApplicationApproval {
+            Assert(form !== null && form.isPending, '备用金形式不在待审批状态')
+            val application := form.application
+            Assert(application !== null, '审批形式必须属于费用申请')
+            val proposal := application.currentProposal
+            Assert(proposal !== null && proposal.isFrozen, '只有已提交方案可进入审批')
+            Assert(proposal.advanceForm !== null && proposal.advanceForm.getId() == form.getId(),
+                '只能审批当前提交的备用金形式')
+            Assert(applicant !== null, '申请人不能为空')
+            Assert(approverRole !== null && approverRole.trim.length > 0, '审批角色不能为空')
+            Assert(approvalOf(form) === null, '该备用金形式已有审批流程')
+            val approval := create ExpenseApplicationApproval()
+            approval.^start(form, applicant, approverRole)
+            approval
+        }
+
+        op approvalOf(form : AdvanceApplicationForm) : ExpenseApplicationApproval {
+            #[from ExpenseApplicationApproval as p where p.form = {form}].uniqueResult
+        }
+
+        // 旧形式与旧流程长期保留；按申请查询可得到全部历史轮次。
+        op approvalsOf(application : ExpenseApplication) : Iterable<ExpenseApplicationApproval> {
+            #[from ExpenseApplicationApproval as p where p.form.application = {application}].list
+        }
+    }
+}

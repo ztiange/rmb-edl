@@ -1,55 +1,11 @@
-package rmb.domain.user_reactor {
-
-    import rmb.domain.organization.Employee
-    import rmb.domain.accessctl.User
-    import rmb.domain.accessctl.UserService
-    import rmb.domain.accessctl.PasswordPolicy
-
-    import static com.uniquesoft.uidl.validation.Validates.*
+package rmb.domain.organization.integration {
 
     import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.Employee
 
-    // ApplicantRef 只承载 (id, source) 身份 + name 快照；来源固定为 Employee。
     ref-binding ApplicantRefFromEmployee for ApplicantRef {
         from Employee {
             name : name
-        }
-    }
-
-
-    // Employee 生命周期 → 登录用户联动：
-    //   创建(entityStarted) : 用工号开通 User（初始密码随机生成、无人知晓，状态 passwordChangeRequired；
-    //                         由管理员重置临时密码并线下分发，见 spec UC-11-01 / 密码策略 P3/P4）
-    //   离职(resign)        : 停用 User（inactive，enabled=false，RBAC 授权随之失效）；
-    //                         离职是终态（本期不引入注销），账号只停用不删除，档案保留可查
-    // 同工号账号已存在 → 拒绝建档（UC-11-01 V2）：不收养既有账号，Assert 失败回滚员工创建。
-    // 幂等：离职时账号已不存在则跳过。联动与员工操作同步执行、同事务，失败整体回滚。
-    entity-events-listener EmployeeListener for Employee {
-
-        inject userService : UserService
-
-        // 用工号找账号；工号为空时视为没有账号
-        op findUser(employee : Employee) : User {
-            val userId := employee.employeeId
-            if (userId === null || userId.trim.length == 0) {
-                return null
-            }
-            userService.findByUserId(userId)
-        }
-
-        on entityStarted() {
-            val userId := ^entity.employeeId
-            if (userId !== null && userId.trim.length > 0) {
-                Assert(findUser(^entity) === null, 'Account already exists for this employee ID')
-                userService.register(userId, ^entity.name, PasswordPolicy.randomInitialPassword())
-            }
-        }
-
-        on resign() {
-            val user := findUser(^entity)
-            if (user !== null) {
-                userService.disable(user)
-            }
         }
     }
 }

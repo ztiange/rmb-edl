@@ -23,9 +23,9 @@ package rmb.domain.reimbursement {
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.authorder.CashAdvanceAuthorizationOrder
-    import rmb.domain.authorder.ApplicationMaterial
-    import rmb.domain.authorder.BusinessAffair
-    import rmb.domain.authorder.integration.CashAdvanceService
+    import rmb.domain.authorder.AdvanceApplicationForm
+    import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.external.EmployeeProfileFixtureDAO
     import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
@@ -49,7 +49,7 @@ package rmb.domain.reimbursement {
         inject confirmationService : FundConfirmationService
         inject invoiceDAO : InvoiceDAO
         inject admissionService : InvoiceAdmissionService
-        inject cashAdvanceService : CashAdvanceService
+        inject applicationService : ExpenseApplicationService
         inject profileDAO : EmployeeProfileFixtureDAO
         inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
@@ -82,7 +82,7 @@ package rmb.domain.reimbursement {
             seedEmployee('E202', 'CC-202', '6222-0202')
             val entry := registerEntry(employee, new BigDecimal('100'), '差旅', '交通', '支付宝')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420202', '0442', new BigDecimal('100'))
-            val rebOrder := reimbursementService.createDirectOrder(employee, 'CNY', 'CC-202')
+            val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-202')
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
 
             // 2. 提交生效 → 征召转权威占用，消费主张被占用
@@ -116,7 +116,7 @@ package rmb.domain.reimbursement {
             seedEmployee('E203', 'CC-203', '6222-0203')
             val entry := registerEntry(employee, new BigDecimal('1000'), '差旅', '住宿', '支付宝')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420203', '0442', new BigDecimal('1000'))
-            val rebOrder := reimbursementService.createDirectOrder(employee, 'CNY', 'CC-203')
+            val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-203')
             val account := settlementService.accountFor(rebOrder)
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
@@ -145,8 +145,8 @@ package rmb.domain.reimbursement {
             assertTrue(rebOrder.isSettled)
         }
 
-        // UC-02-02 V7 平账 + UC2-T11：借款报销认账后子账户余额归零 → 报销单即结清（无收付安排），
-        // 平账事件触发借款单聚合自身转经济结清（证明两层结清与 listener 链，走真实 approve 信号）。
+        // UC-02-02 V7 平账 + UC2-T11 + REV-EXP-24：借款报销认账后子账户余额归零 → 报销单即结清（无收付安排），
+        // 平账事件使备用金形式转经济结清；借款单只同步记录结清时间事实。
         test-op loanReimbursementBalancedSettlesLoan() : void {
             // 1. 准备员工，成立并放款 1000 借款（子账户余额 1000，借款单已放款）
             val employee := employeeDAO.^create('E204', '赵六')
@@ -169,13 +169,17 @@ package rmb.domain.reimbursement {
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertNull(arrangementDAO.findBySource(rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
 
-            // 4. 平账事件触发借款单经济结清（借款单聚合自身状态行为，UC2-T11）
+            // 4. 平账事件触设备用金形式经济结清，借款单同步记录资金事实
+            val form := advanceFormOf(loanNote)
+            assertTrue(form.isEconomicallySettled)
+            assertNotNull(form.economicallySettledAt)
             assertTrue(loanNote.isEconomicallySettled)
             assertNotNull(loanNote.economicallySettledAt)
+            assertEquals(form.economicallySettledAt, loanNote.economicallySettledAt)
         }
 
         // UC-02-02 消费>借款 + UC2-T6 冲完才补：认账冲减后余额<0 → 形成补付安排（差额＝消费−借款）；
-        // 补付匹配登记结清后余额归零，平账事件再触发借款单经济结清。
+        // 补付匹配登记结清后余额归零，平账事件再触发备用金形式经济结清。
         test-op loanReimbursementOverLoanSupplements() : void {
             // 1. 准备员工，成立并放款 1000 借款（子账户余额 1000）
             val employee := employeeDAO.^create('E205', '钱七')
@@ -190,26 +194,30 @@ package rmb.domain.reimbursement {
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', new Date())
 
-            // 3. 批准 → 认账冲减 1500，余额 -500（公司欠）→ 补付安排 500，报销单未结清、借款单未经济结清
+            // 3. 批准 → 认账冲减 1500，余额 -500（公司欠）→ 补付安排 500，报销单未结清、备用金形式未经济结清
             rebOrder.approve('审批人A', new Date())
             assertTrue(rebOrder.isEffective)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
+            assertTrue(advanceFormOf(loanNote).isDisbursed)
+            assertFalse(advanceFormOf(loanNote).isEconomicallySettled)
             assertFalse(loanNote.isEconomicallySettled)
             val arrangement := arrangementDAO.findBySource(rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder')
             assertNotNull(arrangement)
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-0205', arrangement.counterpartyAccount)
 
-            // 4. 补付匹配＋登记结清 → 余额归零、报销单结清，平账触发借款单经济结清
+            // 4. 补付匹配＋登记结清 → 余额归零、报销单结清，平账触发备用金形式经济结清
             matchArrangement(arrangement, 'B-205S', 'COMPANY-001')
             settlementService.registerAdjustmentSettled(rebOrder, new Date())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
+            assertTrue(advanceFormOf(loanNote).isEconomicallySettled)
             assertTrue(loanNote.isEconomicallySettled)
+            assertEquals(advanceFormOf(loanNote).economicallySettledAt, loanNote.economicallySettledAt)
         }
 
         // UC-02-02 V5 分次中间张：消费<借款，认账冲减后余额>0（员工仍欠）→ 报销单认账即结清，
-        // 不形成收付安排（冲完才补、结清才退），借款单未经济结清（可在同一借款单再建报销单）。
+        // 不形成收付安排（冲完才补、结清才退），备用金形式与借款均未经济结清。
         test-op loanReimbursementIntermediateSettles() : void {
             // 1. 准备员工，成立并放款 5000 借款（子账户余额 5000）
             val employee := employeeDAO.^create('E206', '孙八')
@@ -230,7 +238,9 @@ package rmb.domain.reimbursement {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('3133')))
             assertNull(arrangementDAO.findBySource(rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
 
-            // 4. 借款单未经济结清（员工仍欠 3133），仍处已放款态
+            // 4. 备用金形式未经济结清（员工仍欠 3133），仍处已放款态；借款只记录同一资金事实
+            assertTrue(advanceFormOf(loanNote).isDisbursed)
+            assertFalse(advanceFormOf(loanNote).isEconomicallySettled)
             assertTrue(loanNote.isDisbursed)
             assertFalse(loanNote.isEconomicallySettled)
         }
@@ -242,7 +252,7 @@ package rmb.domain.reimbursement {
             seedEmployee('E207', 'CC-207', '6222-0207')
             val entry := registerEntry(employee, new BigDecimal('100'), '差旅', '交通', '支付宝')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420207', '0442', new BigDecimal('100'))
-            val rebOrder := reimbursementService.createDirectOrder(employee, 'CNY', 'CC-207')
+            val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-207')
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', new Date())
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
@@ -264,7 +274,7 @@ package rmb.domain.reimbursement {
             seedEmployee('E208', 'CC-208', '6222-0208')
             val entry := registerEntry(employee, new BigDecimal('128'), '差旅', '餐饮', '微信')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420208', '0442', new BigDecimal('80'))
-            val rebOrder := reimbursementService.createDirectOrder(employee, 'CNY', 'CC-208')
+            val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-208')
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
 
             // 2. 尝试提交 → 票面 80 < 报销 128 应被拒绝，报销单仍草稿、未占用
@@ -288,7 +298,7 @@ package rmb.domain.reimbursement {
             val invoiceOfB := admitInvoice(ownerB, InvoiceForm.taxInvoice, '04420210', '0442', new BigDecimal('100'))
 
             // 2. 甲创建直报单，征召乙的票据 → 提交应被拒绝（非本人归属），报销单仍草稿
-            val rebOrder := reimbursementService.createDirectOrder(ownerA, 'CNY', 'CC-209')
+            val rebOrder := directReimbursementOrder(ownerA, '直报差旅', 'CC-209')
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoiceOfB))
             try {
                 rebOrder.submit('示例公司', new Date())
@@ -306,7 +316,7 @@ package rmb.domain.reimbursement {
             seedEmployee('E211', 'CC-211', '6222-0211')
             val entry := registerEntry(employee, new BigDecimal('100'), '差旅', '交通', '支付宝')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420211', '0442', new BigDecimal('100'))
-            val rebOrder := reimbursementService.createDirectOrder(employee, 'CNY', 'CC-211')
+            val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-211')
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', new Date())
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
@@ -327,7 +337,7 @@ package rmb.domain.reimbursement {
 
         // 端到端旅程（UC-01-01 + UC-02-02，spec §9 示例）：借款申请→放款→多次报销→补付结算→两层结清。
         // 借款 5000；报销1＝1867（四明细含一明细多票）→V5 中间张；报销2＝680→V5；报销3＝2800→余额<0 补付 347→
-        // 出纳声明＋流水匹配＋登记结清→子账户归零、报销单结清、平账触发借款单经济结清（T6/T8/T11）。
+        // 出纳声明＋流水匹配＋登记结清→子账户归零、报销单结清、平账触发备用金形式经济结清（T6/T8/T11）。
         test-op fullJourneyAdvanceToMultipleReimbursementsUntilSettled() : void {
             // 1. 准备员工与桩，走借款全流程：申请→受理→批准→放款，子账户余额＝借款额 5000
             val employee := employeeDAO.^create('E301', '旅程甲')
@@ -355,10 +365,11 @@ package rmb.domain.reimbursement {
             order1.submit('示例公司', new Date())
             order1.approve('审批人A', new Date())
 
-            // 3. 检查报销1＝分次中间张（V5）：冲减 1867 后余额 3133>0，报销单结清、无收付安排、借款单未经济结清
+            // 3. 检查报销1＝分次中间张（V5）：冲减 1867 后余额 3133>0，报销单结清、无收付安排、备用金未经济结清
             assertTrue(order1.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('3133')))
             assertNull(arrangementDAO.findBySource(order1.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
+            assertFalse(advanceFormOf(loanNote).isEconomicallySettled)
             assertFalse(loanNote.isEconomicallySettled)
             assertEquals(0, consumptionDAO.findByRef('REIMB-' + order1.getId() + '-1').amount.amount.compareTo(new BigDecimal('1867')))
 
@@ -396,8 +407,10 @@ package rmb.domain.reimbursement {
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(order3.isSettled)
 
-            // 7. 完成态：借款单经济结清（平账事件触发，T11），三张报销单均结清，预算累计消耗 5347
+            // 7. 完成态：备用金形式经济结清、借款记录结清时间（平账事件触发，T11），三张报销单均结清，预算累计消耗 5347
+            assertTrue(advanceFormOf(loanNote).isEconomicallySettled)
             assertTrue(loanNote.isEconomicallySettled)
+            assertEquals(advanceFormOf(loanNote).economicallySettledAt, loanNote.economicallySettledAt)
             assertNotNull(loanNote.economicallySettledAt)
             assertTrue(order1.isSettled)
             assertTrue(order2.isSettled)
@@ -408,7 +421,7 @@ package rmb.domain.reimbursement {
 
         // 播种外部桩：主数据（收款账号＋可选归属）、额度规则（宽松，避免借款门禁干扰）、部门可用预算。
         private op seedEmployee(employeeId : String, costCenter : String, payeeAccount : String) : void {
-            profileDAO.^create(employeeId, payeeAccount)
+            profileDAO.^create(employeeId, payeeAccount, employeeId)
             costCenterDAO.^create(employeeId, costCenter)
             quotaDAO.^create(employeeId, 'CNY', money(new BigDecimal('100000')), 10, money(new BigDecimal('1000000')))
             budgetDAO.^create(costCenter, 'CNY', money(new BigDecimal('1000000')))
@@ -445,43 +458,43 @@ package rmb.domain.reimbursement {
             result
         }
 
-        private op material(purpose : String, expenseType : String, costCenter : String, amount : BigDecimal) : ApplicationMaterial {
-            val affair := new BusinessAffair
-            affair.setPurpose(purpose)
-            affair.setPeriodStart(new Date())
-            affair.setPeriodEnd(new Date())
-            val result := new ApplicationMaterial
-            result.setAffair(affair)
-            result.setExpenseType(expenseType)
-            result.setCostCenter(costCenter)
-            result.setAmount(money(amount))
-            result
+        private op advanceFormOf(loanNote : CashAdvanceAuthorizationOrder) : AdvanceApplicationForm {
+            loanNote.application.effectiveProposal.advanceForm
+        }
+
+        // 直报报销：先登记并提交直报费用申请，再以该申请创建报销单。
+        private op directReimbursementOrder(employee : Employee, purpose : String, costCenter : String) : ReimbursementOrder {
+            val application := applicationService.createDirectApplication(employee, purpose, costCenter)
+            applicationService.submit(application, new Date())
+            reimbursementService.createDirectOrder(employee, application)
         }
 
         // 成立并放款一笔借款（UC-01-01 全流程）：申请→受理→批准→放款登记，返回已放款借款单。
         private op disbursedLoan(employee : Employee, amount : BigDecimal, costCenter : String, bankRef : String) : CashAdvanceAuthorizationOrder {
-            val application := cashAdvanceService.createApplication(employee, material('出差调研', '差旅费', costCenter, amount))
-            application.submit(new Date())
-            application.approve('审批人A', new Date())
-            val loanNote := application.loanNote
-            disburse(loanNote, bankRef, 'COMPANY-001')
-            loanNote
+            val application := applicationService.createAdvanceApplication(employee, '出差调研', costCenter, money(amount))
+            applicationService.submit(application, new Date())
+            val form := application.currentProposal.advanceForm
+            form.approveAndActivate(new Date())
+            disburse(application, bankRef, 'COMPANY-001')
+            form.loanNote
         }
 
-        // 借款放款：出纳声明 → 流水导入 → 执行确认 → 登记欠款（子账户余额增加，借款单转已放款）。
-        private op disburse(loanNote : CashAdvanceAuthorizationOrder, bankRef : String, companyAccount : String) : ReimbursementAccount {
-            val arrangement := arrangementDAO.findBySource(loanNote.getId(), 'rmb.domain.authorder.CashAdvanceAuthorizationOrder')
+        // 借款放款：出纳声明 → 流水导入 → 执行确认 → 登记放款（此时成立借款并开立账户）。
+        private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ReimbursementAccount {
+            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val form := application.effectiveProposal.advanceForm
             arrangement.declare('出纳A', new Date(), 'V-' + bankRef)
             val row := new BankStatementRow
             row.setBankRef(bankRef)
-            row.setCounterpartyAccount(loanNote.payeeAccount)
+            row.setCounterpartyAccount(form.receivingAccount.accountNo)
             row.setCounterpartyName('员工')
-            row.setAmount(money(loanNote.requestAmount.amount.negate()))
+            row.setAmount(money(form.amount.amount.negate()))
             row.setOccurredAt(new Date())
             statementImportService.importRows('cmb-loan.csv', companyAccount, '出纳A', new Date(), newArrayList(row))
             val statement := statementDAO.findByBankRef(bankRef)
-            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), newArrayList(money(loanNote.requestAmount.amount)), '出纳A', new Date())
-            cashAdvanceService.registerDisbursement(loanNote, new Date())
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement),
+                newArrayList(money(form.amount.amount)), '出纳A', new Date())
+            applicationService.registerDisbursement(application, new Date())
         }
 
         // 差额收付匹配：出纳声明已办理 → 按方向导入流水（付款出账/退款入账）→ 执行确认已匹配。

@@ -27,7 +27,7 @@ class "收付事实" as Payment <<事实>> {
 }
 Application "1" -- "0..1" Account : 对应往来
 Account "1" *-- "0..*" Entry
-Application "1" -- "0..1" Loan : 备用金放款后成立
+Loan "0..1" --> "1" Application : 备用金放款后成立
 Loan "0..1" --> "1" Account : 欠款变化载体
 Entry ..> Recognition : 来源之一
 Entry ..> Payment : 来源之一

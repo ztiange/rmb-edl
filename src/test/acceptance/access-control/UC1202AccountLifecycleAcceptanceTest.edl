@@ -1,0 +1,82 @@
+package rmb.domain.accessctl {
+
+    import java.util.UUID
+
+    test-case UC1202AccountLifecycleAcceptanceTest {
+        inject accountService : AccountService
+
+        // 管理员独立开通本地账号，随后重置临时密码、本人首改，账号转为正常（UC-12-02 流程 D、B、A）。
+        test-op opensLocalAccountAndCompletesCredentialLifecycle() : void {
+            // 1. 管理员提交不依赖员工档案的本地账号标识
+            val accountId := 'local-' + UUID.randomUUID.toString
+            val account := accountService.provisionAccount(accountId)
+
+            // 2. 开通完成：待首改、未知随机初始密码只存哈希、不自动分配角色
+            assertTrue(account.isPasswordChangeRequired)
+            assertTrue(account.passwordHash.startsWith('pbkdf2:'))
+            assertFalse(PasswordPolicy.matches(accountId, account.passwordHash))
+            assertEquals(0, accountService.getRoles(account).size)
+
+            // 3. 管理员重置并线下告知临时密码 → 仍待首改
+            accountService.resetPassword(account, 'temp-pass-1')
+            assertTrue(account.isPasswordChangeRequired)
+
+            // 4. 员工凭临时密码验旧并改密 → 正常
+            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+            assertTrue(account.isActive)
+        }
+
+        // 停用后启用必须恢复停用前状态：待首改仍待首改，正常仍正常（UC-12-02 V4、流程 C、§7）。
+        test-op restoresStateBeforeDisable() : void {
+            // 1. 未首改账号停用再启用 → 仍待首改
+            val pendingAccount := accountService.provisionAccount('pending-' + UUID.randomUUID.toString)
+            accountService.disable(pendingAccount)
+            accountService.enable(pendingAccount)
+            assertTrue(pendingAccount.isPasswordChangeRequired)
+            assertFalse(pendingAccount.isActive)
+
+            // 2. 正常账号停用再启用 → 恢复正常
+            val activeAccount := accountService.provisionAccount('active-' + UUID.randomUUID.toString)
+            accountService.resetPassword(activeAccount, 'temp-pass-1')
+            accountService.changePassword(activeAccount, 'temp-pass-1', 'new-pass-1')
+            accountService.disable(activeAccount)
+            accountService.enable(activeAccount)
+            assertTrue(activeAccount.isActive)
+        }
+
+        // 重复标识、弱密码和错误旧密码均拒绝，既有账号与凭证事实不变（UC-12-02 V1、V2、V7，P2、P6）。
+        test-op rejectsInvalidProvisioningAndCredentialChanges() : void {
+            // 1. 开通并设置已知临时密码
+            val accountId := 'local-' + UUID.randomUUID.toString
+            val account := accountService.provisionAccount(accountId)
+            accountService.resetPassword(account, 'temp-pass-1')
+            val passwordBeforeRejects := account.passwordHash
+
+            // 2. 尝试重复开通同一标识 → 应被拒绝，原账号不被覆盖
+            try {
+                accountService.provisionAccount(accountId)
+                fail('duplicate account identifier should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(account, accountService.findByAccountId(accountId))
+
+            // 3. 尝试弱临时密码重置 → 应被拒绝，凭证与待首改状态不变
+            try {
+                accountService.resetPassword(account, 'weak')
+                fail('weak temporary password should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(passwordBeforeRejects, account.passwordHash)
+            assertTrue(account.isPasswordChangeRequired)
+
+            // 4. 尝试错误旧密码改密 → 应被拒绝，凭证与状态不变
+            try {
+                accountService.changePassword(account, 'wrong-old-1', 'new-pass-1')
+                fail('wrong old password should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(passwordBeforeRejects, account.passwordHash)
+            assertTrue(account.isPasswordChangeRequired)
+        }
+    }
+}

@@ -22,7 +22,7 @@
 
 ## 3. 投影
 
-- 账号开通与初始密码：[UC-11-01](../modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md)；
+- 账号开通与初始密码：[UC-12-02](../modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) 流程 D，由管理员独立开通本地账号；身份接入范围见该用例 §1。
 - 首改 / 自助改密 / 管理员重置：[UC-12-02](../modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)。
 
 ## 4. 异常与增强（TODO，逐项评审）
