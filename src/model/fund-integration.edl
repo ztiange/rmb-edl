@@ -1,21 +1,13 @@
 package rmb.domain.fundexecution.integration {
 
-    import rmb.domain.authorder.CashAdvanceAuthorizationOrder
     import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.ExpenseApplicationCategory
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
     import rmb.domain.fundexecution.FundSourceRef
     import rmb.domain.Money
     import static com.uniquesoft.uidl.validation.Validates.*
-
-    // 借款单作为退款来源：契约只留事由快照，安排与单据类型解耦。
-    // 首次放款安排不得以借款单为来源；借款单在放款确认后才成立。
-    ref-binding FundSourceRefFromCashAdvance for FundSourceRef {
-        from CashAdvanceAuthorizationOrder {
-            description : purpose
-        }
-    }
 
     // 生效的备用金费用申请单作为首次放款来源；资金安排不等同于付款事实。
     // 批准事件先于生效指针写入触发，来源快照取当前已冻结方案。
@@ -27,15 +19,19 @@ package rmb.domain.fundexecution.integration {
 
     // 消费方集成缝：
     //   UC-01-01 审批通过后形成放款安排（步骤 6）；
-    //   员工退回借款时形成退款安排，金额可小于申请额。
+    //   员工退回备用金时形成退款安排，金额可小于申请额。
     // 首次付款由 ExpenseApplicationFundService 从费用申请形成；本服务只处理放款后的退款。
     service CashAdvanceFundService {
         inject fundArrangementDAO : FundArrangementDAO
 
-        op arrangeRefund(document : CashAdvanceAuthorizationOrder, companyAccount : String, amount : Money) : FundArrangement {
-            Assert(document !== null && document.isDisbursed, '借款尚未放款，不能形成退款安排')
+        op arrangeRefund(application : ExpenseApplication, companyAccount : String, amount : Money) : FundArrangement {
+            Assert(application !== null && application.category == ExpenseApplicationCategory.advance,
+                '只有备用金申请可形成退款安排')
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
+                '备用金尚未放款，不能形成退款安排')
             Assert(amount !== null && amount.amount.signum() > 0, '退款金额必须为正')
-            fundArrangementDAO.^create(ref-build FundSourceRef(document), FundDirection.refund, companyAccount, copy(amount))
+            fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.refund, companyAccount, copy(amount))
         }
 
         // 安排各自持有嵌入金额，避免同一个 Money 实例被多个实体共享。

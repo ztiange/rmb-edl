@@ -16,8 +16,8 @@ Draft --> Pending : 本人提交 [门禁通过且预算占用成功]\n/ 冻结�
 Draft --> Abandoned : 作废 / 留痕且不可再提交
 Pending --> Rejected : 登记驳回 / 完成审批流程，释放本轮预算
 Pending --> AwaitingFund : 登记原样全额批准 / 完成审批流程\n确定生效方案，形成放款安排
-AwaitingFund --> Disbursed : 登记放款 [已办理且匹配仍有效]\n/ 成立借款与往来账户
-Disbursed --> Settled : 登记经济结清 [往来余额归零]
+AwaitingFund --> Disbursed : 登记放款 [已办理且匹配仍有效]\n/ 开立往来账户、登记备用金发放交易及往来变动
+Disbursed --> Settled : 登记经济结清\n[对应往来余额归零]
 Rejected --> [*] : 修订另建新形式，旧形式保留
 Settled --> [*] : 经济生命周期完成
 Abandoned --> [*] : 草稿终止，记录保留

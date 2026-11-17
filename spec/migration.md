@@ -28,10 +28,10 @@
 只维护任务入口，不复制业务待决问题的完整正文。
 
 - [ ] 备用金预算、引用时点及变体：[UC-01-01 §8](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md#8-异常todo)。本人办理要求已确认，见[费用申请公共规则](cross-cutting/expense-application-policy.md#已确认规则)。
-- [ ] 消费扫码、外部平台导入范围及并发：[UC-02-01 §8](modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md#8-异常todo)。OCR 已确认内容与扫码范围待决不混同。
+- [ ] 消费修改/作废与征召的并发处理：[UC-02-01 §8](modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md#8-异常todo)。OCR、二维码识别及外部平台订单导入均移出本期，后续范围评审见 [REV-EXP-25](../doc/decisions/2026-11-15-expense-entry-review.md)。
 - [ ] 限额来源、后续报销及更正等：[UC-02-02 §8](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#8-异常todo)。
 - [ ] 资金执行未决事项：[module-13 待评审入口](modules/module-13-fund-execution/README.md#待评审)。
-- [ ] 票据扩展形态及校验事项：[UC-16-01 §8](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md#8-异常todo)；作废/红冲及多主体范围同见该节。
+- [ ] 票据扩展形态及校验事项：[UC-16-01 §8](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md#8-异常todo)；作废/红冲及多主体范围同见该节。本期收票采用 OCR、保留被拒记录供修正重验，见 [REV-EXP-29](../doc/decisions/2026-11-15-evidence-reception-review.md)。
 - [ ] 跨模块冲突逐项确认：[费用申请与报销评审台账](reviews/expense-flow.md)。其余移植阶段进度见 [spec 总索引](README.md#八移植状态)。
 
 ## 历史证据待核实

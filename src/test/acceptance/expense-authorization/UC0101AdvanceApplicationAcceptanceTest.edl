@@ -7,7 +7,10 @@ package rmb.domain.authorder {
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
-    import rmb.domain.expenseaccount.ReimbursementAccountDAO
+    import rmb.domain.authorder.DisbursementTransaction
+    import rmb.domain.authorder.DisbursementTransactionDAO
+    import rmb.domain.expenseaccount.ExpenseAccountSourceType
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.BankStatementRow
     import rmb.domain.fundexecution.BankStatementDAO
     import rmb.domain.fundexecution.BankStatementImportService
@@ -27,7 +30,8 @@ package rmb.domain.authorder {
         inject approvalActorDAO : ApprovalActorDAO
         inject approvalAssignmentDAO : ApprovalActorRoleAssignmentDAO
         inject approvalService : ExpenseApplicationApprovalService
-        inject accountDAO : ReimbursementAccountDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject disbursementDAO : DisbursementTransactionDAO
         inject arrangementDAO : FundArrangementDAO
         inject statementDAO : BankStatementDAO
         inject statementImportService : BankStatementImportService
@@ -60,12 +64,13 @@ package rmb.domain.authorder {
             val approval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
             assertEquals('PENDING', approval.outcome)
 
-            // 3. 审批人批准 → 申请生效并形成以待放款申请为来源的付款安排，尚无借款
+            // 3. 审批人批准 → 申请生效并形成以待放款申请为来源的付款安排，尚无往来账户与发放交易
             approval.pendingApproval_approve('同意备用金申请')
             assertTrue(approval.isFinished)
             assertEquals('APPROVED', approval.outcome)
             assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
-            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(disbursementDAO.findByApplication(application.getId()))
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(arrangement)
             assertTrue(arrangement.isPending)
@@ -78,14 +83,21 @@ package rmb.domain.authorder {
             matchArrangement(arrangement, 'B-UC0101', 'COMPANY-001')
             assertTrue(arrangement.isMatched)
 
-            // 5. 系统登记放款 → 借款与欠款成立，申请形式已放款且预算继续占用
+            // 5. 系统登记放款 → 往来账户、备用金发放交易与欠款成立，申请形式已放款且预算继续占用
             val account := applicationService.registerDisbursement(application, new Date())
-            val loanNote := application.effectiveProposal.advanceForm.loanNote
-            assertNotNull(loanNote)
-            assertTrue(loanNote.isDisbursed)
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
+            assertEquals(applicant.getId(), account.employee.getId())
+            assertEquals(application.getId(), account.application.getId())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertEquals(1, account.entries.size)
+            val transaction := disbursementDAO.findByApplication(application.getId())
+            assertNotNull(transaction)
+            assertTrue(transaction instanceof DisbursementTransaction)
+            assertEquals(application.getId(), transaction.application.getId())
+            assertEquals(arrangement.matchGroup.getId(), Long.parseLong(transaction.matchId))
+            assertEquals(transaction, account.entries.get(0).transaction)
+            assertEquals(0, account.entries.get(0).amount.amount.compareTo(new BigDecimal('1000')))
             assertFalse(occupancyDAO.findByRef(application.effectiveProposal.budgetOccupancyRef).released)
         }
 
@@ -271,9 +283,10 @@ package rmb.domain.authorder {
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             val occupancyRef := application.effectiveProposal.budgetOccupancyRef
 
-            // 2. 等待办理及声明后等待流水时均不登记借款，预算持续占用
+            // 2. 等待办理及声明后等待流水时均不登记发放交易，预算持续占用
             assertTrue(arrangement.isPending)
-            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(disbursementDAO.findByApplication(application.getId()))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
             try {
                 applicationService.registerDisbursement(application, new Date())
@@ -287,7 +300,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
-            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            assertNull(disbursementDAO.findByApplication(application.getId()))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
 
             // 3. 付款 1200 元后退回 200 元；出纳尝试净额 900 元的错误组合 → 应被拒绝
@@ -300,7 +313,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertTrue(arrangement.isDeclared)
-            assertNull(application.effectiveProposal.advanceForm.loanNote)
+            assertNull(disbursementDAO.findByApplication(application.getId()))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
 
             // 4. 出纳确认退回 200 元属于原安排，净额 1000 元匹配成立 → 原申请前向登记放款
@@ -311,7 +324,7 @@ package rmb.domain.authorder {
             assertTrue(arrangement.isMatched)
             assertEquals(approval, approvalService.approvalOf(application.effectiveProposal.advanceForm))
             val account := applicationService.registerDisbursement(application, new Date())
-            assertNotNull(application.effectiveProposal.advanceForm.loanNote)
+            assertNotNull(disbursementDAO.findByApplication(application.getId()))
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertEquals(1, approvalService.approvalsOf(application).size)

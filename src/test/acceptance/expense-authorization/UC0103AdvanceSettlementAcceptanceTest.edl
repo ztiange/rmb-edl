@@ -1,0 +1,218 @@
+package rmb.domain.authorder {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
+    import rmb.domain.evidence.InvoiceDAO
+    import rmb.domain.evidence.InvoiceAdmissionService
+    import rmb.domain.evidence.InvoiceForm
+    import rmb.domain.expenseaccount.ExpenseAccountSourceType
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
+    import rmb.domain.fundexecution.BankStatementRow
+    import rmb.domain.fundexecution.BankStatementDAO
+    import rmb.domain.fundexecution.BankStatementImportService
+    import rmb.domain.fundexecution.FundArrangement
+    import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundConfirmationService
+    import rmb.domain.fundexecution.integration.CashAdvanceFundService
+    import rmb.domain.reimbursement.ExpenseEntryDAO
+    import rmb.domain.reimbursement.RecognitionTransactionDAO
+    import rmb.domain.reimbursement.integration.ReimbursementService
+    import rmb.domain.reimbursement.integration.ReimbursementSettlementService
+    import rmb.domain.external.EmployeeProfileFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.TaxVerifyFixtureDAO
+
+    test-case UC0103AdvanceSettlementAcceptanceTest {
+        inject employeeDAO : EmployeeDAO
+        inject applicationService : ExpenseApplicationService
+        inject approvalActorDAO : ApprovalActorDAO
+        inject approvalAssignmentDAO : ApprovalActorRoleAssignmentDAO
+        inject approvalService : ExpenseApplicationApprovalService
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject arrangementDAO : FundArrangementDAO
+        inject statementDAO : BankStatementDAO
+        inject statementImportService : BankStatementImportService
+        inject confirmationService : FundConfirmationService
+        inject transactionService : ExpenseAuthorizationTransactionService
+        inject refundFundService : CashAdvanceFundService
+        inject refundDAO : RefundTransactionDAO
+        inject supplementDAO : SupplementTransactionDAO
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
+        inject entryDAO : ExpenseEntryDAO
+        inject invoiceDAO : InvoiceDAO
+        inject admissionService : InvoiceAdmissionService
+        inject taxVerifyDAO : TaxVerifyFixtureDAO
+        inject reimbursementService : ReimbursementService
+        inject settlementService : ReimbursementSettlementService
+        inject recognitionDAO : RecognitionTransactionDAO
+
+        // 已放款备用金全额退款：退款「已办理＋已匹配」后登记员工退款交易，余额归零并完成经济结清（UC-01-03 主流程）。
+        test-op refundsOutstandingAdvanceAndSettles() : void {
+            // 1. 准备申请人、审批人与可放款、可退款的账户主数据
+            val applicant := employeeDAO.^create('UC0103-MAIN', '结清申请人')
+            val approver := employeeDAO.^create('UC0103-APPROVER', '结清审批人')
+            profileDAO.^create(applicant.employeeId, '6222-UC0103', applicant.name)
+            costCenterDAO.^create(applicant.employeeId, 'CC-UC0103')
+            quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
+            budgetDAO.^create('CC-UC0103', 'CNY', money(new BigDecimal('10000')))
+            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+
+            // 2. 完成备用金申请、审批、放款声明与匹配 → 往来账户余额 1000
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '出差调研', 'CC-UC0103', money(new BigDecimal('1000')))
+            applicationService.submit(applicant, application, new Date())
+            val approval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            approval.pendingApproval_approve('同意备用金申请')
+            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            payment.declare('验收出纳', new Date(), 'V-UC0103-PAY')
+            matchPayment(payment, 'B-UC0103-PAY')
+            val account := applicationService.registerDisbursement(application, new Date())
+            assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+
+            // 3. 发起全额退款并办理、匹配 → 形成待登记的退款事实
+            val refundAmount := money(new BigDecimal('1000'))
+            val refundArrangement := refundFundService.arrangeRefund(application, 'COMPANY-UC0103', refundAmount)
+            refundArrangement.declare('结清申请人', new Date(), 'V-UC0103-REFUND')
+            matchRefund(refundArrangement, 'B-UC0103-REFUND')
+            assertTrue(refundArrangement.isMatched)
+
+            // 4. 登记员工退款交易 → 余额归零，备用金形式经济结清，账户保留退款交易上下文
+            val settledAccount := transactionService.registerRefund(application,
+                String.valueOf(refundArrangement.matchGroup.getId()),
+                String.valueOf(refundArrangement.getId()), new Date(), refundAmount)
+            assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
+            assertEquals(2, settledAccount.entries.size)
+            val refunds := refundDAO.listForApplication(application.getId())
+            assertEquals(1, refunds.size)
+            val refundTransaction := refunds.head
+            assertEquals(application.getId(), refundTransaction.application.getId())
+            assertEquals(String.valueOf(refundArrangement.matchGroup.getId()), refundTransaction.matchId)
+            assertEquals(refundTransaction, settledAccount.entries.get(1).transaction)
+            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+        }
+
+        // 备用金报销认账形成公司欠款，差额补付「已办理＋已匹配」后登记企业补付交易，报销单与备用金形式完成两层结清（UC-01-03 V2）。
+        test-op supplementsDifferenceAfterRecognitionAndSettles() : void {
+            // 1. 完成 1000 元备用金申请、审批、放款声明与匹配 → 往来账户余额 1000
+            val applicant := employeeDAO.^create('UC0103-SUPPLEMENT', '补付申请人')
+            val approver := employeeDAO.^create('UC0103-SUPPLEMENT-A', '补付审批人')
+            profileDAO.^create(applicant.employeeId, '6222-UC0103S', applicant.name)
+            costCenterDAO.^create(applicant.employeeId, 'CC-UC0103S')
+            quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
+            budgetDAO.^create('CC-UC0103S', 'CNY', money(new BigDecimal('10000')))
+            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '补付验收', 'CC-UC0103S', money(new BigDecimal('1000')))
+            applicationService.submit(applicant, application, new Date())
+            val approval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            approval.pendingApproval_approve('同意备用金申请')
+            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            payment.declare('验收出纳', new Date(), 'V-UC0103S-PAY')
+            matchPayment(payment, 'B-UC0103S-PAY')
+            val account := applicationService.registerDisbursement(application, new Date())
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+
+            // 2. 登记消费与票据并批准 1500 元报销 → 认账后公司欠 500，形成补付安排
+            val entry := registerEntry(applicant, new BigDecimal('1500'))
+            val invoice := admitInvoice(applicant, '04430103', '0443', new BigDecimal('1500'))
+            val rebOrder := reimbursementService.createOrder(applicant, application)
+            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            rebOrder.submit('示例公司', new Date())
+            rebOrder.approve('验收审批人', new Date())
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
+            assertFalse(rebOrder.isSettled)
+
+            // 3. 认账交易关联报销单，补付安排按公司欠款向申请人原账户支付
+            val recognition := recognitionDAO.findByReport(rebOrder.getId())
+            assertNotNull(recognition)
+            assertEquals(rebOrder.getId(), recognition.report.getId())
+            assertEquals(recognition, account.entries.get(1).transaction)
+            val supplementArrangement := arrangementDAO.findBySource(
+                rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder')
+            assertNotNull(supplementArrangement)
+            assertEquals(0, supplementArrangement.amount.amount.compareTo(new BigDecimal('500')))
+            assertEquals('6222-UC0103S', supplementArrangement.counterpartyAccount)
+
+            // 4. 补付办理并匹配 → 登记企业补付交易，余额归零，报销单结清且备用金形式经济结清
+            supplementArrangement.declare('验收出纳', new Date(), 'V-UC0103S-SUPPLEMENT')
+            matchPayment(supplementArrangement, 'B-UC0103S-SUPPLEMENT')
+            val settledAccount := settlementService.registerAdjustmentSettled(rebOrder, new Date())
+            assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
+            assertTrue(rebOrder.isSettled)
+            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertEquals(3, settledAccount.entries.size)
+            val supplements := supplementDAO.listForApplication(application.getId())
+            assertEquals(1, supplements.size)
+            val supplementTransaction := supplements.head
+            assertEquals(application.getId(), supplementTransaction.application.getId())
+            assertEquals(String.valueOf(supplementArrangement.matchGroup.getId()), supplementTransaction.matchId)
+            assertEquals(supplementTransaction, settledAccount.entries.get(2).transaction)
+        }
+
+        private op matchPayment(arrangement : FundArrangement, bankRef : String) : void {
+            importStatement(bankRef, arrangement.counterpartyAccount, arrangement.amount.amount.negate())
+            val statement := statementDAO.findByBankRef(bankRef)
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement),
+                newArrayList(money(arrangement.amount.amount)), '验收出纳', new Date())
+        }
+
+        private op matchRefund(arrangement : FundArrangement, bankRef : String) : void {
+            importStatement(bankRef, arrangement.counterpartyAccount, arrangement.amount.amount)
+            val statement := statementDAO.findByBankRef(bankRef)
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement),
+                newArrayList(money(arrangement.amount.amount)), '验收出纳', new Date())
+        }
+
+        private op importStatement(bankRef : String, counterpartyAccount : String, signedAmount : BigDecimal) : void {
+            val row := new BankStatementRow
+            row.setBankRef(bankRef)
+            row.setCounterpartyAccount(counterpartyAccount)
+            row.setCounterpartyName('结清申请人')
+            row.setAmount(money(signedAmount))
+            row.setOccurredAt(new Date())
+            statementImportService.importRows('uc-01-03.csv', 'COMPANY-UC0103', '验收出纳', new Date(), newArrayList(row))
+        }
+
+        private op registerEntry(owner : Employee, amount : BigDecimal) : rmb.domain.reimbursement.ExpenseEntry {
+            entryDAO.^create(applicantRef(owner), new Date(), money(amount), '差旅', '住宿', '支付宝')
+        }
+
+        private op admitInvoice(owner : Employee, invoiceNo : String, invoiceCode : String,
+                amount : BigDecimal) : rmb.domain.evidence.Invoice {
+            val invoice := invoiceDAO.^create(applicantRef(owner), InvoiceForm.taxInvoice,
+                money(amount), invoiceNo, invoiceCode, new Date(), '示例公司')
+            taxVerifyDAO.^create(invoiceNo, true)
+            admissionService.admit(invoice, '示例公司', new Date())
+            invoice
+        }
+
+        private op applicantRef(employee : Employee) : ApplicantRef {
+            val ref := new ApplicantRef
+            ref.setId(employee.getId())
+            ref.setSource('rmb.domain.organization.Employee')
+            ref.setName(employee.name)
+            ref
+        }
+
+        private op money(amount : BigDecimal) : Money {
+            val result := new Money
+            result.setAmount(amount)
+            result.setCurrency('CNY')
+            result
+        }
+    }
+}

@@ -1,13 +1,15 @@
 package rmb.domain.reimbursement {
 
-    // 报销（module-02，UC-02-01/02）：消费先记后组单（个人消费账），报销单员工创建指定借款单（或直报），
-    // 征召消费与票据（草稿候选→提交权威占用），认账冲借款、预算消耗、差额多退少补，止于两层结清。
-    // 余额权威在子账户（expenseaccount），单据不存余额；跨聚合编排见 reimbursement.integration。
+    // 报销（module-02，UC-02-01/02）：消费先记后组单（个人消费账），报销单引用一份费用申请，
+    // 征召消费与票据（草稿候选→提交权威占用），认账冲减往来、预算消耗、差额多退少补，止于两层结清。
+    // 余额权威在往来账户（expenseaccount），单据不存余额；跨聚合编排见 reimbursement.integration。
     import java.math.BigDecimal
     import java.util.Date
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
     import rmb.domain.evidence.Invoice
+    import rmb.domain.expenseaccount.AccountTransaction
+    import rmb.domain.expenseaccount.ExpenseApplicationRef
     import rmb.domain.reimbursement.port.ClaimOccupationPort
     import static com.uniquesoft.uidl.validation.Validates.*
 
@@ -70,20 +72,17 @@ package rmb.domain.reimbursement {
         }
     }
 
-    // 报销单（UC-02-02）：员工创建指定一笔借款单（loanNote 为空＝直报），币种创建时定格。
-    // 草稿征召为候选不占用；提交门禁通过转权威占用；认账生效冲借款，差额结算后结清（两层结清）。
+    // 报销单（UC-02-02）：引用一份费用申请单（备用金或直报），币种与费用归属沿申请定格。
+    // 草稿征召为候选不占用；提交门禁通过转权威占用；认账生效冲减往来，差额结算后结清（两层结清）。
     entity ReimbursementOrder {
 
         readonly required applicant : ApplicantRef
         required currency : String
-        // 费用归属：借款模式沿借款单，直报由员工选定；认账即消耗按此归属计预算（UC2-T8）。
+        // 费用归属沿费用申请生效方案；认账即消耗按此归属计预算（UC2-T8）。
         required costCenter : String
 
-        // 指定借款单（可空＝直报）；一单冲一借。
-        loanNote : LoanNoteRef
-
-        // 直报费用的来源申请；与借款单二选一。
-        directApplication : ExpenseApplicationRef
+        // 报销单引用的费用申请；一份直报申请至多关联一张报销单。
+        readonly required sourceApplication : ExpenseApplicationRef
 
         roundNo : Integer := 1
 
@@ -139,8 +138,9 @@ package rmb.domain.reimbursement {
                     val seenInvoices = new java.util.ArrayList<Long>()
 
                     for (line : this.lines) {
-                        // 报销金额＝消费全额（本期无核减，UC2-T2）
-                        Assert(line.reimburseAmount.amount.compareTo(line.expenseEntry.amount.amount) == 0, '报销金额必须等于消费全额')
+                        // 逐行报销金额须为正且不超过消费金额；费用标准为硬限额，限额来源待决。
+                        Assert(line.reimburseAmount.amount.signum() > 0, '报销金额必须大于零')
+                        Assert(line.reimburseAmount.amount.compareTo(line.expenseEntry.amount.amount) <= 0, '报销金额不得超过消费金额')
                         Assert(line.expenseEntry.amount.currency == this.currency, '消费币种与报销单不一致')
                         // 单内消费不重复
                         Assert(!seenEntries.contains(line.expenseEntry.getId()), '同一消费主张单内重复征召')
@@ -264,18 +264,19 @@ package rmb.domain.reimbursement {
 
     entity-dao ReimbursementOrderDAO for ReimbursementOrder {
 
-        // 步骤 1：员工创建报销单，指定借款单或直报费用申请；币种与费用归属定格。
-        op ^create(applicant : ApplicantRef, loanNote : LoanNoteRef, directApplication : ExpenseApplicationRef,
+        // 步骤 1：员工创建报销单，引用一份费用申请；币种与费用归属沿申请定格。
+        op ^create(applicant : ApplicantRef, sourceApplication : ExpenseApplicationRef,
                 currency : String, costCenter : String) : ReimbursementOrder {
             Assert(applicant !== null, '申请人不能为空')
+            Assert(sourceApplication !== null, '费用申请不能为空')
             Assert(currency !== null && currency.trim.length > 0, '币种不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
-            Assert(loanNote !== null || directApplication !== null, '报销单必须关联借款单或直报费用申请')
-            Assert(loanNote === null || directApplication === null, '报销单不能同时关联借款单与直报费用申请')
-            create ReimbursementOrder(applicant, currency, costCenter)[
-                it.loanNote := loanNote
-                it.directApplication := directApplication
-            ]
+            create ReimbursementOrder(applicant, currency, costCenter, sourceApplication)
+        }
+
+        // 按费用申请查报销单，用于直报「一申请一报表」的关联基数校验。
+        op listForApplication(applicationId : Long, source : String) : Iterable<ReimbursementOrder> {
+            #[from ReimbursementOrder as o where o.sourceApplication.id = {applicationId}].list.filter[it.sourceApplication.getSource() == source]
         }
     }
 
@@ -309,6 +310,27 @@ package rmb.domain.reimbursement {
             #[from LineInvoice as ci where ci.invoice.id = {invoiceId}].list.filter[
                 ci | ci.line.reimbursementOrder.getId() != excludeOrderId && (ci.line.reimbursementOrder.isSubmitted || ci.line.reimbursementOrder.isEffective || ci.line.reimbursementOrder.isSettled)
             ].size > 0
+        }
+    }
+
+    // 图 05 的报销认账交易：由报销模块拥有，关联报销单；认账不要求银行流水，故无匹配标识。
+    entity RecognitionTransaction extends AccountTransaction {
+        readonly required report : ReimbursementOrder
+        readonly required registeredAt : Date
+    }
+
+    entity-dao RecognitionTransactionDAO for RecognitionTransaction {
+        op ^create(report : ReimbursementOrder, registeredAt : Date, transactionKey : String) : RecognitionTransaction {
+            Assert(report !== null, '业务上下文不能为空')
+            Assert(registeredAt !== null, '登记时间不能为空')
+            Assert(transactionKey !== null && transactionKey.trim.length > 0, '交易标识不能为空')
+            create RecognitionTransaction('rmb.domain.reimbursement.RecognitionTransaction', transactionKey,
+                report, registeredAt)
+        }
+
+        // 一张报销单至多一条认账交易。
+        op findByReport(reportId : Long) : RecognitionTransaction {
+            #[from RecognitionTransaction as t where t.report.id = {reportId}].uniqueResult
         }
     }
 }

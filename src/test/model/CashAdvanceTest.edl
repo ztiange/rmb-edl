@@ -9,8 +9,11 @@ package rmb.domain.authorder {
     import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.AdvanceApplicationForm
-    import rmb.domain.expenseaccount.ReimbursementAccount
-    import rmb.domain.expenseaccount.ReimbursementAccountDAO
+    import rmb.domain.authorder.DisbursementTransaction
+    import rmb.domain.authorder.DisbursementTransactionDAO
+    import rmb.domain.expenseaccount.ExpenseAccountSourceType
+    import rmb.domain.expenseaccount.ExpenseCurrentAccount
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.BankStatementRow
     import rmb.domain.fundexecution.BankStatementDAO
     import rmb.domain.fundexecution.BankStatementImportService
@@ -27,7 +30,8 @@ package rmb.domain.authorder {
 
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
-        inject accountDAO : ReimbursementAccountDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject disbursementDAO : DisbursementTransactionDAO
         inject arrangementDAO : FundArrangementDAO
         inject statementDAO : BankStatementDAO
         inject statementImportService : BankStatementImportService
@@ -208,7 +212,7 @@ package rmb.domain.authorder {
             assertNull(application.effectiveProposal)
             advanceForm(application).approveAndActivate(new Date())
             assertTrue(advanceForm(application).isAwaitingFund)
-            assertNull(advanceForm(application).loanNote)
+            assertNull(disbursementDAO.findByApplication(application.getId()))
             assertEquals('补充事由后重提', application.effectiveProposal.purpose)
         }
 
@@ -391,7 +395,7 @@ package rmb.domain.authorder {
             assertEquals('APPROVED', approval.outcome)
             assertTrue(advanceForm(application).isAwaitingFund)
             assertTrue(proposal.advanceForm.isAwaitingFund)
-            assertNull(advanceForm(application).loanNote)
+            assertNull(disbursementDAO.findByApplication(application.getId()))
             assertEquals(proposal.getId(), application.effectiveProposal.getId())
 
             // 3. 放款安排已形成，收款账号与金额取自已生效方案
@@ -470,11 +474,11 @@ package rmb.domain.authorder {
             advanceForm(application).approveAndActivate(new Date())
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
 
-            // 2. 批准后只有待办理安排，尚无借款单和费用账户
+            // 2. 批准后只有待办理安排，尚无发放交易和往来账户
             assertNotNull(arrangement)
             assertTrue(arrangement.isPending)
-            assertNull(advanceForm(application).loanNote)
-            assertNull(accountDAO.findByAuthorization(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(disbursementDAO.findByApplication(application.getId()))
+            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
 
             // 3. 安排未声明或未匹配时登记放款 → 应被拒绝
             try {
@@ -482,35 +486,34 @@ package rmb.domain.authorder {
                 fail('unmatched arrangement should not register disbursement')
             } catch (e : Exception) {
             }
-            assertNull(advanceForm(application).loanNote)
+            assertNull(disbursementDAO.findByApplication(application.getId()))
             arrangement.declare('出纳A', new Date(), 'V-1001')
             try {
                 applicationService.registerDisbursement(application, new Date())
                 fail('declared but unmatched arrangement should not register disbursement')
             } catch (e : Exception) {
             }
-            assertNull(advanceForm(application).loanNote)
+            assertNull(disbursementDAO.findByApplication(application.getId()))
 
             // 4. 导入等额出账流水并确认 → 安排转已匹配
             matchArrangement(arrangement, 'B-1001', '6222-0010', 'COMPANY-001')
             assertTrue(arrangement.isMatched)
 
-            // 5. 登记放款 → 此刻才成立借款、开立费用账户并登记欠款流水
+            // 5. 登记放款 → 此刻才开立往来账户并登记备用金发放交易与欠款流水
             val account := applicationService.registerDisbursement(application, new Date())
-            val loanNote := advanceForm(application).loanNote
-            assertNotNull(loanNote)
-            assertTrue(loanNote.isDisbursed)
             assertTrue(advanceForm(application).isDisbursed)
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
-            assertEquals(loanNote.disbursedAt, advanceForm(application).disbursedAt)
             assertTrue(account.isOpen)
+            assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertEquals('CNY', account.balance.currency)
             assertEquals(1, account.entries.size)
-            assertEquals(arrangement.getId(), account.entries.get(0).transaction.getId())
-            assertEquals('出差调研', loanNote.purpose)
-            assertEquals('6222-0010', loanNote.receivingAccount.accountNo)
-            assertEquals('冯二', loanNote.receivingAccount.accountName)
+            val transaction := disbursementDAO.findByApplication(application.getId())
+            assertNotNull(transaction)
+            assertTrue(transaction instanceof DisbursementTransaction)
+            assertEquals(application.getId(), transaction.application.getId())
+            assertEquals(arrangement.matchGroup.getId(), Long.parseLong(transaction.matchId))
+            assertEquals(transaction, account.entries.get(0).transaction)
 
             // 6. 重复登记 → 应被拒绝，欠款不翻倍
             try {
@@ -530,6 +533,7 @@ package rmb.domain.authorder {
         test-op directApplicationBecomesEffectiveAndOpensAccount() : void {
             // 1. 准备员工并创建直报申请 → 草稿，方案形式为直报
             val employee := employeeDAO.^create('E020', '直报甲')
+            profileDAO.^create(employee.employeeId, '6222-0020', employee.name)
             val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-020')
             assertNotNull(application.currentProposal.directForm)
             assertTrue(application.currentProposal.directForm.isDraft)
@@ -545,11 +549,13 @@ package rmb.domain.authorder {
             assertNull(application.currentProposal.advanceForm)
 
             // 3. 往来账户在申请生效时开立，余额为零
-            val account := accountDAO.findByAuthorization(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(account)
             assertTrue(account.isOpen)
+            assertEquals(ExpenseAccountSourceType.direct, account.sourceType)
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertEquals('CNY', account.balance.currency)
+            assertEquals(0, account.entries.size)
 
             // 4. 直报不产生处理记录，也不建立审批流程实例
             assertEquals(0, approvalService.approvalsOf(application).size)
@@ -559,6 +565,7 @@ package rmb.domain.authorder {
         test-op abandonsDirectDraft() : void {
             // 1. 准备员工并创建直报草稿
             val employee := employeeDAO.^create('E021', '直报乙')
+            profileDAO.^create(employee.employeeId, '6222-0021', employee.name)
             val application := applicationService.createDirectApplication(employee, employee, '直报培训', 'CC-021')
             assertTrue(application.currentProposal.directForm.isDraft)
 
@@ -581,7 +588,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertFalse(application.currentProposal.directForm.isEffective)
-            assertNull(accountDAO.findByAuthorization(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
             assertEquals(0, approvalService.approvalsOf(application).size)
         }
 
@@ -605,7 +612,7 @@ package rmb.domain.authorder {
         }
 
         // 放款：出纳声明 → 流水导入 → 执行确认 → 登记放款（此时成立借款）。
-        private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ReimbursementAccount {
+        private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ExpenseCurrentAccount {
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             val form := advanceForm(application)
             matchArrangement(arrangement, bankRef, form.receivingAccount.accountNo, companyAccount)

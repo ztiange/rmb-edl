@@ -29,13 +29,16 @@ package "费用申请结构" {
   class "备用金形式" as AdvanceForm {
     申请金额 : 金额
     收款账户 : 收款账户 {必填}
-    放款时间 [0..1]
-    经济结清时间 [0..1]
     -- 收款账户 --
     账号 : 文本 {必填}
     户名 : 文本 {必填}
   }
-  class "直报形式" as DirectForm
+  class "直报形式" as DirectForm {
+    收款账户 : 收款账户 {必填}
+    -- 收款账户 --
+    账号 : 文本 {必填}
+    户名 : 文本 {必填}
+  }
 
   Form <|-- AdvanceForm
   Form <|-- DirectForm
@@ -54,7 +57,6 @@ package "费用申请结构" {
   }
 
   class "报销单" as Report <<引用>>
-  class "借款" as Loan <<引用>>
   class "往来账户" as CurrentAccount <<引用>> {
     余额
   }
@@ -67,10 +69,7 @@ package "费用申请结构" {
   AdvanceForm "1" -- "0..1" Approval : 审批流程\n{每份备用金形式至多一个流程实例}
   Proposal "1" -- "0..1" Budget : 本轮预算占用\n备用金提交成功即有 / 直报无
   Report "0..*" --> "1" Application : 引用\n备用金已放款 / 直报已登记
-  Loan "0..1" --> "1" Application : 备用金放款后成立
-  AdvanceForm "1" --> "0..1" Loan : 放款后形成的借款事实
   Application "1" --> "0..1" CurrentAccount : 直报登记生效时开立\n{余额为零}
-  Loan "0..1" --> "0..1" CurrentAccount : 放款确认后开立
   Application "1" --> "0..1" Arrangement : 首次放款\n{来源为已生效的备用金申请}
 }
 

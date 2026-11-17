@@ -12,7 +12,7 @@ package rmb.domain.external {
     import rmb.domain.authorder.port.OutstandingLoanPort
     import rmb.domain.authorder.port.OutstandingUsage
     import rmb.domain.evidence.port.TaxVerifyPort
-    import rmb.domain.expenseaccount.ReimbursementAccountDAO
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import static com.uniquesoft.uidl.validation.Validates.*
 
     // 外部系统桩：组织主数据、费控政策、预算系统本期都以端口接入，桩只是端口的一个实现。
@@ -241,12 +241,12 @@ package rmb.domain.external {
         }
     }
 
-    // 未核销借款用量桩：跨费用账户边界经契约提供本人未结清借款的笔数与金额合计。
+    // 未核销借款用量桩：跨往来账户边界经契约提供本人未结清账户的笔数与金额合计。
     service StubOutstandingLoan implements OutstandingLoanPort {
-        inject accountDAO : ReimbursementAccountDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
 
         op outstandingUsageOf(applicantId : Long, source : String, currency : String) : OutstandingUsage {
-            val outstanding := accountDAO.accountsOfApplicant(applicantId, source)
+            val outstanding := accountDAO.accountsOfEmployee(applicantId, source)
                 .filter[it.isOpen && it.balance.currency == currency && it.balance.amount.signum() > 0]
             var BigDecimal total = BigDecimal.ZERO
             for (account : outstanding) {

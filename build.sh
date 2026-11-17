@@ -126,6 +126,31 @@ mkdir -p "$TEST_GEN_DIR"
   "$PROJECT_DIR/src/test/model" \
   "$PROJECT_DIR/src/test/acceptance"
 
-echo "==> 重新编译主源码并运行 EDL 测试"
-rm -rf "$PROJECT_DIR/target/classes"
-mvn_project test
+STALE_DIR="$(mktemp -d "${TMPDIR:-/tmp}/rmb-edl-stale.XXXXXX")"
+cleanup_stale() {
+  find "$STALE_DIR" -depth -delete 2>/dev/null || true
+}
+trap cleanup_stale EXIT
+
+echo "==> 强制重新编译主源码"
+# 生成源码后移除旧输出与增量状态，确保测试运行时 target/classes 完整且稳定。
+mkdir -p "$STALE_DIR/maven-status"
+if [[ -d "$PROJECT_DIR/target/classes" ]]; then
+  mv "$PROJECT_DIR/target/classes" "$STALE_DIR/classes"
+fi
+if [[ -d "$PROJECT_DIR/target/maven-status/maven-compiler-plugin/compile" ]]; then
+  mv "$PROJECT_DIR/target/maven-status/maven-compiler-plugin/compile" "$STALE_DIR/maven-status/compile"
+fi
+mvn_project compile -Dmaven.compiler.useIncrementalCompilation=false
+
+echo "==> 强制重新编译测试源码"
+if [[ -d "$PROJECT_DIR/target/test-classes" ]]; then
+  mv "$PROJECT_DIR/target/test-classes" "$STALE_DIR/test-classes"
+fi
+if [[ -d "$PROJECT_DIR/target/maven-status/maven-compiler-plugin/testCompile" ]]; then
+  mv "$PROJECT_DIR/target/maven-status/maven-compiler-plugin/testCompile" "$STALE_DIR/maven-status/testCompile"
+fi
+mvn_project test-compile -Dmaven.compiler.useIncrementalCompilation=false
+
+echo "==> 运行 EDL 测试"
+mvn_project surefire:test

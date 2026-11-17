@@ -1,7 +1,5 @@
 package rmb.domain.reimbursement.integration {
 
-    // 报销跨模块编排（module-02 集成缝）：契约绑定、认账记账、差额收付、两层结清、平账触发备用金形式经济结清。
-    // 核心包（reimbursement）只依赖契约；来源实体（借款单/票据/子账户/资金安排）的装配都收在这里。
     import java.math.BigDecimal
     import java.util.Date
     import rmb.domain.Money
@@ -10,41 +8,29 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.port.InvoiceClaimPort
     import rmb.domain.reimbursement.port.ClaimOccupationPort
-    import rmb.domain.authorder.CashAdvanceAuthorizationOrder
+    import rmb.domain.authorder.AdvanceApplicationForm
     import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.ExpenseApplicationCategory
+    import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
     import rmb.domain.authorder.port.BudgetPort
     import rmb.domain.authorder.port.EmployeeProfilePort
-    import rmb.domain.expenseaccount.AuthorizationOrderRef
-    import rmb.domain.expenseaccount.ReimbursementAccount
-    import rmb.domain.expenseaccount.ReimbursementAccountDAO
-    import rmb.domain.expenseaccount.TransactionRef
+    import rmb.domain.expenseaccount.AccountTransaction
+    import rmb.domain.expenseaccount.ExpenseApplicationRef
+    import rmb.domain.expenseaccount.ExpenseCurrentAccount
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
     import rmb.domain.fundexecution.FundSourceRef
     import rmb.domain.reimbursement.ExpenseEntry
-    import rmb.domain.reimbursement.ExpenseApplicationRef
     import rmb.domain.reimbursement.LineInvoice
-    import rmb.domain.reimbursement.LoanNoteRef
+    import rmb.domain.reimbursement.RecognitionTransaction
+    import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.ReimbursementLine
     import rmb.domain.reimbursement.ReimbursementLineDAO
     import rmb.domain.reimbursement.ReimbursementOrder
     import rmb.domain.reimbursement.ReimbursementOrderDAO
     import static com.uniquesoft.uidl.validation.Validates.*
-
-    // 报销单→借款单：契约只留事由快照。
-    ref-binding LoanNoteRefFromCashAdvance for LoanNoteRef {
-        from CashAdvanceAuthorizationOrder {
-            description : purpose
-        }
-    }
-
-    // 直报费用申请作为报销单的来源；账户在申请生效时已开立。
-    ref-binding ExpenseApplicationRefFromExpenseApplication for ExpenseApplicationRef {
-        from ExpenseApplication {
-            description : effectiveProposal.purpose
-        }
-    }
 
     // 报销单作为资金安排来源（补付/退款）。
     ref-binding FundSourceRefFromReimbursement for FundSourceRef {
@@ -53,45 +39,61 @@ package rmb.domain.reimbursement.integration {
         }
     }
 
-    // 报销单作为认账冲减流水的交易来源（认账事实，不是资金安排）。
-    ref-binding TransactionRefFromReimbursement for TransactionRef {
-        from ReimbursementOrder {
-            description : applicant.name
-        }
-    }
-
-    // UC-02-02 应用服务：创建报销单（借款/直报）与明细行装配。受理/认账/结清由实体信号与监听器承载。
+    // UC-02-02 应用服务：创建报销单（备用金/直报）与明细行装配。受理/认账/结清由实体信号与监听器承载。
     service ReimbursementService {
         inject orderDAO : ReimbursementOrderDAO
 
-        // 步骤 1（借款模式）：指定一笔借款单，币种与费用归属沿借款单定格。
-        op createOrder(employee : Employee, loanNote : CashAdvanceAuthorizationOrder) : ReimbursementOrder {
+        // 步骤 1（备用金模式）：引用已放款的备用金费用申请；币种与费用归属沿生效方案定格。
+        op createOrder(employee : Employee, application : ExpenseApplication) : ReimbursementOrder {
             Assert(employee !== null, '员工档案不能为空')
-            Assert(loanNote !== null, '借款单不能为空')
-            orderDAO.^create(ref-build ApplicantRef(employee), ref-build LoanNoteRef(loanNote), null,
-                loanNote.requestAmount.currency, loanNote.costCenter)
+            Assert(application !== null, '费用申请不能为空')
+            Assert(application.category == ExpenseApplicationCategory.advance, '备用金报销须引用备用金申请')
+            assertSameEmployee(employee, application)
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
+                '备用金申请未完成放款，不能关联报销单')
+            orderDAO.^create(ref-build ApplicantRef(employee), ref-build ExpenseApplicationRef(application),
+                proposal.advanceForm.amount.currency, proposal.costCenter)
         }
 
-        // 步骤 1（直报）：引用已生效的直报费用申请；往来账户在申请生效时已开立。
+        // 步骤 1（直报）：引用已生效的直报费用申请；一份直报申请至多关联一张报销单。
         op createDirectOrder(employee : Employee, application : ExpenseApplication) : ReimbursementOrder {
             Assert(employee !== null, '员工档案不能为空')
             Assert(application !== null, '费用申请不能为空')
+            Assert(application.category == ExpenseApplicationCategory.direct, '直报报销须引用直报申请')
+            assertSameEmployee(employee, application)
             val proposal := application.effectiveProposal
-            Assert(proposal !== null && proposal.directForm !== null && proposal.directForm.isEffective, '直报形式未登记生效')
-            orderDAO.^create(ref-build ApplicantRef(employee), null, ref-build ExpenseApplicationRef(application),
+            Assert(proposal !== null && proposal.directForm !== null && proposal.directForm.isEffective,
+                '直报形式未登记生效')
+            val existing := orderDAO.listForApplication(application.getId(), typeof(ExpenseApplication).getName())
+            Assert(existing.isEmpty, '一份直报申请至多关联一张报销单')
+            orderDAO.^create(ref-build ApplicantRef(employee), ref-build ExpenseApplicationRef(application),
                 'CNY', proposal.costCenter)
         }
 
-        // 步骤 2：装配明细行——一行消费主张＋征召票据（一明细多票），报销金额＝消费全额。
+        // 步骤 2：默认沿用消费金额；也可显式录入不超过消费金额的报销金额。
         op addLine(rebOrder : ReimbursementOrder, entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
+            addLine(rebOrder, entry, invoices, copyMoney(entry.amount))
+        }
+
+        op addLine(rebOrder : ReimbursementOrder, entry : ExpenseEntry, invoices : java.util.List<Invoice>,
+                reimburseAmount : Money) : ReimbursementLine {
             Assert(rebOrder !== null && rebOrder.isDraft, '只有草稿可装配明细')
             Assert(entry !== null, '消费主张不能为空')
             Assert(invoices !== null && !invoices.isEmpty, '每行消费须附票据')
-            val line := rebOrder.createAndAddtoLines(entry, copyMoney(entry.amount))
+            Assert(reimburseAmount !== null && reimburseAmount.amount.signum() > 0, '报销金额必须大于零')
+            Assert(reimburseAmount.amount.compareTo(entry.amount.amount) <= 0, '报销金额不得超过消费金额')
+            val line := rebOrder.createAndAddtoLines(entry, copyMoney(reimburseAmount))
             for (inv : invoices) {
                 line.createAndAddtoClaimedInvoices(inv)
             }
             line
+        }
+
+        private op assertSameEmployee(employee : Employee, application : ExpenseApplication) : void {
+            Assert(application.applicant !== null && employee.getId() == application.applicant.getId()
+                && application.applicant.getSource() == 'rmb.domain.organization.Employee',
+                '报销单仅限费用申请本人创建')
         }
 
         private op copyMoney(amount : Money) : Money {
@@ -105,23 +107,18 @@ package rmb.domain.reimbursement.integration {
     // 报销资金安排：补付（公司→员工）/退款（员工→公司），来源＝报销单。
     service ReimbursementFundService {
         inject fundArrangementDAO : FundArrangementDAO
-        inject profilePort : EmployeeProfilePort
 
-        // 补付安排：收款账号借款模式取借款单、直报取主数据端口（需 ref-resolve，故在服务而非监听器）。
+        // 补付收款账号沿费用申请生效方案的收款账户快照，不在报销单另建。
         op arrangePaymentForOrder(rebOrder : ReimbursementOrder, amount : Money) : FundArrangement {
             Assert(amount !== null && amount.amount.signum() > 0, '补付金额必须为正')
-            var String payeeAccount = null
-            if (rebOrder.loanNote !== null) {
-                val loanNote := ref-resolve rebOrder.loanNote as CashAdvanceAuthorizationOrder
-                Assert(loanNote !== null, '借款单不存在')
-                payeeAccount = loanNote.receivingAccount.accountNo
-            } else {
-                val employee := ref-resolve rebOrder.applicant as Employee
-                Assert(employee !== null, '员工档案不存在')
-                val account := profilePort.receivingAccountOf(employee.employeeId)
-                Assert(account !== null, '收款账户缺失，不能形成补付安排')
-                payeeAccount = account.accountNo
-            }
+            val application := ref-resolve rebOrder.sourceApplication as ExpenseApplication
+            Assert(application !== null, '费用申请不存在')
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null, '费用申请未生效')
+            val payeeAccount := if (application.category == ExpenseApplicationCategory.advance)
+                proposal.advanceForm.receivingAccount.accountNo
+            else
+                proposal.directForm.receivingAccount.accountNo
             Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号缺失，不能形成补付安排')
             fundArrangementDAO.^create(ref-build FundSourceRef(rebOrder), FundDirection.payment, payeeAccount, copyMoney(amount))
         }
@@ -141,12 +138,13 @@ package rmb.domain.reimbursement.integration {
         }
     }
 
-    // 差额结算登记（步骤 13）：补付/退款「已办理＋已匹配」后登记结算事实，子账户余额归零，报销单结清。
+    // 差额结算登记（步骤 13）：补付/退款「已办理＋已匹配」后登记具体交易，往来余额归零，报销单结清。
     service ReimbursementSettlementService {
-        inject accountDAO : ReimbursementAccountDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
         inject arrangementDAO : FundArrangementDAO
+        inject transactionService : ExpenseAuthorizationTransactionService
 
-        op registerAdjustmentSettled(rebOrder : ReimbursementOrder, settledAt : Date) : ReimbursementAccount {
+        op registerAdjustmentSettled(rebOrder : ReimbursementOrder, settledAt : Date) : ExpenseCurrentAccount {
             Assert(rebOrder !== null, '报销单不能为空')
             Assert(rebOrder.isEffective, '报销单已结清或未生效')
             Assert(settledAt !== null, '结清时间不能为空')
@@ -156,43 +154,36 @@ package rmb.domain.reimbursement.integration {
             Assert(arrangement !== null, '收付安排不存在')
             Assert(arrangement.isMatched, '收付尚未确认已匹配，不能登记结清')
 
-            val account := accountFor(rebOrder)
-            // 补付（公司付员工）余额从负归零→正数入账；退款（员工退公司）余额从正归零→负数出账。
-            val signed := new Money
-            signed.currency := rebOrder.currency
-            signed.amount := if (arrangement.fundDirection == FundDirection.payment) arrangement.amount.amount else arrangement.amount.amount.negate()
-            account.postTransaction(ref-build TransactionRef(arrangement), signed, settledAt)
-            Assert(account.balance.amount.signum() == 0, '结算后子账户余额须归零')
+            val application := ref-resolve rebOrder.sourceApplication as ExpenseApplication
+            Assert(application !== null, '费用申请不存在')
+            val matchId := String.valueOf(arrangement.matchGroup.getId())
+            val transactionKey := String.valueOf(arrangement.getId())
+            val account := if (arrangement.fundDirection == FundDirection.payment)
+                transactionService.registerSupplement(application, matchId, transactionKey, settledAt, arrangement.amount)
+            else
+                transactionService.registerRefund(application, matchId, transactionKey, settledAt, arrangement.amount)
+            Assert(account.balance.amount.signum() == 0, '结算后往来账户余额须归零')
 
             rebOrder.settle(settledAt)
             account
         }
 
-        op accountFor(rebOrder : ReimbursementOrder) : ReimbursementAccount {
-            val account := if (rebOrder.loanNote !== null)
-                accountDAO.findByAuthorization(rebOrder.loanNote.getId(), rebOrder.loanNote.getSource())
-            else if (rebOrder.directApplication !== null)
-                accountDAO.findByAuthorization(rebOrder.directApplication.getId(), rebOrder.directApplication.getSource())
-            else
-                null
-            Assert(account !== null, '子账户不存在')
+        op accountFor(rebOrder : ReimbursementOrder) : ExpenseCurrentAccount {
+            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), rebOrder.sourceApplication.getSource())
+            Assert(account !== null, '往来账户不存在')
             account
         }
     }
 
-    // UC2-T11：子账户平账（余额归零）触发备用金形式经济结清，借款单只记录资金事实。
-    // 监听器无 getObjectFactory，ref-resolve 经此服务。
+    // UC2-T11：往来账户平账（余额归零）触发备用金形式经济结清。
+    // 往来结算不反向依赖费用授权；应用编排按账户保存的费用申请标识回查申请。
     service LoanSettlementService {
-        op onAccountBalanced(account : ReimbursementAccount) : void {
-            val loanNote := ref-resolve account.authorization as CashAdvanceAuthorizationOrder
-            // 直报账户的授权来源是费用申请，不是借款单，resolve 为 null；无需结清备用金形式。
-            if (loanNote !== null && loanNote.application !== null) {
-                val proposal := loanNote.application.effectiveProposal
+        op onAccountBalanced(account : ExpenseCurrentAccount) : void {
+            val application := ref-resolve account.application as ExpenseApplication
+            if (application !== null && application.category == ExpenseApplicationCategory.advance) {
+                val proposal := application.effectiveProposal
                 if (proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed) {
-                    val form := proposal.advanceForm
-                    val settledAt := new Date()
-                    form.markEconomicallySettled(settledAt)
-                    loanNote.markEconomicallySettled(settledAt)
+                    proposal.advanceForm.markEconomicallySettled()
                 }
             }
         }
@@ -224,37 +215,35 @@ package rmb.domain.reimbursement.integration {
         }
     }
 
-    // 步骤 7–10 认账编排：批准事件触发后冲减子账户、消耗预算、派生差额；余额<0 形成补付安排，否则（平账/中间张）即结清。
-    // 冲减用 ref-build（无需 getObjectFactory）；补付收款账号需 ref-resolve，委托资金服务。
+    // 步骤 7–10 认账编排：批准事件触发后登记报销认账交易、冲减往来、消耗预算、派生差额。
     entity-events-listener ReimbursementRecognitionEvents for ReimbursementOrder {
-        inject accountDAO : ReimbursementAccountDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject recognitionDAO : RecognitionTransactionDAO
         inject budgetPort : BudgetPort
         inject fundService : ReimbursementFundService
 
         on approve(approvedBy : String, approvedAt : Date) {
             val rebOrder := ^entity
-            val account := if (rebOrder.loanNote !== null)
-                accountDAO.findByAuthorization(rebOrder.loanNote.getId(), rebOrder.loanNote.getSource())
-            else if (rebOrder.directApplication !== null)
-                accountDAO.findByAuthorization(rebOrder.directApplication.getId(), rebOrder.directApplication.getSource())
-            else
-                null
-            Assert(account !== null, '子账户不存在，无法认账')
+            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), rebOrder.sourceApplication.getSource())
+            Assert(account !== null, '往来账户不存在，无法认账')
+            Assert(recognitionDAO.findByReport(rebOrder.getId()) === null, '报销单已登记认账交易')
 
-            // 步骤 8：认账记账——子账户冲减报销额（负数出账）。
             var BigDecimal total = BigDecimal.ZERO
             for (line : rebOrder.lines) {
                 total = total.add(line.reimburseAmount.amount)
             }
+
+            // 步骤 7：认账交易记录公司认账；往来变动为负数出账（冲减员工欠款或形成公司欠款）。
+            val recognition := recognitionDAO.^create(rebOrder, approvedAt, String.valueOf(rebOrder.getId()))
             val offset := new Money
             offset.amount := total.negate()
             offset.currency := rebOrder.currency
-            account.postTransaction(ref-build TransactionRef(rebOrder), offset, approvedAt)
+            account.postTransaction(recognition, offset, approvedAt)
 
-            // 认账即消耗（UC2-T8）：借款冻结转消耗/直报直接消耗，外部接口待确认，本期登记消耗事实。
+            // 认账即消耗（UC2-T8）。
             budgetPort.consume(rebOrder.costCenter, rebOrder.currency, total, 'REIMB-' + rebOrder.getId() + '-' + rebOrder.roundNo)
 
-            // 步骤 9–10：派生差额（子账户余额为权威）。余额<0 公司欠→补付；否则平账/中间张→报销单即结清。
+            // 步骤 8–10：按实际余额确定结算方向；余额<0 公司欠→补付，否则报销单即结清。
             val balance := account.balance.amount
             if (balance.signum() < 0) {
                 val supplement := new Money
@@ -275,12 +264,11 @@ package rmb.domain.reimbursement.integration {
         on settle(settledAt : Date) {}
     }
 
-    // 子账户平账事件→备用金形式经济结清，借款只同步记录结清时间（UC2-T11）。
-    // 每次流水后检查余额，归零即触发；直报无借款单则跳过。
-    entity-events-listener AccountBalanceEvents for ReimbursementAccount {
+    // 往来账户每次变动后检查余额，归零即触发备用金形式经济结清；直报无备用金形式则跳过。
+    entity-events-listener AccountBalanceEvents for ExpenseCurrentAccount {
         inject loanSettlementService : LoanSettlementService
 
-        on postTransaction(transaction : TransactionRef, amount : Money, occurredAt : Date) {
+        on postTransaction(transaction : AccountTransaction, amount : Money, occurredAt : Date) {
             if (^entity.balance.amount.signum() == 0) {
                 loanSettlementService.onAccountBalanced(^entity)
             }

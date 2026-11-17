@@ -35,6 +35,7 @@ package rmb.domain.fundexecution {
         // 「已匹配」事实：由本模块确认时写入。
         matchedBy : String
         matchedAt : Date
+        matchGroup : MatchGroup
 
         domain-behavior Status {
             state pending "待办理"
@@ -60,11 +61,13 @@ package rmb.domain.fundexecution {
             }
 
             on declared {
-                input markMatched(matchedBy : String, matchedAt : Date) {
+                input markMatched(matchedBy : String, matchedAt : Date, matchGroup : MatchGroup) {
                     Assert(matchedBy !== null && matchedBy.trim.length > 0, '确认人不能为空')
                     Assert(matchedAt !== null, '确认时间不能为空')
+                    Assert(matchGroup !== null, '匹配组不能为空')
                     this.matchedBy := matchedBy
                     this.matchedAt := matchedAt
+                    this.matchGroup := matchGroup
                     next state matched
                 }
             }
@@ -319,7 +322,7 @@ package rmb.domain.fundexecution {
                     matchedGroup.createAndAddtoReverseRelations(relation.statement, relation.arrangement)
                 ]
             }
-            arrangements.forEach[arrangement | arrangement.markMatched(confirmedBy, confirmedAt)]
+            arrangements.forEach[arrangement | arrangement.markMatched(confirmedBy, confirmedAt, matchedGroup)]
             matchedGroup
         }
     }
