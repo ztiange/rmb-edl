@@ -6,6 +6,7 @@
 
 - `spec/`：业务用例需求；具体用例位于 `spec/modules/module-*/use-cases/`
 - `doc/`：业务理解与已确认决策
+- `doc/materials/`：用例评审所用原始资料与样例
 - `design/uml/`：UML 领域模型源码、渲染图与设计说明
 - `src/model/`：EDL 模型源文件
 - `src/test/model/`：EDL 模型单元测试

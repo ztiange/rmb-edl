@@ -1,6 +1,6 @@
 # 报销领域 UML 概念模型
 
-2026-11-15 · 设计提案，待业务与设计评审。
+2026-11-17 · 设计提案，待业务与设计评审。
 
 入口：[图册](index.html)。源码位于 [diagrams/](diagrams/)，SVG 位于 [rendered/](rendered/)。
 
@@ -16,14 +16,17 @@
 | [01b 直报形式生命周期](rendered/01b-direct-form-lifecycle.svg) | 费用申请 / 状态 | 直报形式从草稿到登记生效或作废 | 直报不进入备用金审批与放款状态 |
 | [02 消费登记](rendered/02-expense.svg) | 消费登记 | 员工的消费主张及修改/作废窗口 | 消费可独立登记，尚未指定申请、报销或票据 |
 | [03 票据管理](rendered/03-evidence.svg) | 票据管理 | 票面、归属、校验记录、准入 | 证据可以先于报销存在，准入不等于公司认账 |
-| [04 报销认账](rendered/04-reimbursement.svg) | 报销认账 | 报销材料、征召占用、认账事实 | 连接主张与证据，负责申报及接受公司裁决 |
-| [05 往来结算与交易上下文](rendered/05-current-account.svg) | 往来结算 / 账户与交易 | 费用往来账户、往来变动、四类交易及其业务上下文 | 余额由变动累计；具体交易依赖抽象交易，业务上下文分别指向费用申请或报销单 |
+| [04 报销认账](rendered/04-reimbursement.svg) | 报销认账 | 报销材料、征召占用、认账事实及直报补付来源 | 连接主张与证据；直报补付安排以报销单为业务来源 |
+| [05 往来结算与交易上下文](rendered/05-current-account.svg) | 往来结算 / 账户与交易 | 费用往来账户、往来变动、四类交易及其业务上下文 | 余额由变动累计；收付交易同时引用资金安排与有效匹配 |
 | [06 交易归属与协作](rendered/06-settlement.svg) | 跨模块协作 | 具体交易的归属、继承关系和业务协作 | 具体交易依赖往来结算定义的抽象，往来结算没有反向编译依赖 |
-| [07 资金执行](rendered/07-fund-execution.svg) | 资金执行 | 资金安排、办理声明、流水、匹配及解除记录 | 证明声明属实；不自行决定欠款或业务结清 |
+| [07 资金执行](rendered/07-fund-execution.svg) | 资金执行 | 资金安排、来源引用契约、办理声明、流水、匹配及解除记录 | 证明声明属实；不自行决定欠款或业务结清 |
+| [07a 匹配组生命周期](rendered/07a-fund-match-lifecycle.svg) | 资金执行 / 状态 | 匹配成立、解除及历史保留 | 只有有效且尚未用于收付登记时允许解除 |
+| [07b 资金安排生命周期](rendered/07b-fund-arrangement-lifecycle.svg) | 资金执行 / 状态 | 待办理、已办理、已匹配及解除后的恢复 | 匹配组成立改变安排状态；解除匹配恢复待匹配 |
 | [08 报销生命周期](rendered/08-reimbursement-state.svg) | 报销认账 / 状态 | 材料与占用随生命周期的变化 | 补充类图无法表达的关系成立、保持与释放时机 |
 | [09 访问控制](rendered/09-access-control.svg) | 访问控制 / 支持模块 | 登录账号、授权角色、资源、动作、角色分配与授权 | 账号访问身份与 RBAC 配置独立于员工主数据；流程职责不混入授权角色 |
 | [09a 登录账号生命周期](rendered/09a-account-lifecycle.svg) | 访问控制 / 状态 | 待首改、正常、停用之间的迁移及启用后的状态恢复 | 账号状态决定登录门禁与业务动作通行权 |
 | [09b 角色与授权生命周期](rendered/09b-role-authorization-lifecycle.svg) | 访问控制 / 状态 | 角色启停、授权启停及撤销 | 停用保留记录，撤销删除记录，两者后果不同 |
+| [10 跨模块引用集成](rendered/10-integration.svg) | 跨模块集成 / 引用契约 | 申请人、费用申请与资金来源引用，以及各来源类型的绑定 | 契约由消费方定义，绑定由来源模块声明；不合并模块边界 |
 
 组织人员仍只作为业务身份引用，不建设员工主数据；访问控制作为支持模块在本轮展开为账号与 RBAC 领域模型。预算属于外部权威；费用申请审批由本系统流程实例承载，审批参与者的角色或用户来源经接口适配。费用标准来源、核算与归档尚有待决事项，暂不设计内部类。模块边界是可评审的设计提案，不宣称已成为业务裁决或限界上下文。
 
@@ -38,13 +41,14 @@
 - **静态结构不设计方法。** 类图只表达概念、重要属性、关系与约束，不列操作栏、方法签名或命令参数。重要业务动作在状态迁移或必要的序列图中表达；需要说明一组协作责任时，使用 `«领域职责»` 视图，不混入静态类结构。
 - 图 09 只表达访问控制的静态结构；图 09a、09b 分别以登录账号、授权角色和授权关系为状态主体。凭证作为登录账号的值对象属性表达，凭证内容变更以替换处理而不单建身份；账号角色分配与授权以 `«关系»` 显式化，因为需要表达存在、停用和撤销。
 - **图内默认不添加注释。** 图应通过概念名称、属性、分组、关系名、多重性、状态和迁移条件直接表达含义；业务依据与待决事项维护在本文或所链接的用例中。只有用户明确要求时，才在图中添加补充注释。
+- `«ref-contract»` 表达跨模块引用契约：持有者只保存所需标识与快照，不引用来源领域的编译类型。`«ref-binding»` 是由来源模块的集成声明指向该契约的依赖，说明哪些来源类型可以适配成这个引用；它不是运行时对象，也不是继承关系。具体契约及绑定集中见图 10，业务视图只展示当前领域实际使用的引用。
 - 图 04 的“明细—票据占用”故意不填写多重性：逐行至少一票已明确，同票跨行规则未明确。此处的省略表示待决，不解释为默认 1。
 - 占用关系图展示有效关系；图 07 的匹配关联展示包括已解除记录在内的历史，因此以附加约束表达“至多一个有效匹配”。
 - 业务约束是对来源用例的一句话投影；出现差异时先核对业务与 spec，不以图片覆盖需求。
 
 ## 本轮设计取舍
 
-1. **六个核心业务模块及一个支持模块、十四张视图。** 消费和票据各有独立入口与生命周期，因此分别组织；往来结算的账户、变动、交易上下文与跨模块协作围绕同一债权债务目标内聚，分图表达，但暂不拆成两个模块。费用申请的静态结构与两条类别生命周期分图表达。访问控制作为支持模块，以静态结构相分离的账号、角色与授权生命周期展开。
+1. **六个核心业务模块及一个支持模块、十七张视图。** 消费和票据各有独立入口与生命周期，因此分别组织；往来结算的账户、变动、交易上下文与跨模块协作围绕同一债权债务目标内聚，分图表达，但暂不拆成两个模块。费用申请的静态结构与两条类别生命周期分图表达。资金执行以静态结构、资金安排生命周期和匹配状态机表达；导入过程及解除协作由用例承载。访问控制作为支持模块，以静态结构相分离的账号、角色与授权生命周期展开；跨模块引用契约与绑定另以集成视图表达。
 2. **费用申请单与申请方案保持统一，差异集中在形式对象。** 申请单创建时确定备用金或直报分类，此后不变；其全部方案分别独占一个具体形式对象，类型必须与该分类一致，具体形式同时承载该类别状态机与类别行为。申请单只保存两类申请共同的事实，并通过抽象形式多态委托提交、可编辑性与作废，不按分类分支。只有申请形式建立继承层次，申请单、申请方案和材料均不另建平行继承体系。
 3. **以交易和账户表达放款后的资金事实。** 批准、生效、放款分别表达；直报申请生效时开立零余额往来账户。备用金放款确认后开户，登记发放交易及正向往来变动，员工欠款成立。模型不另设借款对象；经济结清仍由备用金形式表达状态，结清时间的保存位置待定。
 4. **把占用关系归报销认账管理。** 消费与票据提供其有效性及归属信息，报销负责“谁在使用”。消费修改时需要占用查询；具体端口和事务一致性留待设计，不通过复制占用状态制造多个权威。
@@ -78,9 +82,9 @@ EDL 持久化时保留两个具体形式子类，以方案上的两个可选具�
 
 方案多次保存只更新同一当前方案，并以新的草稿形式对象整体替换该方案的业务内容与旧形式对象；方案身份不变，也不产生审批流程。预算占用失败保留当前方案。成功提交后记录提交事实并冻结业务内容，具体形式转入待审批或登记生效；当前方案继续指向该方案。驳回后复制被驳回方案的全部内容，创建新方案及独立的同类型形式对象，作为新的当前方案；旧方案、旧形式终态及旧审批流程保持不变。获批或登记生效后，当前方案和生效方案均指向本轮的提交版本，后续状态读取生效方案的具体形式。
 
-图 01 仅表达生效备用金费用申请单形成的首次放款安排：申请单是资金安排的业务来源，金额和收款账户取自已生效方案中的备用金形式，并由“已生效 / 待放款”约束限定。退款、差额补付等后续资金安排不归入该关联，通过[图 07](rendered/07-fund-execution.svg)中资金安排的“业务来源引用”追溯原申请、报销认账或其他业务来源。
+资金安排归资金执行拥有，申请单不持有安排集合。图 01 以灰色引用表达备用金申请与安排的业务来源关系：同一申请可先后形成首次放款，以及退款或差额补付安排，每笔安排恰好引用一份来源单据。金额和收款账户形成时取自已生效方案中的备用金形式并定格。直报补付安排以报销单为来源，见图 04；完整安排定义见图 07，来源契约及绑定见图 10。
 
-图 05 展开四类交易。费用授权拥有备用金发放、员工退款、企业补付交易，各自关联一份费用申请单；发放与退款限定备用金分类，企业补付支持备用金和直报。报销拥有报销认账交易，每笔关联一张报销单，最终批准结果登记、公司认账生效后产生。四类均继承往来结算的抽象交易，不另建借款对象。一份备用金申请至多有一笔发放交易，一张报销单至多有一笔认账交易；退款/补付交易端的数量约束暂不填写，不解释为默认 1，重复发起与部分收付仍待用例裁决。
+图 05 展开四类交易。费用授权拥有备用金发放、员工退款、企业补付交易，各自关联一份费用申请单；发放与退款限定备用金分类，企业补付支持备用金和直报。三类收付交易同时引用一份资金安排和一份有效匹配；交易通过安排追溯业务来源，通过匹配组追溯流水。报销拥有报销认账交易，每笔关联一张报销单，最终批准结果登记、公司认账生效后产生。四类均继承往来结算的抽象交易，不另建借款对象。一份备用金申请至多有一笔发放交易，一张报销单至多有一笔认账交易；退款/补付交易端的数量约束暂不填写，不解释为默认 1，重复发起与部分收付仍待用例裁决。
 
 直报费用申请单是直报往来账户的授权来源，由直报形式在登记生效时触发开立，账户余额为零；报销单只引用该申请并使用既有账户，不另行开户。备用金放款后的员工欠款通过发放交易与账户变动表达；备用金形式始终是该申请状态的唯一权威。
 
@@ -101,7 +105,15 @@ EDL 持久化时保留两个具体形式子类，以方案上的两个可选具�
 
 本轮删除独立借款对象，保留员工欠款成立与备用金经济结清的业务含义；原由借款对象保存的经济结清时间暂不指定新的宿主。直报账户归零后，由报销模块完成本张报销。
 
-具体交易及上下文关联见图 05。编译依赖由费用授权和报销指向往来结算，往来结算不引用任何具体交易或业务单据类型。图 06 的应用编排协调业务模块登记交易，并通过抽象交易和有符号金额登记往来变动；直报补付也使用费用授权的企业补付交易，其完成结果交回报销。补付的直接关联为费用申请，认账依据通过同一账户的认账交易追溯。发放、退款和补付须满足「已办理＋匹配仍有效」，匹配标识由交易保留；资金执行提供匹配事实。零余额平账不新增收付交易或往来变动。依据见 [REV-EXP-36](../../doc/decisions/2026-11-17-transaction-contexts.md)。
+具体交易及上下文关联见图 05。编译依赖由费用授权和报销指向往来结算，往来结算不引用任何具体交易或业务单据类型。图 06 的应用编排协调业务模块登记交易，并通过抽象交易和有符号金额登记往来变动；直报补付也使用费用授权的企业补付交易，其完成结果交回报销。补付交易的业务上下文为费用申请，认账依据通过同一账户的认账交易追溯；直报补付安排的业务来源则为报销单。发放、退款和补付须满足「已办理＋匹配仍有效」，交易同时保留资金安排标识与匹配标识；资金执行提供安排及匹配事实。零余额平账不新增收付交易或往来变动。依据见 [REV-EXP-36](../../doc/decisions/2026-11-17-transaction-contexts.md)与 [REV-EXP-37](../../doc/decisions/2026-11-17-fund-arrangement-source.md)。
+
+## 资金执行的模型约束
+
+银行流水以“公司账户＋银行流水号”为业务键，原始行内容保留且不因匹配或解除改写。导入批次保存整批准入结果，并只关联该批次首次入库的流水；具体校验、重复及异常处理由 [UC-13-01](../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md) 规定。
+
+资金安排是上游业务成立时请求形成、由资金执行拥有的既有对象。每笔安排恰好引用一份 `FundSourceRef`：契约保存来源标识、来源类型和事由快照，不引用费用申请或报销的编译类型。费用申请单与报销单分别在各自集成包声明 `ref-binding`，把本业务上下文适配成该契约；资金执行只认识契约，不认识具体来源类型。备用金的首次放款、退款与差额补付绑定费用申请单，直报补付绑定报销单，见[图 10](rendered/10-integration.svg)。来源业务不另造安排，也不以集合关系持有安排。办理声明只推进既有安排，不在资金执行中另建对象。匹配组只对应一笔安排，并直接关联一笔或多笔流水；每笔流水按原金额全额计入，匹配净额须等于安排金额。匹配明细不是独立领域对象，逐笔事实由匹配组与流水的关联表达。匹配与解除保留历史，任一安排、流水至多属于一个有效匹配组。
+
+资金安排状态只表达“待办理／已办理／已匹配”；“待匹配”是已办理后尚无有效匹配的业务条件，不另建安排对象。解除匹配后安排恢复为“已办理／待匹配”，历史匹配及解除记录保留，见[图 07b](rendered/07b-fund-arrangement-lifecycle.svg)。匹配组状态只表达“有效／已解除”，不另设“已使用”状态。是否已用于收付登记读取交易保存的匹配标识及登记事实；解除条件、恢复结果及与收付登记的互斥边界见 [UC-13-02 §7.3](../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md#73-解除匹配) 和图 07a。依据见 [REV-EXP-37](../../doc/decisions/2026-11-17-fund-arrangement-source.md)。
 
 ## 访问控制的账号、角色与授权模型
 
@@ -127,16 +139,17 @@ EDL 持久化时保留两个具体形式子类，以方案上的两个可选具�
 | 视图 | 需求依据 | 理解依据 / 裁决 |
 |---|---|---|
 | 00 | [spec 总览](../../spec/README.md) | [业务学习 §1、§7](../../doc/learning.md) |
-| 01 | [备用金申请 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[直报登记 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md) | [统一费用申请 UC1-N1](../../doc/decisions/2026-11-14-import.md#uc1-n1)、[借款时点与直报开户](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[审批流程归备用金形式](../../doc/decisions/2026-11-15-approval-record-on-advance-form.md)、[形式行为归属](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md)、[账户与借款事实归属](../../doc/decisions/2026-11-15-settlement-account-model.md) |
+| 01 | [备用金申请 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[直报登记 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md) | [统一费用申请 UC1-N1](../../doc/decisions/2026-11-14-import.md#uc1-n1)、[借款时点与直报开户](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[审批流程归备用金形式](../../doc/decisions/2026-11-15-approval-record-on-advance-form.md)、[形式行为归属](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md)、[账户与借款事实归属](../../doc/decisions/2026-11-15-settlement-account-model.md)、[资金安排来源与引用链](../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
 | 01a、01b | 同上 | [形式子类承载状态机](../../doc/decisions/2026-11-15-form-owned-state-machines.md)、[形式行为归属](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md) |
 | 02 | [消费登记 §7](../../spec/modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md) | [消费与资金事实](../../doc/decisions/2026-11-14-expense-terminology.md) |
 | 03 | [收票准入 §4–§7.1](../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) | [主体校验](../../doc/decisions/2026-11-14-invoice-buyer-validation.md) |
-| 04、08 | [报销填报与结算 §4–§7.1](../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | [征召占用 UC2-T12](../../doc/decisions/2026-11-14-import.md#uc2-t12)、[术语](../../spec/glossary.md) |
-| 05、06 | [备用金申请 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[备用金结清 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)、[报销结算](../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | [独立结清](../../doc/decisions/2026-11-14-independent-advance-settlement.md)、[结清方向](../../doc/decisions/2026-11-14-advance-settlement-directions.md)、[借款时点与开户](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[形式行为归属](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md)、[补付等待](../../doc/decisions/2026-11-15-payment-waiting.md)、[账户与借款事实归属](../../doc/decisions/2026-11-15-settlement-account-model.md)、[往来变动与交易](../../doc/decisions/2026-11-15-current-account-transaction.md)、[交易归业务模块](../../doc/decisions/2026-11-15-current-account-transaction-ownership.md)、[抽象交易与模型边界](../../doc/decisions/2026-11-15-abstract-current-account-transaction.md)、[借款事实与费用授权交易落位](../../doc/decisions/2026-11-17-expense-authorization-transactions.md)、[四类交易及业务上下文](../../doc/decisions/2026-11-17-transaction-contexts.md) |
-| 07 | [流水导入](../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、[执行确认 §7–§7.3](../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) | [独立匹配](../../doc/decisions/2026-11-14-independent-matching.md)、[方向与净额](../../doc/decisions/2026-11-14-directional-net-matching.md)、[解除边界](../../doc/decisions/2026-11-14-match-revocation-boundary.md)、[导入、混合方向与解除权限](../../doc/decisions/2026-11-15-fund-execution-review.md) |
+| 04、08 | [报销填报与结算 §4–§7.1](../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | [征召占用 UC2-T12](../../doc/decisions/2026-11-14-import.md#uc2-t12)、[术语](../../spec/glossary.md)、[资金安排来源与引用链](../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
+| 05、06 | [备用金申请 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[备用金结清 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)、[报销结算](../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | [独立结清](../../doc/decisions/2026-11-14-independent-advance-settlement.md)、[结清方向](../../doc/decisions/2026-11-14-advance-settlement-directions.md)、[借款时点与开户](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[形式行为归属](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md)、[补付等待](../../doc/decisions/2026-11-15-payment-waiting.md)、[账户与借款事实归属](../../doc/decisions/2026-11-15-settlement-account-model.md)、[往来变动与交易](../../doc/decisions/2026-11-15-current-account-transaction.md)、[交易归业务模块](../../doc/decisions/2026-11-15-current-account-transaction-ownership.md)、[抽象交易与模型边界](../../doc/decisions/2026-11-15-abstract-current-account-transaction.md)、[借款事实与费用授权交易落位](../../doc/decisions/2026-11-17-expense-authorization-transactions.md)、[四类交易及业务上下文](../../doc/decisions/2026-11-17-transaction-contexts.md)、[资金安排来源与引用链](../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
+| 07、07a、07b | [备用金申请 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[备用金结清 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)、[报销结算 §4–§7.3](../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[流水导入](../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、[执行确认 §7–§7.3](../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) | [独立匹配](../../doc/decisions/2026-11-14-independent-matching.md)、[方向与净额](../../doc/decisions/2026-11-14-directional-net-matching.md)、[解除边界](../../doc/decisions/2026-11-14-match-revocation-boundary.md)、[导入、混合方向与解除权限](../../doc/decisions/2026-11-15-fund-execution-review.md)、[资金安排来源与引用链](../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
 | 09 | [角色与权限配置 §1–§7](../../spec/modules/module-12-access-control/use-cases/UC-12-01-角色与权限配置.md)、[账号凭证与生命周期 §1–§7](../../spec/modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) | [本地账号开通](../../doc/decisions/2026-11-15-local-account-provisioning.md)、[动作名称与动作码](../../doc/decisions/2026-11-15-action-name-and-code.md)、[流程职责区分](../../doc/decisions/2026-11-15-role-duty-terminology.md) |
 | 09a | [登录与身份认证 §4–§7](../../spec/modules/module-12-access-control/use-cases/UC-12-03-登录与身份认证.md)、[密码策略](../../spec/cross-cutting/password-policy.md) | [账号状态与权限判定一致性](../../doc/decisions/2026-11-15-account-state-integrity.md) |
 | 09b | [角色与权限配置 §6–§7](../../spec/modules/module-12-access-control/use-cases/UC-12-01-角色与权限配置.md) | [删除动作延期](../../doc/decisions/2026-11-15-delete-action-scope.md)、[动作名称与动作码](../../doc/decisions/2026-11-15-action-name-and-code.md) |
+| 10 | [备用金申请 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[报销填报与结算 §4–§7.1](../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[执行确认 §7](../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) | [资金安排来源与引用链](../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
 
 ## 场景走查
 
@@ -144,7 +157,7 @@ EDL 持久化时保留两个具体形式子类，以方案上的两个可选具�
 
 | 业务路径 | 模型如何解释 | 结果 |
 |---|---|---|
-| 直报 | 直报申请 → 报销认账 → 往来负余额 → 补付安排 → 匹配 → 收付事实 | 不需要借款对象；完成本张报销 |
+| 直报 | 直报申请 → 报销认账 → 往来负余额 → 以报销单为来源的补付安排 → 匹配 → 收付事实 | 不需要借款对象；完成本张报销 |
 | 备用金分次报销 | 原申请和往来保持同一身份，多张报销分别认账冲减 | 中间张可结清，借款仍有正余额 |
 | 未报销即全额退款 | 原申请已放款 → 备用金结清读取正余额 → 退款安排 → 收付事实 | 无报销、消费或票据也可解释 |
 | 认账后公司欠款 | 往来负余额 → 原备用金的差额补付 → 收付事实 | 原备用金经济结清，交回报销完成本张 |

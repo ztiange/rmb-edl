@@ -52,12 +52,19 @@ package "报销" {
   }
 }
 
+package "资金执行" {
+  class "资金安排" as Arrangement <<引用>>
+}
+
 Account "1" *-- "0..*" Entry : 余额由变动累计
 Entry "1" --> "1" Transaction : 业务依据
 Disbursement "0..1" --> "1" Application : 业务上下文\n{分类 = 备用金}
 Refund --> "1" Application : 业务上下文\n{分类 = 备用金}
 Supplement --> "1" Application : 业务上下文\n{分类 = 备用金或直报}
 Recognition "0..1" --> "1" Report : 认账依据
+Disbursement --> "1" Arrangement : 收付依据
+Refund --> "1" Arrangement : 收付依据
+Supplement --> "1" Arrangement : 收付依据
 
 Disbursement --|> Transaction
 Refund --|> Transaction

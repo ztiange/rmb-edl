@@ -15,6 +15,7 @@ class "票据占用" as IC <<关系>>
 class "消费主张" as Expense <<引用>>
 class "票据" as Evidence <<引用>>
 class "费用申请单" as Application <<引用>>
+class "资金安排" as Arrangement <<引用>>
 class "认账事实" as Recognition <<事实>> {
   认账时间
   认账金额 : 金额
@@ -28,4 +29,5 @@ Report "1" -- "0..*" IC : 统一管理票据占用
 IC "0..1" --> "1" Evidence : 有效占用
 Line -- IC : 逐行附票
 Report "1" -- "0..1" Recognition : 批准后成立
+Arrangement "0..*" --> "1" Report : 直报补付业务来源
 @enduml

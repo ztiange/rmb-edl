@@ -70,7 +70,7 @@ package "费用申请结构" {
   Proposal "1" -- "0..1" Budget : 本轮预算占用\n备用金提交成功即有 / 直报无
   Report "0..*" --> "1" Application : 引用\n备用金已放款 / 直报已登记
   Application "1" --> "0..1" CurrentAccount : 直报登记生效时开立\n{余额为零}
-  Application "1" --> "0..1" Arrangement : 首次放款\n{来源为已生效的备用金申请}
+  Arrangement "0..*" --> "1" Application : 业务来源\n{备用金首次放款 / 退款 / 差额补付}
 }
 
 @enduml

@@ -31,7 +31,7 @@ package "资金执行" as FundExecution {
 Coordination ..> Authorization : 登记发放、退款与企业补付
 Coordination ..> Reimbursement : 登记报销认账、完成报销结清
 Coordination ..> Settlement : 登记变动、读取余额
-Coordination ..> FundExecution : 请求收付安排\n取得有效匹配证据
+Coordination ..> FundExecution : 请求形成退款 / 补付安排\n取得有效匹配证据
 
 Disbursement --|> Transaction
 Refund --|> Transaction
