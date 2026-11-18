@@ -7,18 +7,18 @@
 - `spec/`：业务用例需求；具体用例位于 `spec/modules/module-*/use-cases/`
 - `doc/`：业务理解与已确认决策
 - `doc/materials/`：用例评审所用原始资料与样例
-- `design/uml/`：UML 领域模型源码、渲染图与设计说明
-- `src/model/`：EDL 模型源文件
-- `src/test/model/`：EDL 模型单元测试
-- `src/test/acceptance/`：针对用例的验收测试约定目录
-- `src/model/shared.edl`：共享值对象 `Money` 与退款方式 `RefundMethod`
-- `src/model/accessctl.edl`：访问控制模型——登录账号、角色、资源、动作与授权服务
-- `src/model/organization.edl`：组织与员工（`Employee`）及其 DAO
-- `src/model/integration.edl`：员工到 `ApplicantRef` 的契约绑定；员工与登录账号生命周期不联动
-- `src/model/expense-account.edl`：费用账户 BC（账户／交易／流水／资金来源坐标）
-- `src/test/model/RbacQueryTest.edl`：RBAC 查询与授权行为测试
-- `src/test/model/AccountLifecycleTest.edl`：本地账号开通、凭证生命周期与 RBAC 对接测试
-- `src/test/model/ExpenseAccountTest.edl`：费用账户记账、余额派生、关账与查询测试
+- `design/`：模块设计书与 UML 领域模型；按模块组织在 `design/modules/NN-模块名/`（设计书 + `uml/` 源码与渲染图），总览与共享渲染工具在 `design/uml/`
+- `src/model/`：EDL 模型源文件，按模块组织子目录（目录名 = EDL 包末段名）；跨边界契约绑定在各模块 `integration/` 子目录
+- `src/test/model/`：EDL 模型单元测试，目录与模型模块镜像
+- `src/test/acceptance/`：针对用例的验收测试，按 spec 模块组织
+- `src/model/shared/`：共享内核——`Money`、`RefundMethod` 与 `ApplicantRef` 引用契约
+- `src/model/accessctl/`：访问控制模型——登录账号、角色、资源、动作与授权服务
+- `src/model/organization/`：组织与员工（`Employee`）及其 DAO；`integration/` 为员工到 `ApplicantRef` 的契约绑定，员工与登录账号生命周期不联动
+- `src/model/expenseaccount/`：费用往来账户 BC（账户／往来变动／抽象往来交易／资金来源坐标）
+- `src/model/authorder/integration/loan-integration.edl`、`src/model/reimbursement/integration/reimbursement-integration.edl`：跨模块记账编排；四类具体交易继承往来结算的抽象交易
+- `src/test/model/accessctl/RbacQueryTest.edl`：RBAC 查询与授权行为测试
+- `src/test/model/accessctl/AccountLifecycleTest.edl`：本地账号开通、凭证生命周期与 RBAC 对接测试
+- `src/test/model/expenseaccount/ExpenseAccountTest.edl`：费用账户记账、余额派生、关账与查询测试
 - `PORTING-expense-account.md`：`expense-account.ddd` → EDL 的映射与语言缺口说明
 - `DESIGN-employee-loan-account.md`：参考 `test/` 账户模型的员工借款账户设计方案（草案）
 - `edlconfig.json`：EDL 持久化配置
@@ -53,7 +53,7 @@
 
 ## 访问控制模型
 
-访问控制模型全部位于 `rmb.domain.accessctl` 包（`src/model/accessctl.edl`）。
+访问控制模型全部位于 `rmb.domain.accessctl` 包（`src/model/accessctl/`）。
 登录账号与 RBAC 主体合并在同一个包内，不依赖员工管理模块。
 
 角色与权限：

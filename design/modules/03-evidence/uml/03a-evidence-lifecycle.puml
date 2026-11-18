@@ -1,0 +1,17 @@
+@startuml
+!include style.puml
+title 03a · 消费凭证接收、修正与准入生命周期
+
+state "收票登记" as Registered
+state "被拒" as Rejected
+state "已准入" as Admitted
+
+[*] --> Registered : 上传票据或手工录入票面\n/ 登记收票并归属上传人
+Registered --> Registered : 核对或修正识别/录入票面 [校验通过前]\n/ 整体替换票面并新增状态迁移记录
+Registered --> Admitted : 提交校验 [票面、CNY、验真、主体及查重全部通过]\n/ 记录校验与查重，准入凭证池并定格票面
+Registered --> Rejected : 提交校验 [票面、CNY、验真、主体或查重不通过]\n/ 记录本轮校验、查重、拒绝原因及命中票据
+Rejected --> Rejected : 按实际票面修正并重新提交校验 [仍不通过]\n/ 整体替换票面并新增状态迁移记录
+Rejected --> Admitted : 按实际票面修正并重新提交校验 [全部通过]\n/ 准入凭证池并定格票面
+Admitted --> [*] : 票面定格
+
+@enduml

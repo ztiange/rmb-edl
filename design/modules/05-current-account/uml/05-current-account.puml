@@ -1,0 +1,37 @@
+@startuml
+!include style.puml
+title 05 · 往来结算 — 账户、变动与往来交易
+top to bottom direction
+
+package "往来结算" {
+  class "费用往来账户" as Account {
+    账户标识
+    费用申请 : 费用申请引用
+    开立时间
+    币种 : CNY
+    /余额 : 金额
+  }
+
+  class "费用申请引用" as ExpenseApplicationRef <<ref-contract>> {
+    来源标识 : 文本
+    来源类型 : 文本
+    事由快照 : 文本
+  }
+
+  class "往来变动" as Entry {
+    变动标识
+    发生时间
+    有符号金额 : 金额
+  }
+
+  abstract class "往来交易" as Transaction {
+    交易标识
+    登记时间
+  }
+}
+
+Account "1" --> "1" ExpenseApplicationRef : 业务来源
+Account "1" *-- "0..*" Entry : 余额由变动累计
+Entry "1" --> "1" Transaction : 业务依据
+
+@enduml

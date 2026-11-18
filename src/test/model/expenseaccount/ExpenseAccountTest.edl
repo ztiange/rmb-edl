@@ -1,0 +1,171 @@
+package rmb.domain.expenseaccount {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.authorder.DisbursementTransaction
+    import rmb.domain.authorder.DisbursementTransactionDAO
+    import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.ExpenseApplicationCategory
+    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.RefundTransaction
+    import rmb.domain.authorder.RefundTransactionDAO
+
+    test-case ExpenseAccountTest {
+
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject applicationDAO : ExpenseApplicationDAO
+        inject disbursementDAO : DisbursementTransactionDAO
+        inject refundDAO : RefundTransactionDAO
+
+        // 记账 + 余额派生：开户余额为 0，正数入账、负数出账；关闭被动接收（图 05、图 05a，2026-11-18 裁决）。
+        test-op postsSignedEntriesAndCloses() : void {
+            // 1. 按费用申请开户：初始余额为 0，来源类型与员工身份定格
+            val applicant := applicantRef(1L, 'employee-1')
+            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
+            val account := accountDAO.^create(applicationRef(application), applicant,
+                ExpenseAccountSourceType.advance, new Date(), 'CNY')
+            assertTrue(account.isOpen)
+            assertEquals(0, account.balance.amount.compareTo(0bd))
+            assertEquals('CNY', account.balance.currency)
+
+            // 2. 备用金发放交易正数入账 → 余额增加，产生一条流水
+            val inflow := money(new BigDecimal('300'))
+            val disbursement := disbursementDAO.^create(application, 'MATCH-1', new Date())
+            account.postTransaction(disbursement, inflow, new Date())
+            assertEquals(1, account.entries.size)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('300')))
+            assertEquals(disbursement.getId(), account.entries.get(0).transaction.getId())
+            assertEquals(disbursement, account.entries.get(0).transaction)
+            assertTrue(account.entries.get(0).transaction instanceof DisbursementTransaction)
+
+            // 3. 员工退款交易负数出账 → 余额归零
+            val outflow := money(new BigDecimal('-300'))
+            val refund := refundDAO.^create(application, 'MATCH-2', new Date())
+            account.postTransaction(refund, outflow, new Date())
+            assertEquals(2, account.entries.size)
+            assertEquals(0, account.balance.amount.compareTo(0bd))
+            assertEquals(refund.getId(), account.entries.get(1).transaction.getId())
+            assertEquals(refund, account.entries.get(1).transaction)
+            assertTrue(account.entries.get(1).transaction instanceof RefundTransaction)
+
+            // 4. 发起关闭 → 成功，记录关闭时间
+            account.close('V-001', new Date())
+            assertTrue(account.isClosed)
+            assertNotNull(account.closedAt)
+        }
+
+        // 关闭是被动动作：账户不判断余额等前置条件，未平账也可关闭（2026-11-18 用户裁决，图 05a）。
+        test-op closesWithoutBalancePrecondition() : void {
+            // 1. 开户并入账一笔，余额非零
+            val applicant := applicantRef(2L, 'employee-2')
+            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
+            val account := accountDAO.^create(applicationRef(application), applicant,
+                ExpenseAccountSourceType.advance, new Date(), 'CNY')
+            val transaction := disbursementDAO.^create(application, 'MATCH-3', new Date())
+            account.postTransaction(transaction, money(new BigDecimal('500')), new Date())
+
+            // 2. 未平账发起关闭 → 成功（是否须平账归调用方判断）
+            account.close('V-002', new Date())
+
+            // 3. 检查账户已关闭、关闭时间已记录
+            assertTrue(account.isClosed)
+            assertNotNull(account.closedAt)
+        }
+
+        // 已关闭账户再次发起关闭 → 拒绝，原关闭时间不被覆盖（REV-EXP-42）。
+        test-op rejectsRepeatClose() : void {
+            // 1. 开户并关闭，记录原关闭时间
+            val applicant := applicantRef(5L, 'employee-5')
+            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
+            val account := accountDAO.^create(applicationRef(application), applicant,
+                ExpenseAccountSourceType.advance, new Date(), 'CNY')
+            account.close('V-003', new Date())
+            val firstClosedAt := account.closedAt
+
+            // 2. 尝试再次发起关闭 → 应被拒绝
+            try {
+                account.close('V-004', new Date())
+                fail('repeat close should be rejected')
+            } catch (e : Exception) {
+            }
+
+            // 3. 检查账户仍已关闭、原关闭时间未被覆盖
+            assertTrue(account.isClosed)
+            assertEquals(firstClosedAt, account.closedAt)
+        }
+
+        // 零金额与币种不符都不得产生流水，也不得改动余额。
+        test-op rejectsInvalidAmount() : void {
+            // 1. 开户
+            val applicant := applicantRef(3L, 'employee-3')
+            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
+            val account := accountDAO.^create(applicationRef(application), applicant,
+                ExpenseAccountSourceType.advance, new Date(), 'CNY')
+            val transaction := disbursementDAO.^create(application, 'MATCH-4', new Date())
+
+            // 2. 尝试零金额入账 → 应被拒绝
+            try {
+                account.postTransaction(transaction, money(0bd), new Date())
+                fail('zero amount should be rejected')
+            } catch (e : Exception) {
+            }
+
+            // 3. 尝试币种不符的金额入账 → 应被拒绝
+            val usd := money(new BigDecimal('100'))
+            usd.currency := 'USD'
+            try {
+                account.postTransaction(transaction, usd, new Date())
+                fail('currency mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+
+            // 4. 检查未产生任何流水、余额不变
+            assertEquals(0, account.entries.size)
+            assertEquals(0, account.balance.amount.compareTo(0bd))
+        }
+
+        // 同一费用申请至多一个往来账户；直报账户开户余额为零。
+        test-op rejectsDuplicateAccountAndOpensDirectWithZeroBalance() : void {
+            // 1. 直报申请开户 → 来源类型 direct，余额零
+            val applicant := applicantRef(4L, 'employee-4')
+            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.direct)
+            val account := accountDAO.^create(applicationRef(application), applicant,
+                ExpenseAccountSourceType.direct, new Date(), 'CNY')
+            assertEquals(ExpenseAccountSourceType.direct, account.sourceType)
+            assertEquals(0, account.balance.amount.compareTo(0bd))
+
+            // 2. 尝试为同一申请重复开户 → 应被拒绝
+            try {
+                accountDAO.^create(applicationRef(application), applicant,
+                    ExpenseAccountSourceType.direct, new Date(), 'CNY')
+                fail('duplicate account for same application should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(1, accountDAO.accountsOfEmployee(applicant.getId(), applicant.getSource()).size)
+        }
+
+        private op applicantRef(employeeId : Long, sourceName : String) : ApplicantRef {
+            val ref := new ApplicantRef
+            ref.setId(employeeId)
+            ref.setSource(sourceName)
+            ref
+        }
+
+        private op applicationRef(application : ExpenseApplication) : ExpenseApplicationRef {
+            val ref := new ExpenseApplicationRef
+            ref.setId(application.getId())
+            ref.setSource('rmb.domain.authorder.ExpenseApplication')
+            ref.setDescription('测试事由')
+            ref
+        }
+
+        private op money(amount : BigDecimal) : Money {
+            val result := new Money
+            result.setAmount(amount)
+            result.setCurrency('CNY')
+            result
+        }
+    }
+}

@@ -1,0 +1,27 @@
+@startuml
+!include style.puml
+title 06i · 资金执行集成 — 资金来源引用绑定
+left to right direction
+
+class "费用申请单" as ExpenseApplication
+class "FundSourceRefFromExpenseApplication" as FundSourceBindingFromExpenseApplication <<ref-binding>> {
+  事由快照 ← 当前方案事由
+}
+
+class "报销单" as ReimbursementOrder
+class "FundSourceRefFromReimbursement" as FundSourceBindingFromReimbursement <<ref-binding>> {
+  事由快照 ← 报销事由（沿申请定格）
+}
+
+class "资金来源引用" as FundSourceRef <<ref-contract>> {
+  来源标识 : 文本
+  来源类型 : 文本
+  事由快照 : 文本
+}
+
+FundSourceBindingFromExpenseApplication ..|> FundSourceRef : 实现
+FundSourceBindingFromExpenseApplication ..> ExpenseApplication : 引用
+FundSourceBindingFromReimbursement ..|> FundSourceRef : 实现
+FundSourceBindingFromReimbursement ..> ReimbursementOrder : 引用
+
+@enduml

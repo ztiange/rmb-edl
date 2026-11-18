@@ -1,0 +1,26 @@
+@startuml
+!include style.puml
+title 05i · 往来交易集成 — 业务模块的具体交易
+left to right direction
+
+package "费用授权" {
+  class "备用金发放交易" as Disbursement
+  class "员工退款交易" as Refund
+  class "企业补付交易" as Supplement
+}
+package "报销" {
+  class "报销认账交易" as Recognition
+}
+package "往来结算" {
+  abstract class "往来交易" as Transaction {
+    交易标识
+    登记时间
+  }
+}
+
+Disbursement --|> Transaction
+Refund --|> Transaction
+Supplement --|> Transaction
+Recognition --|> Transaction
+
+@enduml

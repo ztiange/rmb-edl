@@ -1,0 +1,67 @@
+@startuml
+!include style.puml
+allowmixing
+title 01 · 费用申请 — 申请方案、形式与审批流程
+top to bottom direction
+
+package "费用申请结构" {
+  class "费用申请单" as Application {
+    -- 单据基本信息（只读） --
+    申请标识
+    申请人 : 员工身份
+    分类 : 备用金 / 直报
+    -- 共同审计事实 --
+    生效时间 [0..1]
+    作废人 : 文本 [0..1]
+    作废时间 [0..1]
+    作废原因 : 文本 [0..1]
+  }
+
+  class "申请方案" as Proposal {
+    方案标识
+    起草时间
+    提交时间 [0..1]
+    事由 : 文本
+    费用归属 : 费用归属
+    收款账户 : 收款账户 {必填}
+    -- 收款账户 --
+    账号 : 文本 {必填}
+    户名 : 文本 {必填}
+  }
+
+  abstract class "申请形式" as Form
+  class "备用金形式" as AdvanceForm {
+    申请金额 : 金额
+  }
+  class "直报形式" as DirectForm
+
+  Form <|-- AdvanceForm
+  Form <|-- DirectForm
+
+  class "备用金审批流程实例" as Approval {
+    流程实例标识
+    处理结果 : 待处理 / 批准 / 驳回
+    处理主体 : 审批人
+    审批人 : 员工身份 [0..1]
+    处理时间 [0..1]
+    驳回原因 : 文本 [0..1]
+  }
+
+  class "预算冻结引用" as Budget {
+    外部占用标识
+  }
+
+  class "费用往来账户" as CurrentAccount <<引用>> {
+    /余额
+  }
+
+  Application "1" *-- "1..*" Proposal : 全部方案
+  Application "1" --> "1" Proposal : /当前方案\n{最近一轮业务方案}
+  Application "1" --> "0..1" Proposal : /生效方案\n{对应形式已生效，生效后当前方案即生效方案}
+  Proposal "1" *-- "1" Form : 形式（由所属申请单的分类确定）\n{备用金 → 备用金形式}\n{直报 → 直报形式}
+  AdvanceForm "1" -- "0..1" Approval : 审批流程\n{每份备用金形式至多一个流程实例}
+  Proposal "1" -- "0..1" Budget : 本轮预算占用\n备用金提交成功即有 / 直报无
+  Application "1" --> "0..1" CurrentAccount : 备用金放款确认后开立 / 直报登记生效时开立\n{初始余额为零}
+}
+
+@enduml

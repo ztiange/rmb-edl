@@ -1,0 +1,41 @@
+@startuml
+!include style.puml
+title 04 · 消费与报销 — 主张、材料、占用与认账
+
+package "消费与报销" {
+  class "消费主张" as Expense {
+    消费标识
+    归属人 : 员工身份
+    消费时间 : 精确到分钟
+    消费金额 : 金额
+    消费场景
+    费用类型
+    支付方式
+    状态 : 有效 / 已作废
+  }
+
+  class "报销单" as Report {
+    报销标识
+    申请人 : 员工身份
+    状态 : 草稿 / 待审批 / 已认账待结算 / 本张报销已结清 / 已作废
+    提交轮次
+    /报销合计 : 金额
+  }
+  class "报销明细" as Line {
+    报销金额 : 金额
+  }
+  class "消费凭证" as Evidence <<引用>>
+  class "费用申请单" as Application <<引用>>
+  class "认账事实" as Recognition {
+    认账时间
+    认账金额 : 金额
+    审批结论引用
+  }
+}
+
+Report "0..*" --> "1" Application : 事由与归属依据\n{备用金 0..* / 直报 0..1}
+Report "1" *-- "0..*" Line : 草稿可空\n{提交生效时 1..*}
+Line "0..*" --> "1" Expense : 征召\n{草稿起至多一张未作废报销单占用}
+Line "1" --> "1..*" Evidence : 逐行征召\n{草稿起占用；同票跨行待决}
+Report "1" -- "0..1" Recognition : 批准后成立
+@enduml

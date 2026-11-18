@@ -1,0 +1,154 @@
+package rmb.domain.reimbursement {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.evidence.InvoiceDAO
+    import rmb.domain.evidence.InvoiceAdmissionService
+    import rmb.domain.evidence.CompanyRegistrationDAO
+    import rmb.domain.external.EmployeeProfileFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.TaxVerifyFixtureDAO
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
+    import rmb.domain.reimbursement.integration.ReimbursementService
+
+    test-case UC0201ExpenseRegistrationAcceptanceTest {
+        inject employeeDAO : EmployeeDAO
+        inject entryDAO : ExpenseEntryDAO
+        inject lineDAO : ReimbursementLineDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject applicationService : ExpenseApplicationService
+        inject reimbursementService : ReimbursementService
+        inject invoiceDAO : InvoiceDAO
+        inject admissionService : InvoiceAdmissionService
+        inject companyDAO : CompanyRegistrationDAO
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
+        inject taxVerifyDAO : TaxVerifyFixtureDAO
+
+        // 员工登记本人消费主张，整体修改保持身份，未占用时作废留痕且不再可被征召（UC-02-01 主流程、V1、V2）。
+        test-op registersEditsAndVoidsExpenseClaim() : void {
+            // 1. 员工登记实际消费 → 主张进入个人消费账，不关联报销单、不产生账户交易
+            val employee := employeeDAO.^create('UC0201-MAIN', '消费登记人')
+            val entry := entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('128')), '差旅', '餐饮', '微信')
+            assertTrue(entry.isRegistered)
+            assertEquals(1, entryDAO.registeredOfOwner(employee.getId(), 'rmb.domain.organization.Employee').size)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+
+            // 2. 整体替换消费事实 → 保持消费主张身份及可征召资格
+            entry.replaceDetail(new Date(), money(new BigDecimal('98')), '差旅', '交通', '支付宝')
+            assertTrue(entry.isRegistered)
+            assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('98')))
+            assertEquals('交通', entry.expenseType)
+            assertEquals('支付宝', entry.paymentMethod)
+
+            // 3. 未占用时确认作废 → 留痕且退出个人有效消费账
+            entry.invalidate(employee.name, new Date(), '登记有误')
+            assertTrue(entry.isVoided)
+            assertNotNull(entry.voidedAt)
+            assertEquals('登记有误', entry.voidReason)
+            assertTrue(entryDAO.registeredOfOwner(employee.getId(), 'rmb.domain.organization.Employee').isEmpty)
+        }
+
+        // 必填缺失及非正金额拒绝登记，已作废主张不可再修改（UC-02-01 V4、V1）。
+        test-op rejectsInvalidRegistrationAndEditAfterVoid() : void {
+            // 1. 准备一名已确认身份的员工
+            val employee := employeeDAO.^create('UC0201-INVALID', '消费校验人')
+
+            // 2. 尝试登记缺失场景的消费 → 应被拒绝，不产生主张
+            try {
+                entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('100')), '', '交通', '现金')
+                fail('missing expense scene must block registration')
+            } catch (e : Exception) {
+            }
+
+            // 3. 尝试登记零金额消费 → 应被拒绝，个人消费账仍为空
+            try {
+                entryDAO.^create(applicantRef(employee), new Date(), money(BigDecimal.ZERO), '差旅', '交通', '现金')
+                fail('non-positive expense amount must block registration')
+            } catch (e : Exception) {
+            }
+            assertTrue(entryDAO.registeredOfOwner(employee.getId(), 'rmb.domain.organization.Employee').isEmpty)
+
+            // 4. 尝试修改已作废消费 → 应被拒绝，作废事实保留
+            val entry := entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('100')), '差旅', '交通', '现金')
+            entry.invalidate(employee.name, new Date(), '作废')
+            try {
+                entry.replaceDetail(new Date(), money(new BigDecimal('120')), '差旅', '交通', '现金')
+                fail('voided expense must not be modified')
+            } catch (e : Exception) {
+            }
+            assertTrue(entry.isVoided)
+        }
+
+        // 草稿征召占用期间拒绝修改和作废，删行释放后恢复编辑窗口（UC-02-01 V1/V2、UC-02-02 V1/V12）。
+        test-op blocksEditDuringDraftClaimAndReleasesWithLine() : void {
+            // 1. 准备已生效直报申请、有效消费及已准入票据
+            val employee := employeeDAO.^create('UC0201-OCCUPIED', '被征召消费人')
+            seedEmployee(employee, 'CC-UC0201', '6222-UC0201')
+            val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-UC0201')
+            applicationService.submit(employee, application, new Date())
+            val entry := entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('100')), '差旅', '交通', '现金')
+            val invoice := invoiceDAO.^create(applicantRef(employee), '04430201', '0443', new Date(), new BigDecimal('100'), 'CNY', '示例公司', '91310000TEST')
+            taxVerifyDAO.^create('04430201', true)
+            admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
+            val rebOrder := reimbursementService.createDirectOrder(employee, application)
+
+            // 2. 草稿勾选消费并征召票据 → 消费与票据立即排他占用
+            val line := reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+
+            // 3. 尝试修改、作废被占用消费 → 均应被拒绝，原消费及有效状态不变
+            try {
+                entry.replaceDetail(new Date(), money(new BigDecimal('200')), '差旅', '交通', '现金')
+                fail('occupied expense must not be modified')
+            } catch (e : Exception) {
+            }
+            try {
+                entry.invalidate(employee.name, new Date(), '不应成功')
+                fail('occupied expense must not be voided')
+            } catch (e : Exception) {
+            }
+            assertTrue(entry.isRegistered)
+            assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('100')))
+
+            // 4. 删除草稿行 → 消费与票据占用释放，消费恢复可修改
+            reimbursementService.removeLine(rebOrder, line)
+            assertFalse(lineDAO.isEntryOccupied(entry.getId()))
+            assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
+            entry.replaceDetail(new Date(), money(new BigDecimal('120')), '差旅', '交通', '现金')
+            assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('120')))
+        }
+
+        private op seedEmployee(employee : Employee, costCenter : String, payeeAccount : String) : void {
+            profileDAO.^create(employee.employeeId, payeeAccount, employee.name)
+            costCenterDAO.^create(employee.employeeId, costCenter)
+            quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('10000')), 3, money(new BigDecimal('10000')))
+            budgetDAO.^create(costCenter, 'CNY', money(new BigDecimal('10000')))
+        }
+
+        private op applicantRef(employee : Employee) : ApplicantRef {
+            val ref := new ApplicantRef
+            ref.setId(employee.getId())
+            ref.setSource('rmb.domain.organization.Employee')
+            ref.setName(employee.name)
+            ref
+        }
+
+        private op money(amount : BigDecimal) : Money {
+            val result := new Money
+            result.setAmount(amount)
+            result.setCurrency('CNY')
+            result
+        }
+    }
+}

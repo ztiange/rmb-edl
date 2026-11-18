@@ -7,7 +7,6 @@ package rmb.domain.authorder {
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
-    import rmb.domain.authorder.DisbursementTransaction
     import rmb.domain.authorder.DisbursementTransactionDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
@@ -17,7 +16,6 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundConfirmationService
-    import rmb.domain.fundexecution.ReverseStatementRelationInput
     import rmb.domain.external.EmployeeProfileFixtureDAO
     import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
@@ -93,10 +91,11 @@ package rmb.domain.authorder {
             assertEquals(1, account.entries.size)
             val transaction := disbursementDAO.findByApplication(application.getId())
             assertNotNull(transaction)
-            assertTrue(transaction instanceof DisbursementTransaction)
             assertEquals(application.getId(), transaction.application.getId())
             assertEquals(arrangement.matchGroup.getId(), Long.parseLong(transaction.matchId))
+            assertEquals(transaction.getId(), account.entries.get(0).transaction.getId())
             assertEquals(transaction, account.entries.get(0).transaction)
+            assertTrue(account.entries.get(0).transaction instanceof DisbursementTransaction)
             assertEquals(0, account.entries.get(0).amount.amount.compareTo(new BigDecimal('1000')))
             assertFalse(occupancyDAO.findByRef(application.effectiveProposal.budgetOccupancyRef).released)
         }
@@ -308,7 +307,7 @@ package rmb.domain.authorder {
             val returnStatement := importStatement('B-UC0101-RETURN', arrangement.counterpartyAccount, new BigDecimal('200'), 'COMPANY-001')
             val wrongPayment := importStatement('B-UC0101-WRONG', arrangement.counterpartyAccount, new BigDecimal('-1100'), 'COMPANY-001')
             try {
-                confirmWithReturn(newArrayList(wrongPayment, returnStatement), arrangement, newArrayList(1100, 200))
+                confirmWithReturn(newArrayList(wrongPayment, returnStatement), arrangement)
                 fail('net amount different from arrangement must be rejected')
             } catch (e : Exception) {
             }
@@ -316,11 +315,10 @@ package rmb.domain.authorder {
             assertNull(disbursementDAO.findByApplication(application.getId()))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
 
-            // 4. 出纳确认退回 200 元属于原安排，净额 1000 元匹配成立 → 原申请前向登记放款
-            val matchedGroup := confirmWithReturn(newArrayList(paymentStatement, returnStatement), arrangement, newArrayList(1200, 200))
-            assertEquals(1, matchedGroup.reverseRelations.size)
-            assertEquals(returnStatement, matchedGroup.reverseRelations.get(0).statement)
-            assertEquals(arrangement, matchedGroup.reverseRelations.get(0).arrangement)
+            // 4. 付款与退款流水直接形成净额 1000 元匹配 → 原申请前向登记放款
+            val matchedGroup := confirmWithReturn(newArrayList(paymentStatement, returnStatement), arrangement)
+            assertEquals(2, matchedGroup.statements.size)
+            assertEquals(0, matchedGroup.netAmount.amount.compareTo(new BigDecimal('1000')))
             assertTrue(arrangement.isMatched)
             assertEquals(approval, approvalService.approvalOf(application.effectiveProposal.advanceForm))
             val account := applicationService.registerDisbursement(application, new Date())
@@ -352,10 +350,10 @@ package rmb.domain.authorder {
             row.setCounterpartyName('验收申请人')
             row.setAmount(money(arrangement.amount.amount.negate()))
             row.setOccurredAt(new Date())
+            row.setRawContent(bankRef)
             statementImportService.importRows('uc-01-01.csv', companyAccount, '验收出纳', new Date(), newArrayList(row))
-            val statement := statementDAO.findByBankRef(bankRef)
-            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement),
-                newArrayList(money(arrangement.amount.amount)), '验收出纳', new Date())
+            val statement := statementDAO.findByAccountAndBankRef(companyAccount, bankRef)
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
         }
 
         private op importStatement(bankRef : String, counterpartyAccount : String, amount : BigDecimal, companyAccount : String) : rmb.domain.fundexecution.BankStatement {
@@ -365,18 +363,13 @@ package rmb.domain.authorder {
             row.setCounterpartyName('验收申请人')
             row.setAmount(money(amount))
             row.setOccurredAt(new Date())
+            row.setRawContent(bankRef)
             statementImportService.importRows('uc-01-01-resume.csv', companyAccount, '验收出纳', new Date(), newArrayList(row))
-            statementDAO.findByBankRef(bankRef)
+            statementDAO.findByAccountAndBankRef(companyAccount, bankRef)
         }
 
-        private op confirmWithReturn(statements : java.util.List<rmb.domain.fundexecution.BankStatement>, arrangement : FundArrangement,
-                allocations : java.util.List<Integer>) : rmb.domain.fundexecution.MatchGroup {
-            val relation := new ReverseStatementRelationInput
-            relation.setStatement(statements.get(1))
-            relation.setArrangement(arrangement)
-            val allocatedAmounts := newArrayList(money(new BigDecimal(allocations.get(0))), money(new BigDecimal(allocations.get(1))))
-            confirmationService.confirm(statements, newArrayList(arrangement), allocatedAmounts,
-                newArrayList(relation), '验收出纳', new Date())
+        private op confirmWithReturn(statements : java.util.List<rmb.domain.fundexecution.BankStatement>, arrangement : FundArrangement) : rmb.domain.fundexecution.MatchGroup {
+            confirmationService.confirm(statements, newArrayList(arrangement), '验收出纳', new Date())
         }
     }
 }

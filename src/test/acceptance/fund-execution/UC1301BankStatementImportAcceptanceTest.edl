@@ -1,0 +1,81 @@
+package rmb.domain.fundexecution {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+
+    test-case UC1301BankStatementImportAcceptanceTest {
+
+        inject importService : BankStatementImportService
+        inject statementDAO : BankStatementDAO
+        inject batchDAO : BankStatementBatchDAO
+
+        // 出纳批量导入有效流水，重复行不新增且保留原始证据与批次结果（UC-13-01 主流程 1–4、V1、V3）。
+        test-op importsReviewedBatchAndDeduplicatesStatements() : void {
+            // 1. 出纳准备同一公司账户的两笔有效流水和一行同内容重复
+            val payment := row('UC1301-001', '-1200', 'CNY', 'raw-payment')
+            val refund := row('UC1301-002', '200', 'CNY', 'raw-refund')
+            val duplicate := row('UC1301-001', '-1200', 'CNY', 'raw-payment')
+
+            // 2. 确认导入 → 非重复流水入库，批次记录新增、重复及已入库结果
+            val importBatch := importService.importRows('银行流水demo.xls', 'COMPANY-UC1301', '验收出纳', new Date(), newArrayList(payment, refund, duplicate))
+            assertEquals(BankStatementBatchResult.stored, importBatch.result)
+            assertEquals(2, importBatch.newCount)
+            assertEquals(1, importBatch.duplicateCount)
+            assertEquals(0, importBatch.errorCount)
+            assertEquals(2, importBatch.statements.size)
+
+            // 3. 检查导入仅形成账户级证据，原始金额、方向和原始行内容均未改写，未产生匹配
+            val stored := statementDAO.findByAccountAndBankRef('COMPANY-UC1301', 'UC1301-001')
+            assertNotNull(stored)
+            assertEquals(0, stored.amount.amount.compareTo(new BigDecimal('-1200')))
+            assertEquals(FundDirection.payment, stored.fundDirection)
+            assertEquals('raw-payment', stored.rawContent)
+            assertEquals(2, importBatch.statements.size)
+
+            // 4. 再次导入相同流水 → 保留重复批次记录，不新增流水
+            val repeated := importService.importRows('银行流水demo-重复.xls', 'COMPANY-UC1301', '验收出纳', new Date(), newArrayList(payment))
+            assertEquals(BankStatementBatchResult.stored, repeated.result)
+            assertEquals(0, repeated.newCount)
+            assertEquals(1, repeated.duplicateCount)
+        }
+
+        // 文件含异常行时整批拒绝，正常行也不入库，同时留下异常批次（UC-13-01 V3、V4、V5、§4 失败结果）。
+        test-op rejectsEntireBatchWhenAnyRowIsAbnormal() : void {
+            // 1. 准备一笔正常人民币流水和一笔银行退汇流水
+            val valid := row('UC1301-VALID', '-300', 'CNY', 'raw-valid')
+            val returned := row('UC1301-RETURNED', '-100', 'CNY', 'raw-returned')
+            returned.transactionStatus := BankStatementTransactionStatus.returned
+            val statementCountBefore := statementDAO.totalCount()
+            val batchCountBefore := batchDAO.totalCount()
+
+            // 2. 尝试导入含退汇状态的文件 → 整批拒绝，不把正常行入库
+            val rejected := importService.importRows('银行流水demo-退汇.xls', 'COMPANY-UC1301', '验收出纳', new Date(), newArrayList(valid, returned))
+            assertEquals(BankStatementBatchResult.rejected, rejected.result)
+            assertEquals(0, rejected.newCount)
+            assertEquals(1, rejected.errorCount)
+            assertEquals(0, rejected.statements.size)
+            assertNotNull(rejected.errorMessage)
+
+            // 3. 检查流水总数不变且异常批次留痕
+            assertNull(statementDAO.findByAccountAndBankRef('COMPANY-UC1301', 'UC1301-VALID'))
+            assertNull(statementDAO.findByAccountAndBankRef('COMPANY-UC1301', 'UC1301-RETURNED'))
+            assertEquals(statementCountBefore, statementDAO.totalCount())
+            assertEquals(batchCountBefore + 1, batchDAO.totalCount())
+        }
+
+        private op row(bankRef : String, signedAmount : String, currency : String, rawContent : String) : BankStatementRow {
+            val result := new BankStatementRow
+            result.bankRef := bankRef
+            result.counterpartyAccount := '6222-UC1301'
+            result.counterpartyName := '验收对方'
+            val amount := new Money
+            amount.amount := new BigDecimal(signedAmount)
+            amount.currency := currency
+            result.amount := amount
+            result.occurredAt := new Date()
+            result.rawContent := rawContent
+            result
+        }
+    }
+}

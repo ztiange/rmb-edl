@@ -1,0 +1,219 @@
+package rmb.domain.evidence {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.evidence.port.TaxVerifyPort
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    enum InvoiceForm {
+        taxInvoice : "税务发票"
+    }
+
+    enum VerificationResult {
+        passed : "通过"
+        failed : "不通过"
+        notChecked : "未执行"
+    }
+
+    enum DedupResult {
+        noMatch : "无重复"
+        matched : "查重命中"
+        notChecked : "未执行"
+    }
+
+    entity CompanyRegistration {
+        readonly required fullName : String
+        readonly required taxpayerNo : String
+    }
+
+    entity InvoiceCheck {
+        belongs to invoice : Invoice
+        readonly required checkedAt : Date
+        readonly required verificationResult : VerificationResult
+        readonly required buyerCheckResult : VerificationResult
+        readonly required dedupResult : DedupResult
+        readonly required dedupKey : String
+        duplicate : Invoice
+        rejectedReason : String
+    }
+
+    entity Invoice {
+        readonly required owner : ApplicantRef
+        readonly required form : InvoiceForm
+        invoiceNo : String
+        invoiceCode : String
+        issuedAt : Date
+        faceAmount : BigDecimal
+        faceCurrency : String
+        buyerName : String
+        buyerTaxpayerNo : String
+        part checks : InvoiceCheck[*] opposite invoice
+
+        op dedupKey() : String {
+            if (this.invoiceNo === null || this.invoiceNo.trim.length == 0) {
+                return null
+            }
+            if (this.invoiceCode !== null && this.invoiceCode.trim.length > 0) {
+                'taxInvoice:' + this.invoiceCode.trim + ':' + this.invoiceNo.trim
+            } else {
+                'taxInvoice:' + this.invoiceNo.trim
+            }
+        }
+
+        domain-behavior Admission {
+            state received "收票登记"
+            state rejected "被拒"
+            state admitted "已准入"
+
+            signal replaceFace
+            signal admit
+            signal reject
+
+            start() {
+                next state received
+            }
+
+            on received, rejected {
+                input replaceFace(invoiceNo : String, invoiceCode : String, issuedAt : Date,
+                        faceAmount : BigDecimal, faceCurrency : String, buyerName : String,
+                        buyerTaxpayerNo : String) {
+                    this.invoiceNo := invoiceNo
+                    this.invoiceCode := invoiceCode
+                    this.issuedAt := issuedAt
+                    this.faceAmount := faceAmount
+                    this.faceCurrency := faceCurrency
+                    this.buyerName := buyerName
+                    this.buyerTaxpayerNo := buyerTaxpayerNo
+                    next state received
+                }
+
+                input admit() {
+                    Assert(this.form == InvoiceForm.taxInvoice, '本期仅支持税务发票')
+                    Assert(this.invoiceNo !== null && this.invoiceNo.trim.length > 0, '发票号码不能为空')
+                    Assert(this.issuedAt !== null, '开票日期不能为空')
+                    Assert(this.faceAmount !== null && this.faceAmount.signum() > 0, '票面金额必须为正')
+                    Assert('CNY' == this.faceCurrency, '本期仅准入CNY票据')
+                    Assert(this.buyerName !== null && this.buyerName.trim.length > 0, '购买方名称不能为空')
+                    Assert(this.buyerTaxpayerNo !== null && this.buyerTaxpayerNo.trim.length > 0, '购买方纳税人识别号不能为空')
+                    Assert(!this.checks.isEmpty, '准入前必须登记校验记录')
+                    val check := this.checks.last
+                    Assert(check.rejectedReason === null && check.verificationResult == VerificationResult.passed
+                        && check.buyerCheckResult == VerificationResult.passed && check.dedupResult == DedupResult.noMatch,
+                        '只有全部校验通过才能准入')
+                    next state admitted
+                }
+
+                input reject() {
+                    Assert(!this.checks.isEmpty && this.checks.last.rejectedReason !== null, '拒绝必须登记原因')
+                    next state rejected
+                }
+            }
+        }
+    }
+
+    entity-dao CompanyRegistrationDAO for CompanyRegistration {
+        op ^create(fullName : String, taxpayerNo : String) : CompanyRegistration {
+            Assert(fullName !== null && fullName.trim.length > 0, '公司全称不能为空')
+            Assert(taxpayerNo !== null && taxpayerNo.trim.length > 0, '纳税人识别号不能为空')
+            create CompanyRegistration(fullName, taxpayerNo)
+        }
+    }
+
+    entity-dao InvoiceDAO for Invoice {
+        op ^create(owner : ApplicantRef, invoiceNo : String, invoiceCode : String, issuedAt : Date,
+                faceAmount : BigDecimal, faceCurrency : String, buyerName : String,
+                buyerTaxpayerNo : String) : Invoice {
+            Assert(owner !== null, '票据归属人不能为空')
+            create Invoice(owner, InvoiceForm.taxInvoice)[
+                it.invoiceNo := invoiceNo
+                it.invoiceCode := invoiceCode
+                it.issuedAt := issuedAt
+                it.faceAmount := faceAmount
+                it.faceCurrency := faceCurrency
+                it.buyerName := buyerName
+                it.buyerTaxpayerNo := buyerTaxpayerNo
+            ]
+        }
+
+        op findAdmittedByDedupKey(dedupKey : String) : Invoice {
+            #[from Invoice as i].list.findFirst[it.isAdmitted && it.dedupKey == dedupKey]
+        }
+
+        op admittedOfOwner(ownerId : Long, source : String) : Iterable<Invoice> {
+            #[from Invoice as i where i.owner.id = {ownerId}].list.filter[it.owner.getSource() == source && it.isAdmitted]
+        }
+    }
+
+    service InvoiceAdmissionService {
+        inject invoiceDAO : InvoiceDAO
+        inject taxVerifyPort : TaxVerifyPort
+
+        op check(invoice : Invoice, company : CompanyRegistration, checkedAt : Date) : InvoiceCheck {
+            Assert(invoice !== null && (invoice.isReceived || invoice.isRejected), '只有收票登记或被拒票据可校验')
+            Assert(company !== null, '公司登记资料不能为空')
+            Assert(checkedAt !== null, '校验时间不能为空')
+
+            val key := invoice.dedupKey
+            var reason := faceRejection(invoice)
+            var verification := VerificationResult.notChecked
+            var buyerResult := VerificationResult.notChecked
+            var dedupResult := DedupResult.notChecked
+            var Invoice duplicate = null
+
+            if (reason === null) {
+                verification := if (taxVerifyPort.verify(invoice.invoiceCode, invoice.invoiceNo, invoice.issuedAt, invoice.faceAmount)) VerificationResult.passed else VerificationResult.failed
+                buyerResult := if (invoice.buyerName == company.fullName && invoice.buyerTaxpayerNo == company.taxpayerNo) VerificationResult.passed else VerificationResult.failed
+                if (verification == VerificationResult.failed) {
+                    reason := '税务验真未通过'
+                } else if (buyerResult == VerificationResult.failed) {
+                    reason := '购买方名称或纳税人识别号与公司登记资料不一致'
+                }
+            }
+            if (reason === null) {
+                duplicate := invoiceDAO.findAdmittedByDedupKey(key)
+                if (duplicate !== null && duplicate != invoice) {
+                    dedupResult := DedupResult.matched
+                    reason := '查重命中：' + key
+                } else {
+                    dedupResult := DedupResult.noMatch
+                }
+            }
+
+            val result := invoice.createAndAddtoChecks(checkedAt, verification, buyerResult, dedupResult, key)
+            result.duplicate := duplicate
+            result.rejectedReason := reason
+            if (reason === null) {
+                invoice.admit()
+            } else {
+                invoice.reject()
+            }
+            result
+        }
+
+        private op faceRejection(invoice : Invoice) : String {
+            if (invoice.invoiceNo === null || invoice.invoiceNo.trim.length == 0) {
+                return '发票号码不能为空，无编号不入池'
+            }
+            if (invoice.issuedAt === null) {
+                return '开票日期不能为空'
+            }
+            if (invoice.faceAmount === null || invoice.faceAmount.signum() <= 0) {
+                return '票面金额必须为正'
+            }
+            if (invoice.faceCurrency === null || invoice.faceCurrency.trim.length == 0) {
+                return '票面币种不能为空'
+            }
+            if (invoice.faceCurrency != 'CNY') {
+                return '本期仅准入CNY票据，不提供汇率换算'
+            }
+            if (invoice.buyerName === null || invoice.buyerName.trim.length == 0) {
+                return '购买方名称不能为空'
+            }
+            if (invoice.buyerTaxpayerNo === null || invoice.buyerTaxpayerNo.trim.length == 0) {
+                return '购买方纳税人识别号不能为空'
+            }
+            null
+        }
+    }
+}

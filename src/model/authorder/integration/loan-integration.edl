@@ -1,0 +1,281 @@
+package rmb.domain.authorder.integration {
+
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.Employee
+    import rmb.domain.authorder.AdvanceApplicationForm
+    import rmb.domain.authorder.ApplicationForm
+    import rmb.domain.authorder.DirectApplicationForm
+    import rmb.domain.authorder.DisbursementTransaction
+    import rmb.domain.authorder.DisbursementTransactionDAO
+    import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.ExpenseApplicationCategory
+    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.ReceivingAccount
+    import rmb.domain.authorder.RefundTransaction
+    import rmb.domain.authorder.RefundTransactionDAO
+    import rmb.domain.authorder.SupplementTransaction
+    import rmb.domain.authorder.SupplementTransactionDAO
+    import rmb.domain.authorder.port.EmployeeProfilePort
+    import rmb.domain.expenseaccount.ExpenseAccountSourceType
+    import rmb.domain.expenseaccount.ExpenseApplicationRef
+    import rmb.domain.expenseaccount.ExpenseCurrentAccount
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
+    import rmb.domain.fundexecution.FundArrangement
+    import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundMatchRegistrationService
+    import rmb.domain.fundexecution.MatchUsagePort
+    import rmb.domain.fundexecution.integration.ExpenseApplicationFundService
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 费用申请作为往来账户和具体交易的业务来源；往来结算只保存该引用标识与事由快照。
+    // 直报开户事件先于生效指针写入触发，因此快照取当前方案。
+    ref-binding ExpenseApplicationRefFromExpenseApplication for ExpenseApplicationRef {
+        from ExpenseApplication {
+            description : currentProposal.purpose
+        }
+    }
+
+    service FundTransactionUsage implements MatchUsagePort {
+        op isUsed(matchId : Long) : Boolean {
+            val value := String.valueOf(matchId)
+            val disbursed := #[from DisbursementTransaction as t where t.matchId = {value}].list.size > 0
+            val refunded := #[from RefundTransaction as t where t.matchId = {value}].list.size > 0
+            val supplemented := #[from SupplementTransaction as t where t.matchId = {value}].list.size > 0
+            disbursed || refunded || supplemented
+        }
+    }
+
+    // UC-01-01 / UC-01-02 应用服务：创建、编辑、提交、修订与放款确认。
+    // 受理与状态迁移归申请形式实体；跨聚合账户与资金编排归本服务与事件监听器。
+    service ExpenseApplicationService {
+
+        inject applicationDAO : ExpenseApplicationDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject disbursementDAO : DisbursementTransactionDAO
+        inject arrangementDAO : FundArrangementDAO
+        inject matchRegistrationService : FundMatchRegistrationService
+        inject profilePort : EmployeeProfilePort
+
+        // 步骤 1：创建备用金申请；收款账户从外部主数据取得并复制为方案快照。
+        op createAdvanceApplication(operator : Employee, employee : Employee, purpose : String, costCenter : String, amount : Money) : ExpenseApplication {
+            Assert(employee !== null, '员工档案不能为空')
+            assertSelfService(operator, employee)
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
+            val snapshot := snapshotReceivingAccount(employee)
+
+            val application := applicationDAO.^create(ref-build ApplicantRef(employee), ExpenseApplicationCategory.advance)
+            val proposal := application.createAndAddtoProposals(1, purpose, costCenter)
+            proposal.replaceContent(purpose, costCenter,
+                create AdvanceApplicationForm(application, copyMoney(amount), snapshot),
+                new Date())
+            application.replaceCurrentProposal(proposal)
+            application
+        }
+
+        // UC-01-02 步骤 1：直报只登记事由、费用归属与收款账户，不填写金额、不占预算、不审批。
+        op createDirectApplication(operator : Employee, employee : Employee, purpose : String, costCenter : String) : ExpenseApplication {
+            Assert(employee !== null, '员工档案不能为空')
+            assertSelfService(operator, employee)
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            val snapshot := snapshotReceivingAccount(employee)
+
+            val application := applicationDAO.^create(ref-build ApplicantRef(employee), ExpenseApplicationCategory.direct)
+            val proposal := application.createAndAddtoProposals(1, purpose, costCenter)
+            proposal.replaceContent(purpose, costCenter, create DirectApplicationForm(application, snapshot), new Date())
+            application.replaceCurrentProposal(proposal)
+            application
+        }
+
+        // V1：提交前整体替换当前草稿方案的内容，不新增方案。
+        op editAdvanceDraft(operator : Employee, application : ExpenseApplication, purpose : String, costCenter : String, amount : Money) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.advanceForm !== null, '只有备用金申请可编辑备用金方案')
+            assertSelfService(operator, application)
+            val employee := ref-resolve application.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            application.editCurrentProposal(purpose, costCenter,
+                create AdvanceApplicationForm(application, copyMoney(amount), snapshotReceivingAccount(employee)))
+        }
+
+        op editDirectDraft(operator : Employee, application : ExpenseApplication, purpose : String, costCenter : String) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.directForm !== null, '只有直报申请可编辑直报方案')
+            assertSelfService(operator, application)
+            val employee := ref-resolve application.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            application.editCurrentProposal(purpose, costCenter,
+                create DirectApplicationForm(application, snapshotReceivingAccount(employee)))
+        }
+
+        op submit(operator : Employee, application : ExpenseApplication, submittedAt : Date) : void {
+            Assert(application !== null, '费用申请不能为空')
+            assertSelfService(operator, application)
+            application.submit(submittedAt)
+        }
+
+        // V3：复制被驳回方案的业务内容，建立新方案及同类型的新形式对象。
+        op reviseAdvance(operator : Employee, application : ExpenseApplication, purpose : String, costCenter : String, amount : Money) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.advanceForm !== null, '只有备用金申请可按备用金形式修订')
+            assertSelfService(operator, application)
+            val employee := ref-resolve application.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            val currentForm := application.currentProposal.advanceForm
+            currentForm.revise(purpose, costCenter,
+                create AdvanceApplicationForm(application, copyMoney(amount), snapshotReceivingAccount(employee)))
+        }
+
+        // 步骤 9–10：按「已办理＋已匹配」登记放款；此时才开立往来账户并登记备用金发放交易。
+        op registerDisbursement(application : ExpenseApplication, disbursedAt : Date) : ExpenseCurrentAccount {
+            Assert(application !== null, '费用申请不能为空')
+            Assert(disbursedAt !== null, '放款时间不能为空')
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null && proposal.isFrozen, '生效方案不存在')
+            val form := proposal.advanceForm
+            Assert(form !== null && form.isAwaitingFund, '生效备用金形式不在待放款状态')
+
+            val sourceName := typeof(ExpenseApplication).getName()
+            val arrangement := arrangementDAO.findBySource(application.getId(), sourceName)
+            Assert(arrangement !== null, '放款安排不存在')
+            Assert(arrangement.isMatched, '放款尚未确认已匹配，不能登记欠款')
+            Assert(arrangement.matchGroup.isActive, '收付登记必须使用仍然有效的匹配')
+            Assert(disbursementDAO.findByApplication(application.getId()) === null, '该备用金申请已登记发放交易')
+            Assert(accountDAO.findByApplication(application.getId(), sourceName) === null, '该备用金申请已开立往来账户')
+
+            val account := accountDAO.^create(ref-build ExpenseApplicationRef(application), application.applicant,
+                ExpenseAccountSourceType.advance, disbursedAt, form.amount.currency)
+            val transaction := disbursementDAO.^create(application, String.valueOf(arrangement.matchGroup.getId()),
+                disbursedAt)
+            account.postTransaction(transaction, copyMoney(form.amount), disbursedAt)
+            form.markDisbursed(disbursedAt)
+            account
+        }
+
+        private op assertSelfService(operator : Employee, application : ExpenseApplication) : void {
+            Assert(operator !== null && application.applicant !== null, '操作人与申请人不能为空')
+            Assert(operator.getId() == application.applicant.getId()
+                && application.applicant.getSource() == 'rmb.domain.organization.Employee',
+                '费用申请仅限本人办理，不支持代办')
+        }
+
+        private op assertSelfService(operator : Employee, employee : Employee) : void {
+            Assert(operator !== null && operator.getId() == employee.getId(),
+                '费用申请仅限本人办理，不支持代办')
+        }
+
+        // 收款账号与户名必须齐全且户名与申请人一致；保存时复制进方案，生效后定格。
+        private op snapshotReceivingAccount(employee : Employee) : ReceivingAccount {
+            val account := profilePort.receivingAccountOf(employee.employeeId)
+            Assert(account !== null, '收款账户缺失，不能保存')
+            Assert(account.accountNo !== null && account.accountNo.trim.length > 0, '收款账号不能为空')
+            Assert(account.accountName !== null && account.accountName.trim.length > 0, '收款户名不能为空')
+            Assert(account.accountName == employee.name, '收款户名须与申请人一致')
+            receivingAccount(account.accountNo, account.accountName)
+        }
+
+        private op copyMoney(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
+        }
+
+        private op receivingAccount(accountNo : String, accountName : String) : ReceivingAccount {
+            val result := new ReceivingAccount
+            result.accountNo := accountNo
+            result.accountName := accountName
+            result
+        }
+    }
+
+    // 备用金结清、企业补付的具体交易登记：由费用授权拥有，往来结算只接收交易引用与有符号金额。
+    service ExpenseAuthorizationTransactionService {
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject refundDAO : RefundTransactionDAO
+        inject supplementDAO : SupplementTransactionDAO
+        inject matchRegistrationService : FundMatchRegistrationService
+
+        // 员工退款：员工欠公司时冲减余额，金额受调用方按实际往来余额校验。
+        op registerRefund(application : ExpenseApplication, matchId : String,
+                registeredAt : Date, amount : Money) : ExpenseCurrentAccount {
+            Assert(application !== null, '费用申请不能为空')
+            Assert(application.category == ExpenseApplicationCategory.advance, '员工退款仅适用于备用金申请')
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
+                '备用金申请尚未放款，不能登记退款')
+            Assert(amount !== null && amount.amount.signum() > 0, '退款金额必须为正')
+            val account := accountFor(application)
+            Assert(account.balance.amount.signum() > 0, '只有员工欠公司时才能登记退款')
+            matchRegistrationService.requireActive(matchId)
+            val transaction := refundDAO.^create(application, matchId, registeredAt)
+            val signed := copyMoney(amount)
+            signed.amount := amount.amount.negate()
+            account.postTransaction(transaction, signed, registeredAt)
+            account
+        }
+
+        // 企业补付：公司欠员工时增加余额，承接备用金差额补付与直报补付。
+        op registerSupplement(application : ExpenseApplication, matchId : String,
+                registeredAt : Date, amount : Money) : ExpenseCurrentAccount {
+            Assert(application !== null, '费用申请不能为空')
+            Assert(amount !== null && amount.amount.signum() > 0, '补付金额必须为正')
+            val account := accountFor(application)
+            Assert(account.balance.amount.signum() < 0, '只有公司欠员工时才能登记补付')
+            matchRegistrationService.requireActive(matchId)
+            val transaction := supplementDAO.^create(application, matchId, registeredAt)
+            account.postTransaction(transaction, copyMoney(amount), registeredAt)
+            account
+        }
+
+        private op accountFor(application : ExpenseApplication) : ExpenseCurrentAccount {
+            val account := accountDAO.findByApplication(application.getId(), typeof(ExpenseApplication).getName())
+            Assert(account !== null, '费用申请尚未开立往来账户')
+            account
+        }
+
+        private op copyMoney(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
+        }
+    }
+
+    // 备用金形式批准后形成首次放款安排；状态机触发事件，跨模块事实由编排层落地。
+    entity-events-listener AdvanceApplicationFormEvents for AdvanceApplicationForm {
+        inject fundService : ExpenseApplicationFundService
+
+        on approve(approvedAt : Date) {
+            val application := ^entity.application
+            if (application !== null && ^entity.isAwaitingFund) {
+                fundService.arrangeAdvancePayment(application)
+            }
+        }
+
+        on submitForApproval(submittedAt : Date) {}
+        on reject(rejectedAt : Date) {}
+        on markDisbursed(disbursedAt : Date) {}
+        on markEconomicallySettled() {}
+        on abandon(abandonedAt : Date) {}
+    }
+
+    // 直报形式登记生效时开立零余额往来账户；直报没有处理记录或流程实例。
+    entity-events-listener DirectApplicationFormEvents for DirectApplicationForm {
+        inject accountDAO : ExpenseCurrentAccountDAO
+
+        on activate(activatedAt : Date) {
+            val application := ^entity.application
+            if (application !== null && ^entity.isEffective) {
+                accountDAO.^create(ref-build ExpenseApplicationRef(application), application.applicant,
+                    ExpenseAccountSourceType.direct, activatedAt, 'CNY')
+            }
+        }
+
+        on abandon(abandonedAt : Date) {}
+    }
+}

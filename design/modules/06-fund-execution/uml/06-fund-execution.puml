@@ -1,0 +1,50 @@
+@startuml
+!include style.puml
+title 06 · 资金执行 — 安排、声明、证据与匹配
+class "资金安排" as Arrangement {
+  安排标识
+  收付方向 : 公司付款 / 公司收款
+  金额 : 金额
+  对方账号
+  匹配基准日期
+}
+class "资金来源引用" as FundSourceRef <<ref-contract>> {
+  来源标识 : 文本
+  来源类型 : 文本
+  事由快照 : 文本
+}
+class "办理声明" as Declaration {
+  声明人
+  声明时间
+  凭证号 [0..1]
+}
+class "银行流水" as Statement {
+  银行流水号 : 文本
+  公司账户
+  对方账号
+  原始金额 : 金额
+  收付方向
+  发生日期
+  原始行内容
+}
+class "导入批次" as Batch {
+  导入人
+  导入时间
+  新增数 / 重复数 / 异常数
+  结果 : 已入库 / 整批拒绝
+}
+class "匹配组" as Match {
+  确认人
+  确认时间
+  /匹配净额 : 金额
+  状态 : 有效 / 已解除
+  解除人 [0..1]
+  解除时间 [0..1]
+}
+
+Arrangement "1" --> "1" FundSourceRef : 业务来源
+Arrangement "1" *-- "0..1" Declaration
+Arrangement "1" -- "0..*" Match : 含解除历史
+Match "0..*" -- "1..*" Statement : 匹配流水，含解除历史
+Batch "1" -- "0..*" Statement : 首次入库
+@enduml

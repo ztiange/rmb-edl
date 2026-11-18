@@ -1,0 +1,153 @@
+package rmb.domain.fundexecution {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.accessctl.AccountService
+    import rmb.domain.accessctl.RbacService
+    import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterFixtureDAO
+    import rmb.domain.external.EmployeeProfileFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.organization.EmployeeDAO
+
+    test-case UC1302FundConfirmationAcceptanceTest {
+
+        inject employeeDAO : EmployeeDAO
+        inject applicationService : ExpenseApplicationService
+        inject applicationDAO : ExpenseApplicationDAO
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
+        inject arrangementDAO : FundArrangementDAO
+        inject importService : BankStatementImportService
+        inject statementDAO : BankStatementDAO
+        inject confirmationService : FundConfirmationService
+        inject releaseService : FundMatchReleaseService
+        inject matchGroupDAO : MatchGroupDAO
+        inject rbacService : RbacService
+        inject accountService : AccountService
+
+        // 出纳从待匹配安排人工选定多笔不同方向流水，净额一致后确认并移出待匹配列表（UC-13-02 V1、§7.1、§7.2）。
+        test-op confirmsDeclaredArrangementWithDirectionalNetAmount() : void {
+            // 1. 准备已批准备用金申请形成的付款安排，出纳登记已办理声明
+            val arrangement := newDeclaredArrangement()
+            assertTrue(arrangementDAO.declaredArrangements.exists[it == arrangement])
+            val payment := importStatement('UC1302-PAY', '-1200')
+            val returned := importStatement('UC1302-RETURN', '200')
+
+            // 2. 先尝试付出 1100、退回 200 的净额不符组合 → 应被拒绝，安排保留待匹配
+            val wrongPayment := importStatement('UC1302-WRONG', '-1100')
+            try {
+                confirmationService.confirm(newArrayList(wrongPayment, returned), newArrayList(arrangement), '验收出纳', new Date())
+                fail('net amount mismatch must not confirm')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement.isDeclared)
+            assertFalse(matchGroupDAO.existsActiveForStatement(wrongPayment))
+
+            // 3. 出纳改选付款 1200 和退款 200 → 净额 1000，匹配组成立
+            val matchedGroup := confirmationService.confirm(newArrayList(payment, returned), newArrayList(arrangement), '验收出纳', new Date())
+            assertTrue(matchedGroup.isActive)
+            assertEquals(2, matchedGroup.statements.size)
+            assertEquals(arrangement, matchedGroup.arrangement)
+            assertEquals(0, matchedGroup.netAmount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('验收出纳', matchedGroup.matchedBy)
+            assertNotNull(matchedGroup.matchedAt)
+
+            // 4. 检查安排已匹配并退出待匹配列表，银行原始流水不改写
+            assertTrue(arrangement.isMatched)
+            assertEquals(matchedGroup, arrangement.matchGroup)
+            assertFalse(arrangementDAO.declaredArrangements.exists[it == arrangement])
+            assertEquals(0, payment.amount.amount.compareTo(new BigDecimal('-1200')))
+            assertEquals(0, returned.amount.amount.compareTo(new BigDecimal('200')))
+        }
+
+        // 有权限且未登记收付的有效匹配可解除并重新匹配；登记后禁止直接解除（UC-13-02 V7、§7.3）。
+        test-op releasesBeforeRegistrationAndRejectsReleaseAfterRegistration() : void {
+            // 1. 建立有效匹配，并为办理账号配置解除资金匹配动作
+            val arrangement := newDeclaredArrangement()
+            val statement := importStatement('UC1302-RELEASE', '-1000')
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
+            grantReleasePermission('UC1302-RELEASE-OPERATOR')
+
+            // 2. 办理人解除 → 原匹配和流水历史保留，安排恢复待匹配
+            releaseService.release(matchedGroup, 'UC1302-RELEASE-OPERATOR', new Date())
+            assertTrue(matchedGroup.isReleased)
+            assertNotNull(matchedGroup.releasedAt)
+            assertTrue(arrangement.isDeclared)
+            assertNull(arrangement.matchGroup)
+            assertTrue(arrangementDAO.declaredArrangements.exists[it == arrangement])
+            assertTrue(matchedGroup.statements.contains(statement))
+
+            // 3. 使用释放后的原流水重新匹配 → 新有效匹配成立，历史组不删除
+            val rematched := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
+            assertTrue(rematched.isActive)
+            assertEquals(2, matchGroupDAO.historyForArrangement(arrangement).size)
+
+            // 4. 登记放款事实后尝试再次解除 → 应被拒绝，有效匹配和放款事实保持不变
+            val application := applicationDAO.findById(arrangement.source.getId())
+            applicationService.registerDisbursement(application, new Date())
+            try {
+                releaseService.release(rematched, 'UC1302-RELEASE-OPERATOR', new Date())
+                fail('registered match must not be released')
+            } catch (e : Exception) {
+            }
+            assertTrue(rematched.isActive)
+            assertTrue(arrangement.isMatched)
+            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+        }
+
+        private op newDeclaredArrangement() : FundArrangement {
+            val employee := employeeDAO.^create('UC1302-' + java.util.UUID.randomUUID.toString, '验收申请人')
+            val costCenter := 'CC-' + employee.employeeId
+            val amount := money('1000')
+            profileDAO.^create(employee.employeeId, '6222-UC1302', employee.name)
+            costCenterDAO.^create(employee.employeeId, costCenter)
+            quotaDAO.^create(employee.employeeId, 'CNY', money('1000'), 3, money('1000'))
+            budgetDAO.^create(costCenter, 'CNY', money('1000'))
+            val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, amount)
+            applicationService.submit(employee, application, new Date())
+            application.currentProposal.advanceForm.approveAndActivate(new Date())
+            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            arrangement.declare('验收出纳', new Date(), 'V-' + employee.employeeId)
+            arrangement
+        }
+
+        private op importStatement(bankRef : String, signedAmount : String) : BankStatement {
+            val row := new BankStatementRow
+            row.bankRef := bankRef
+            row.counterpartyAccount := '6222-UC1302'
+            row.counterpartyName := '验收申请人'
+            row.amount := money(signedAmount)
+            row.occurredAt := new Date()
+            row.rawContent := bankRef
+            importService.importRows('uc-13-02.xls', 'COMPANY-UC1302', '验收出纳', new Date(), newArrayList(row))
+            statementDAO.findByAccountAndBankRef('COMPANY-UC1302', bankRef)
+        }
+
+        private op grantReleasePermission(accountId : String) : void {
+            val account := accountService.provisionAccount(accountId)
+            accountService.resetPassword(account, 'temp-pass-1')
+            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+            val resource := rbacService.findResource('fund-execution')
+            val selectedResource := if (resource === null) rbacService.createResource('fund-execution', '资金执行') else resource
+            val existingAction := rbacService.findAction('fund-execution', 'release-match')
+            val selectedAction := if (existingAction === null) selectedResource.createAction('release-match', '解除资金匹配') else existingAction
+            val role := rbacService.createRole('role-' + accountId, '资金匹配办理人')
+            rbacService.grantPermission(role, selectedAction)
+            rbacService.assignRole(account, role)
+        }
+
+        private op money(amount : String) : Money {
+            val result := new Money
+            result.amount := new BigDecimal(amount)
+            result.currency := 'CNY'
+            result
+        }
+    }
+}

@@ -1,0 +1,13 @@
+@startuml
+!include style.puml
+title 05a · 费用往来账户生命周期
+
+state "进行中" as Open
+state "已关闭" as Closed
+
+[*] --> Open : 开户\n/ 余额为零
+Open --> Open : 记账\n/ 新增往来变动，累计余额
+Open --> Closed : 关闭\n/ 记录关闭时间
+Closed --> [*]
+
+@enduml

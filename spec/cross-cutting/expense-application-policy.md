@@ -13,5 +13,5 @@
 - **处理记录**：每份备用金形式至多对应一个审批流程实例；流程实例按形式和所属申请均可追溯。直报没有处理记录，提交登记直接使直报形式生效（[REV-EXP-23](../../doc/decisions/2026-11-15-approval-record-on-advance-form.md)）。
 - **收款账户快照**：备用金与直报方案保存时均从外部人员主数据取得收款账号和户名并复制为快照，两者均必填，户名与申请人一致；申请登记生效后定格，后续放款或补付以方案快照为准。生效后的人员资料变更不影响当前申请及其收付安排（[REV-EXP-19](../../doc/decisions/2026-11-15-advance-receiving-account-required.md)、[REV-EXP-20](../../doc/decisions/2026-11-15-expense-application-proposal.md)、[REV-EXP-28](../../doc/decisions/2026-11-15-direct-receiving-account.md)）。
 - **直报开户**：费用申请单是直报往来账户的业务来源；直报申请生效时由直报形式触发开立余额为零的账户，报销单引用该申请并使用既有账户，不另行开户（[REV-EXP-21](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)）。
-- **借款时点与事实边界**：备用金批准只使申请生效，并以该费用申请单为来源形成首次放款安排；放款确认后才成立借款、员工欠款及对应费用账户。借款只保存借款金额、放款时间与经济结清时间等资金事实，不承载申请状态或第二套生命周期（[REV-EXP-21](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[REV-EXP-24](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md)）。
+- **借款时点与事实边界**：备用金批准只使申请生效，并以该费用申请单为来源形成首次放款安排；放款确认后才成立借款、员工欠款及对应费用往来账户。借款只保存借款金额、放款时间与经济结清时间等资金事实，不承载申请状态或第二套生命周期（[REV-EXP-21](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[REV-EXP-24](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md)）。
 - **审批参与者**：审批由本系统流程承载；节点参与者经接口解析，接口只决定角色或用户来源，不决定审批级数和策略（[REV-ORG-02](../../doc/decisions/2026-11-15-approval-actor-resolution.md)）。

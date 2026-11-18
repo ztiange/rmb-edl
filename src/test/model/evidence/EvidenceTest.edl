@@ -1,0 +1,147 @@
+package rmb.domain.evidence {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.external.TaxVerifyFixtureDAO
+
+    test-case EvidenceTest {
+        inject employeeDAO : EmployeeDAO
+        inject invoiceDAO : InvoiceDAO
+        inject companyDAO : CompanyRegistrationDAO
+        inject admissionService : InvoiceAdmissionService
+        inject taxVerifyDAO : TaxVerifyFixtureDAO
+
+        // 完整税务发票经校验与企业级查重后准入，校验事实可查（UC-16-01 主流程）。
+        test-op admitsTaxInvoice() : void {
+            // 1. 准备员工、公司主体与验真结果
+            val employee := employeeDAO.^create('E101', '张三')
+            val company := companyDAO.^create('示例公司', '91310000TEST')
+            taxVerifyDAO.^create('04410111', true)
+            val invoice := invoiceDAO.^create(applicantRef(employee), '04410111', '0441', new Date(), new BigDecimal('1140'), 'CNY', '示例公司', '91310000TEST')
+
+            // 2. 提交校验
+            val check := admissionService.check(invoice, company, new Date())
+
+            // 3. 检查准入、校验结论与按归属征召来源
+            assertTrue(invoice.isAdmitted)
+            assertEquals(VerificationResult.passed, check.verificationResult)
+            assertEquals(VerificationResult.passed, check.buyerCheckResult)
+            assertEquals(DedupResult.noMatch, check.dedupResult)
+            assertNull(check.rejectedReason)
+            assertEquals(1, invoice.checks.size)
+            assertEquals(invoice, invoiceDAO.findAdmittedByDedupKey('taxInvoice:0441:04410111'))
+            assertEquals(1, invoiceDAO.admittedOfOwner(employee.getId(), 'rmb.domain.organization.Employee').size)
+        }
+
+        // 验真失败或主体任一字段不符时被拒留痕，不入池（UC-16-01 V2、§7.1）。
+        test-op rejectsVerificationOrBuyerFailure() : void {
+            // 1. 准备验真失败和税号不符的两张票据
+            val employee := employeeDAO.^create('E102', '李四')
+            val company := companyDAO.^create('示例公司', '91310000TEST')
+            taxVerifyDAO.^create('04410112', false)
+            taxVerifyDAO.^create('04410113', true)
+            val invalid := received(employee, '04410112', 'CNY', '示例公司', '91310000TEST')
+            val wrongTaxpayer := received(employee, '04410113', 'CNY', '示例公司', 'WRONG-TAX')
+
+            // 2. 分别提交校验
+            val invalidCheck := admissionService.check(invalid, company, new Date())
+            val wrongTaxpayerCheck := admissionService.check(wrongTaxpayer, company, new Date())
+
+            // 3. 检查拒绝事实，且未准入
+            assertTrue(invalid.isRejected)
+            assertEquals(VerificationResult.failed, invalidCheck.verificationResult)
+            assertEquals(DedupResult.notChecked, invalidCheck.dedupResult)
+            assertTrue(wrongTaxpayer.isRejected)
+            assertEquals(VerificationResult.failed, wrongTaxpayerCheck.buyerCheckResult)
+            assertNotNull(wrongTaxpayerCheck.rejectedReason)
+            assertFalse(invalid.isAdmitted)
+            assertFalse(wrongTaxpayer.isAdmitted)
+        }
+
+        // 他人已准入的同编号票据在企业级查重中命中，当前记录留痕且既有票据不变（UC-16-01 V1）。
+        test-op rejectsDuplicateEnterpriseWide() : void {
+            // 1. 准备不同归属人的同键票据，先准入第一张
+            val ownerA := employeeDAO.^create('E104', '甲')
+            val ownerB := employeeDAO.^create('E105', '乙')
+            val company := companyDAO.^create('示例公司', '91310000TEST')
+            taxVerifyDAO.^create('04410114', true)
+            val first := received(ownerA, '04410114', 'CNY', '示例公司', '91310000TEST')
+            admissionService.check(first, company, new Date())
+            val second := received(ownerB, '04410114', 'CNY', '示例公司', '91310000TEST')
+
+            // 2. 提交第二张票据校验
+            val check := admissionService.check(second, company, new Date())
+
+            // 3. 检查命中引用和既有准入事实不变
+            assertTrue(second.isRejected)
+            assertEquals(DedupResult.matched, check.dedupResult)
+            assertEquals(first, check.duplicate)
+            assertEquals('taxInvoice:0441:04410114', check.dedupKey)
+            assertTrue(first.isAdmitted)
+        }
+
+        // 票面缺失或非CNY仍可登记，校验时拒绝并保留原始内容（UC-16-01 V6、§4）。
+        test-op rejectsIncompleteOrNonCnyFace() : void {
+            // 1. 准备号码缺失和USD币种的收票记录
+            val employee := employeeDAO.^create('E106', '赵六')
+            val company := companyDAO.^create('示例公司', '91310000TEST')
+            val missingNo := received(employee, null, 'CNY', '示例公司', '91310000TEST')
+            val usd := received(employee, '04410115', 'USD', '示例公司', '91310000TEST')
+
+            // 2. 提交校验
+            val missingCheck := admissionService.check(missingNo, company, new Date())
+            val usdCheck := admissionService.check(usd, company, new Date())
+
+            // 3. 检查拒绝留痕和原始票面不变
+            assertTrue(missingNo.isRejected)
+            assertNull(missingCheck.dedupKey)
+            assertTrue(usd.isRejected)
+            assertEquals('USD', usd.faceCurrency)
+            assertNotNull(usdCheck.rejectedReason)
+            assertEquals(VerificationResult.notChecked, usdCheck.verificationResult)
+        }
+
+        // 被拒后整体替换票面并重新校验，成功后定格票面且保留两轮校验（UC-16-01 V2、V3）。
+        test-op correctsRejectedFaceAndReadmits() : void {
+            // 1. 准备错误税号票据并完成失败的首次校验
+            val employee := employeeDAO.^create('E108', '孙八')
+            val company := companyDAO.^create('示例公司', '91310000TEST')
+            taxVerifyDAO.^create('04410116', true)
+            val invoice := received(employee, '04410116', 'CNY', '示例公司', 'WRONG-TAX')
+            admissionService.check(invoice, company, new Date())
+
+            // 2. 修正票面并重新提交校验
+            invoice.replaceFace('04410116', null, invoice.issuedAt, new BigDecimal('320'), 'CNY', '示例公司', '91310000TEST')
+            admissionService.check(invoice, company, new Date())
+
+            // 3. 检查同一票据已准入、票面修正和校验历史
+            assertTrue(invoice.isAdmitted)
+            assertEquals(0, invoice.faceAmount.compareTo(new BigDecimal('320')))
+            assertEquals(2, invoice.checks.size)
+            assertEquals('taxInvoice:04410116', invoice.checks.last.dedupKey)
+
+            // 4. 尝试准入后修正 → 应被拒绝，票面保持定格
+            try {
+                invoice.replaceFace('04410117', null, new Date(), new BigDecimal('1'), 'CNY', '示例公司', '91310000TEST')
+                fail('admitted invoice should not be corrected')
+            } catch (e : Exception) {
+            }
+            assertEquals('04410116', invoice.invoiceNo)
+        }
+
+        private op received(employee : Employee, no : String, currency : String, buyerName : String, taxpayerNo : String) : Invoice {
+            invoiceDAO.^create(applicantRef(employee), no, '0441', new Date(), new BigDecimal('100'), currency, buyerName, taxpayerNo)
+        }
+
+        private op applicantRef(employee : Employee) : ApplicantRef {
+            val ref := new ApplicantRef
+            ref.setId(employee.getId())
+            ref.setSource('rmb.domain.organization.Employee')
+            ref.setName(employee.name)
+            ref
+        }
+    }
+}

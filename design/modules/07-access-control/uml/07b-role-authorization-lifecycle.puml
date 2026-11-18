@@ -1,0 +1,23 @@
+@startuml
+!include style.puml
+title 07b · 授权角色与授权生命周期
+
+state "授权角色生命周期" as RoleLifecycle {
+  state "启用" as RoleEnabled
+  state "停用" as RoleDisabled
+  [*] --> RoleEnabled : 创建角色
+  RoleEnabled --> RoleDisabled : 管理员停用角色\n/ 保留其授权记录
+  RoleDisabled --> RoleEnabled : 管理员启用角色\n/ 恢复其授权记录
+}
+
+state "授权生命周期" as GrantLifecycle {
+  state "启用" as GrantEnabled
+  state "停用" as GrantDisabled
+  [*] --> GrantEnabled : 把动作授予角色
+  GrantEnabled --> GrantDisabled : 停用授权\n/ 保留记录
+  GrantDisabled --> GrantEnabled : 重新授予授权\n/ 恢复
+  GrantEnabled --> [*] : 撤销授权\n/ 删除记录
+  GrantDisabled --> [*] : 撤销授权\n/ 删除记录
+}
+
+@enduml

@@ -1,0 +1,360 @@
+package rmb.domain.fundexecution {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.accessctl.AccountService
+    import rmb.domain.accessctl.RbacService
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterFixtureDAO
+    import rmb.domain.external.EmployeeProfileFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.organization.EmployeeDAO
+
+    test-case FundExecutionTest {
+
+        inject employeeDAO : EmployeeDAO
+        inject applicationService : ExpenseApplicationService
+        inject applicationDAO : ExpenseApplicationDAO
+        inject profileDAO : EmployeeProfileFixtureDAO
+        inject costCenterDAO : EmployeeCostCenterFixtureDAO
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
+        inject fundArrangementDAO : FundArrangementDAO
+        inject statementImportService : BankStatementImportService
+        inject statementDAO : BankStatementDAO
+        inject batchDAO : BankStatementBatchDAO
+        inject confirmationService : FundConfirmationService
+        inject matchGroupDAO : MatchGroupDAO
+        inject releaseService : FundMatchReleaseService
+        inject registrationService : FundMatchRegistrationService
+        inject rbacService : RbacService
+        inject accountService : AccountService
+
+        // 公司账户加流水号去重，批内重复只计重复且保留原始行内容（UC-13-01 主流程 4、V1、V3）。
+        test-op importsAndDeduplicatesByAccountAndBankRef() : void {
+            // 1. 准备同一账户的两笔新流水及一行同内容重复
+            val first := row('B-001', '6222-0001', '-1000', 'CNY', 'raw-001')
+            val second := row('B-002', '6222-0002', '200', 'CNY', 'raw-002')
+            val duplicate := row('B-001', '6222-0001', '-1000', 'CNY', 'raw-001')
+
+            // 2. 执行导入 → 只新增两笔，重复行只计数，批次结果已入库
+            val importBatch := statementImportService.importRows('first.xls', 'COMPANY-A', '出纳A', new Date(), newArrayList(first, second, duplicate))
+            assertEquals(BankStatementBatchResult.stored, importBatch.result)
+            assertEquals(2, importBatch.newCount)
+            assertEquals(1, importBatch.duplicateCount)
+            assertEquals(0, importBatch.errorCount)
+            assertEquals(2, importBatch.statements.size)
+
+            // 3. 检查流水保留原始金额、方向、账户及原始行内容
+            val statement := statementDAO.findByAccountAndBankRef('COMPANY-A', 'B-001')
+            assertEquals(0, statement.amount.amount.compareTo(new BigDecimal('-1000')))
+            assertEquals(FundDirection.payment, statement.fundDirection)
+            assertEquals('raw-001', statement.rawContent)
+            assertEquals('COMPANY-A', statement.accountNo)
+
+            // 4. 另一账户使用相同流水号 → 独立入库，不误判重复
+            statementImportService.importRows('other.xls', 'COMPANY-B', '出纳A', new Date(), newArrayList(row('B-001', '6222-0001', '-1000', 'CNY', 'raw-001')))
+            assertNotNull(statementDAO.findByAccountAndBankRef('COMPANY-B', 'B-001'))
+
+            // 5. 再次导入同一账户同一行 → 只留批次重复记录，不新增流水
+            val repeated := statementImportService.importRows('again.xls', 'COMPANY-A', '出纳A', new Date(), newArrayList(first))
+            assertEquals(0, repeated.newCount)
+            assertEquals(1, repeated.duplicateCount)
+            assertEquals(0, repeated.statements.size)
+        }
+
+        // 同号内容冲突、非人民币、零金额及特殊状态均整批拒绝且无流水入库（UC-13-01 V3、V4、V5）。
+        test-op rejectsWholeInvalidBatchAndKeepsAudit() : void {
+            // 1. 准备一笔已入库流水和一个同号内容不同的批次
+            val original := row('B-CONFLICT', '6222-0001', '-100', 'CNY', 'original')
+            statementImportService.importRows('original.xls', 'COMPANY-REJECT', '出纳A', new Date(), newArrayList(original))
+            val countBefore := statementDAO.totalCount()
+            val batchCountBefore := batchDAO.totalCount()
+            val conflict := row('B-CONFLICT', '6222-0001', '-200', 'CNY', 'changed')
+
+            // 2. 尝试同号冲突导入 → 返回整批拒绝批次，原有流水不新增不改写
+            val rejectedConflict := statementImportService.importRows('conflict.xls', 'COMPANY-REJECT', '出纳A', new Date(), newArrayList(conflict))
+            assertRejected(rejectedConflict)
+            assertEquals(countBefore, statementDAO.totalCount())
+            assertEquals(batchCountBefore + 1, batchDAO.totalCount())
+            assertEquals(0, statementDAO.findByAccountAndBankRef('COMPANY-REJECT', 'B-CONFLICT').amount.amount.compareTo(new BigDecimal('-100')))
+
+            // 3. 尝试一笔正常流水加一笔美元流水 → 整批拒绝，正常行也不入库
+            val rejectedCurrency := statementImportService.importRows('currency.xls', 'COMPANY-REJECT', '出纳A', new Date(),
+                newArrayList(row('B-VALID', '6222-0001', '-100', 'CNY', 'valid'), row('B-USD', '6222-0001', '-100', 'USD', 'usd')))
+            assertRejected(rejectedCurrency)
+            assertNull(statementDAO.findByAccountAndBankRef('COMPANY-REJECT', 'B-VALID'))
+            assertEquals(countBefore, statementDAO.totalCount())
+
+            // 4. 尝试零金额与银行退汇状态 → 均整批拒绝并留异常批次
+            assertRejected(statementImportService.importRows('zero.xls', 'COMPANY-REJECT', '出纳A', new Date(), newArrayList(row('B-ZERO', '6222-0001', '0', 'CNY', 'zero'))))
+            val returned := row('B-RETURNED', '6222-0001', '-100', 'CNY', 'returned')
+            returned.transactionStatus := BankStatementTransactionStatus.returned
+            assertRejected(statementImportService.importRows('returned.xls', 'COMPANY-REJECT', '出纳A', new Date(), newArrayList(returned)))
+            assertEquals(countBefore, statementDAO.totalCount())
+        }
+
+        // 一笔安排可对应多笔流水，混合方向直接按净额成立，不再需要拆分明细或反向人工关系（UC-13-02 V1、§7.2、REV-EXP-30）。
+        test-op confirmsOneArrangementWithMultipleDirectionalStatements() : void {
+            // 1. 准备已办理的 1000 元付款安排及付出 1200、退回 200 两笔流水
+            val arrangement := newPaymentArrangement('net', '6222-NET', '1000')
+            arrangement.declare('出纳A', new Date(), 'V-NET')
+            val payment := importStatement('COMPANY-NET', 'B-NET-PAY', '6222-NET', '-1200')
+            val returned := importStatement('COMPANY-NET', 'B-NET-RETURN', '6222-NET', '200')
+
+            // 2. 选择两笔流水直接确认 → 匹配组关联一笔安排和两笔流水，净额 1000
+            val matchedGroup := confirmationService.confirm(newArrayList(payment, returned), newArrayList(arrangement), '出纳A', new Date())
+            assertTrue(matchedGroup.isActive)
+            assertEquals(arrangement, matchedGroup.arrangement)
+            assertEquals(2, matchedGroup.statements.size)
+            assertTrue(matchedGroup.statements.contains(payment))
+            assertTrue(matchedGroup.statements.contains(returned))
+            assertEquals(0, matchedGroup.netAmount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('出纳A', matchedGroup.matchedBy)
+
+            // 3. 安排转为已匹配并退出待匹配列表，原始流水不改写
+            assertTrue(arrangement.isMatched)
+            assertEquals(matchedGroup, arrangement.matchGroup)
+            assertFalse(fundArrangementDAO.declaredArrangements.exists[it == arrangement])
+            assertEquals(0, payment.amount.amount.compareTo(new BigDecimal('-1200')))
+            assertEquals(0, returned.amount.amount.compareTo(new BigDecimal('200')))
+        }
+
+        // 金额、对方账号或日期不符时不成立匹配，不改变安排和流水占用（UC-13-02 V1、V5、§7）。
+        test-op rejectsMismatchWithoutPartialMatch() : void {
+            // 1. 准备已办理安排和金额不足的流水
+            val arrangement := newPaymentArrangement('mismatch', '6222-MISMATCH', '1000')
+            arrangement.declare('出纳A', new Date(), null)
+            val shortStatement := importStatement('COMPANY-MISMATCH', 'B-SHORT', '6222-MISMATCH', '-900')
+
+            // 2. 尝试净额不符确认 → 应被拒绝，安排保留待匹配且流水未占用
+            try {
+                confirmationService.confirm(newArrayList(shortStatement), newArrayList(arrangement), '出纳A', new Date())
+                fail('amount mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(arrangement.isDeclared)
+            assertFalse(matchGroupDAO.existsActiveForStatement(shortStatement))
+
+            // 3. 尝试对方账号不符确认 → 应被拒绝，事实不变
+            val otherAccount := importStatement('COMPANY-MISMATCH', 'B-OTHER-ACCOUNT', '6222-OTHER', '-1000')
+            try {
+                confirmationService.confirm(newArrayList(otherAccount), newArrayList(arrangement), '出纳A', new Date())
+                fail('counterparty mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+            assertFalse(matchGroupDAO.existsActiveForStatement(otherAccount))
+
+            // 4. 尝试日期不符确认 → 应被拒绝，仍不产生部分匹配
+            val wrongDate := importStatement('COMPANY-MISMATCH', 'B-WRONG-DATE', '6222-MISMATCH', '-1000')
+            wrongDate.occurredAt.time := wrongDate.occurredAt.time + 86400000L
+            try {
+                confirmationService.confirm(newArrayList(wrongDate), newArrayList(arrangement), '出纳A', new Date())
+                fail('date mismatch should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(0, matchGroupDAO.historyForArrangement(arrangement).size)
+        }
+
+        // 一笔流水不能拆分给多笔安排，任意多安排组合直接拒绝且不产生占用（UC-13-02 §7、REV-EXP-30）。
+        test-op rejectsSplitStatementAndManyToMany() : void {
+            // 1. 准备两笔已办理安排与一笔可覆盖其合计金额的流水
+            val first := newPaymentArrangement('split-a', '6222-SPLIT', '400')
+            val second := newPaymentArrangement('split-b', '6222-SPLIT', '600')
+            first.declare('出纳A', new Date(), null)
+            second.declare('出纳A', new Date(), null)
+            val statement := importStatement('COMPANY-SPLIT', 'B-SPLIT', '6222-SPLIT', '-1000')
+
+            // 2. 尝试一笔流水分给两笔安排 → 应被拒绝，安排仍待匹配、流水未占用
+            try {
+                confirmationService.confirm(newArrayList(statement), newArrayList(first, second), '出纳A', new Date())
+                fail('one statement must not be split across arrangements')
+            } catch (e : Exception) {
+            }
+            assertTrue(first.isDeclared)
+            assertTrue(second.isDeclared)
+            assertFalse(matchGroupDAO.existsActiveForStatement(statement))
+
+            // 3. 尝试两笔流水对应两笔安排 → 同样拒绝，不产生任何匹配历史
+            val other := importStatement('COMPANY-SPLIT', 'B-SPLIT-2', '6222-SPLIT', '-1000')
+            try {
+                confirmationService.confirm(newArrayList(statement, other), newArrayList(first, second), '出纳A', new Date())
+                fail('N:M should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(0, matchGroupDAO.historyForArrangement(first).size)
+            assertEquals(0, matchGroupDAO.historyForArrangement(second).size)
+        }
+
+        // 任一流水和安排至多属于一个有效匹配组，重复占用被拒绝（UC-13-02 §7 主体唯一）。
+        test-op enforcesActiveSubjectUniqueness() : void {
+            // 1. 完成一笔一对一匹配
+            val arrangement := newPaymentArrangement('unique', '6222-UNIQUE', '1000')
+            arrangement.declare('出纳A', new Date(), null)
+            val statement := importStatement('COMPANY-UNIQUE', 'B-UNIQUE', '6222-UNIQUE', '-1000')
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
+
+            // 2. 尝试用同一流水匹配另一安排 → 应被拒绝，新安排仍待匹配
+            val otherArrangement := newPaymentArrangement('unique-other', '6222-UNIQUE', '1000')
+            otherArrangement.declare('出纳A', new Date(), null)
+            try {
+                confirmationService.confirm(newArrayList(statement), newArrayList(otherArrangement), '出纳A', new Date())
+                fail('statement already occupied should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(otherArrangement.isDeclared)
+
+            // 3. 尝试用另一流水匹配已匹配安排 → 应被拒绝，新流水不占用
+            val otherStatement := importStatement('COMPANY-UNIQUE', 'B-UNIQUE-2', '6222-UNIQUE', '-1000')
+            try {
+                confirmationService.confirm(newArrayList(otherStatement), newArrayList(arrangement), '出纳A', new Date())
+                fail('matched arrangement should be rejected')
+            } catch (e : Exception) {
+            }
+            assertFalse(matchGroupDAO.existsActiveForStatement(otherStatement))
+        }
+
+        // 有动作权限且未登记收付时可解除，历史保留、安排恢复待匹配、流水可重新匹配（UC-13-02 V7、§7.1、§7.3）。
+        test-op releasesActiveMatchAndRestoresMatching() : void {
+            // 1. 建立有效匹配，并为办理账号授予解除资金匹配动作权限
+            val arrangement := newPaymentArrangement('release', '6222-RELEASE', '1000')
+            arrangement.declare('出纳A', new Date(), null)
+            val statement := importStatement('COMPANY-RELEASE', 'B-RELEASE', '6222-RELEASE', '-1000')
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
+            grantReleasePermission('release-operator')
+            assertTrue(rbacService.isAllowed('release-operator', 'fund-execution', 'release-match'))
+
+            // 2. 有权限办理人解除 → 匹配转已解除，记录解除人和时间，历史仍关联原流水
+            val releasedAt := new Date()
+            releaseService.release(matchedGroup, 'release-operator', releasedAt)
+            assertTrue(matchedGroup.isReleased)
+            assertEquals('release-operator', matchedGroup.releasedBy)
+            assertEquals(releasedAt, matchedGroup.releasedAt)
+            assertEquals(1, matchGroupDAO.historyForArrangement(arrangement).size)
+            assertEquals(1, matchedGroup.statements.size)
+
+            // 3. 检查安排恢复已办理、重新进入待匹配列表，原匹配不再是有效登记依据
+            assertTrue(arrangement.isDeclared)
+            assertNull(arrangement.matchGroup)
+            assertTrue(fundArrangementDAO.declaredArrangements.exists[it == arrangement])
+            assertFalse(matchGroupDAO.existsActiveForStatement(statement))
+            try {
+                registrationService.requireActive(String.valueOf(matchedGroup.getId()))
+                fail('released match must not register payment')
+            } catch (e : Exception) {
+            }
+
+            // 4. 用原流水重新确认 → 新有效匹配成立，旧匹配历史继续保留
+            val rematched := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', releasedAt)
+            assertTrue(rematched.isActive)
+            assertTrue(rematched.getId() != matchedGroup.getId())
+            assertEquals(2, matchGroupDAO.historyForArrangement(arrangement).size)
+        }
+
+        // 无解除权限或匹配已登记收付时拒绝解除，原有效匹配与安排状态不变（UC-13-02 V7、§7.3）。
+        test-op rejectsUnauthorizedOrUsedMatchRelease() : void {
+            // 1. 建立有效匹配，不给办理账号授予解除动作
+            val arrangement := newPaymentArrangement('release-denied', '6222-RELEASE-DENIED', '1000')
+            arrangement.declare('出纳A', new Date(), null)
+            val statement := importStatement('COMPANY-RELEASE-DENIED', 'B-RELEASE-DENIED', '6222-RELEASE-DENIED', '-1000')
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
+
+            // 2. 无权限尝试解除 → 应被拒绝，匹配、安排及流水占用不变
+            try {
+                releaseService.release(matchedGroup, 'unauthorized', new Date())
+                fail('unauthorized release should be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(matchedGroup.isActive)
+            assertTrue(arrangement.isMatched)
+            assertTrue(matchGroupDAO.existsActiveForStatement(statement))
+
+            // 3. 登记该匹配的放款事实后再尝试解除 → 已使用门禁拒绝，交易与原匹配不变
+            grantReleasePermission('release-operator-used')
+            val application := applicationDAO.findById(arrangement.source.getId())
+            applicationService.registerDisbursement(application, new Date())
+            try {
+                releaseService.release(matchedGroup, 'release-operator-used', new Date())
+                fail('used match should not be released')
+            } catch (e : Exception) {
+            }
+            assertTrue(matchedGroup.isActive)
+            assertTrue(arrangement.isMatched)
+            assertNotNull(application)
+            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+        }
+
+        private op assertRejected(statementBatch : BankStatementBatch) : void {
+            assertEquals(BankStatementBatchResult.rejected, statementBatch.result)
+            assertEquals(0, statementBatch.newCount)
+            assertEquals(0, statementBatch.duplicateCount)
+            assertEquals(1, statementBatch.errorCount)
+            assertEquals(0, statementBatch.statements.size)
+            assertNotNull(statementBatch.errorMessage)
+        }
+
+        private op row(bankRef : String, counterpartyAccount : String, amount : String, currency : String, rawContent : String) : BankStatementRow {
+            val result := new BankStatementRow
+            result.bankRef := bankRef
+            result.counterpartyAccount := counterpartyAccount
+            result.counterpartyName := '测试对方'
+            result.amount := money(new BigDecimal(amount), currency)
+            result.occurredAt := new Date()
+            result.rawContent := rawContent
+            result
+        }
+
+        private op importStatement(accountNo : String, bankRef : String, counterpartyAccount : String, amount : String) : BankStatement {
+            statementImportService.importRows(bankRef + '.xls', accountNo, '出纳A', new Date(), newArrayList(row(bankRef, counterpartyAccount, amount, 'CNY', bankRef)))
+            statementDAO.findByAccountAndBankRef(accountNo, bankRef)
+        }
+
+        private op newPaymentArrangement(suffix : String, payeeAccount : String, amount : String) : FundArrangement {
+            val applicant := new ApplicantRef
+            applicant.setId(1000L)
+            applicant.setSource('employee-' + suffix)
+            applicant.setName('测试申请人')
+            val employee := employeeDAO.^create(applicant.source, applicant.name)
+            val costCenter := 'CC-' + applicant.source
+            val requestedAmount := money(new BigDecimal(amount), 'CNY')
+            profileDAO.^create(applicant.source, payeeAccount, applicant.name)
+            costCenterDAO.^create(applicant.source, costCenter)
+            quotaDAO.^create(applicant.source, 'CNY', copyMoney(requestedAmount), 3, copyMoney(requestedAmount))
+            budgetDAO.^create(costCenter, 'CNY', copyMoney(requestedAmount))
+            val application := applicationService.createAdvanceApplication(employee, employee, '差旅', costCenter, copyMoney(requestedAmount))
+            applicationService.submit(employee, application, new Date())
+            application.currentProposal.advanceForm.approveAndActivate(new Date())
+            val arrangement := fundArrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertNotNull(arrangement)
+            arrangement
+        }
+
+        private op grantReleasePermission(accountId : String) : void {
+            val account := accountService.provisionAccount(accountId)
+            accountService.resetPassword(account, 'temp-pass-1')
+            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+            val resource := rbacService.findResource('fund-execution')
+            val selectedResource := if (resource === null) rbacService.createResource('fund-execution', '资金执行') else resource
+            val existingAction := rbacService.findAction('fund-execution', 'release-match')
+            val selectedAction := if (existingAction === null) selectedResource.createAction('release-match', '解除资金匹配') else existingAction
+            val role := rbacService.createRole('role-' + accountId, '资金匹配办理人')
+            rbacService.grantPermission(role, selectedAction)
+            rbacService.assignRole(account, role)
+        }
+
+        private op money(amount : BigDecimal, currency : String) : Money {
+            val result := new Money
+            result.amount := amount
+            result.currency := currency
+            result
+        }
+
+        private op copyMoney(amount : Money) : Money {
+            money(amount.amount, amount.currency)
+        }
+    }
+}

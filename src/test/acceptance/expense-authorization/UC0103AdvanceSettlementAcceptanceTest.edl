@@ -11,7 +11,7 @@ package rmb.domain.authorder {
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
     import rmb.domain.evidence.InvoiceDAO
     import rmb.domain.evidence.InvoiceAdmissionService
-    import rmb.domain.evidence.InvoiceForm
+    import rmb.domain.evidence.CompanyRegistrationDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.BankStatementRow
@@ -23,6 +23,7 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.integration.CashAdvanceFundService
     import rmb.domain.reimbursement.ExpenseEntryDAO
     import rmb.domain.reimbursement.RecognitionTransactionDAO
+    import rmb.domain.reimbursement.RecognitionTransaction
     import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
     import rmb.domain.external.EmployeeProfileFixtureDAO
@@ -53,6 +54,7 @@ package rmb.domain.authorder {
         inject entryDAO : ExpenseEntryDAO
         inject invoiceDAO : InvoiceDAO
         inject admissionService : InvoiceAdmissionService
+        inject companyDAO : CompanyRegistrationDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
         inject reimbursementService : ReimbursementService
         inject settlementService : ReimbursementSettlementService
@@ -92,7 +94,7 @@ package rmb.domain.authorder {
             // 4. 登记员工退款交易 → 余额归零，备用金形式经济结清，账户保留退款交易上下文
             val settledAccount := transactionService.registerRefund(application,
                 String.valueOf(refundArrangement.matchGroup.getId()),
-                String.valueOf(refundArrangement.getId()), new Date(), refundAmount)
+                new Date(), refundAmount)
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertEquals(2, settledAccount.entries.size)
             val refunds := refundDAO.listForApplication(application.getId())
@@ -100,7 +102,9 @@ package rmb.domain.authorder {
             val refundTransaction := refunds.head
             assertEquals(application.getId(), refundTransaction.application.getId())
             assertEquals(String.valueOf(refundArrangement.matchGroup.getId()), refundTransaction.matchId)
+            assertEquals(refundTransaction.getId(), settledAccount.entries.get(1).transaction.getId())
             assertEquals(refundTransaction, settledAccount.entries.get(1).transaction)
+            assertTrue(settledAccount.entries.get(1).transaction instanceof RefundTransaction)
             assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
         }
 
@@ -131,7 +135,7 @@ package rmb.domain.authorder {
             val invoice := admitInvoice(applicant, '04430103', '0443', new BigDecimal('1500'))
             val rebOrder := reimbursementService.createOrder(applicant, application)
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
-            rebOrder.submit('示例公司', new Date())
+            rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
             assertFalse(rebOrder.isSettled)
@@ -140,9 +144,11 @@ package rmb.domain.authorder {
             val recognition := recognitionDAO.findByReport(rebOrder.getId())
             assertNotNull(recognition)
             assertEquals(rebOrder.getId(), recognition.report.getId())
+            assertEquals(recognition.getId(), account.entries.get(1).transaction.getId())
             assertEquals(recognition, account.entries.get(1).transaction)
-            val supplementArrangement := arrangementDAO.findBySource(
-                rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder')
+            assertTrue(account.entries.get(1).transaction instanceof RecognitionTransaction)
+            val supplementArrangement := arrangementDAO.findUnmatchedPaymentBySource(
+                application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(supplementArrangement)
             assertEquals(0, supplementArrangement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-UC0103S', supplementArrangement.counterpartyAccount)
@@ -150,7 +156,7 @@ package rmb.domain.authorder {
             // 4. 补付办理并匹配 → 登记企业补付交易，余额归零，报销单结清且备用金形式经济结清
             supplementArrangement.declare('验收出纳', new Date(), 'V-UC0103S-SUPPLEMENT')
             matchPayment(supplementArrangement, 'B-UC0103S-SUPPLEMENT')
-            val settledAccount := settlementService.registerAdjustmentSettled(rebOrder, new Date())
+            val settledAccount := settlementService.registerAdjustmentSettled(rebOrder, supplementArrangement, new Date())
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
             assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
@@ -160,21 +166,21 @@ package rmb.domain.authorder {
             val supplementTransaction := supplements.head
             assertEquals(application.getId(), supplementTransaction.application.getId())
             assertEquals(String.valueOf(supplementArrangement.matchGroup.getId()), supplementTransaction.matchId)
+            assertEquals(supplementTransaction.getId(), settledAccount.entries.get(2).transaction.getId())
             assertEquals(supplementTransaction, settledAccount.entries.get(2).transaction)
+            assertTrue(settledAccount.entries.get(2).transaction instanceof SupplementTransaction)
         }
 
         private op matchPayment(arrangement : FundArrangement, bankRef : String) : void {
             importStatement(bankRef, arrangement.counterpartyAccount, arrangement.amount.amount.negate())
-            val statement := statementDAO.findByBankRef(bankRef)
-            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement),
-                newArrayList(money(arrangement.amount.amount)), '验收出纳', new Date())
+            val statement := statementDAO.findByAccountAndBankRef('COMPANY-UC0103', bankRef)
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
         }
 
         private op matchRefund(arrangement : FundArrangement, bankRef : String) : void {
             importStatement(bankRef, arrangement.counterpartyAccount, arrangement.amount.amount)
-            val statement := statementDAO.findByBankRef(bankRef)
-            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement),
-                newArrayList(money(arrangement.amount.amount)), '验收出纳', new Date())
+            val statement := statementDAO.findByAccountAndBankRef('COMPANY-UC0103', bankRef)
+            confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
         }
 
         private op importStatement(bankRef : String, counterpartyAccount : String, signedAmount : BigDecimal) : void {
@@ -184,6 +190,7 @@ package rmb.domain.authorder {
             row.setCounterpartyName('结清申请人')
             row.setAmount(money(signedAmount))
             row.setOccurredAt(new Date())
+            row.setRawContent(bankRef)
             statementImportService.importRows('uc-01-03.csv', 'COMPANY-UC0103', '验收出纳', new Date(), newArrayList(row))
         }
 
@@ -193,10 +200,9 @@ package rmb.domain.authorder {
 
         private op admitInvoice(owner : Employee, invoiceNo : String, invoiceCode : String,
                 amount : BigDecimal) : rmb.domain.evidence.Invoice {
-            val invoice := invoiceDAO.^create(applicantRef(owner), InvoiceForm.taxInvoice,
-                money(amount), invoiceNo, invoiceCode, new Date(), '示例公司')
+            val invoice := invoiceDAO.^create(applicantRef(owner), invoiceNo, invoiceCode, new Date(), amount, 'CNY', '示例公司', '91310000TEST')
             taxVerifyDAO.^create(invoiceNo, true)
-            admissionService.admit(invoice, '示例公司', new Date())
+            admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
             invoice
         }
 
