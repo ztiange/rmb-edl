@@ -24,5 +24,6 @@ export interface NavRoute {
 
 export const NAV_ROUTES: readonly NavRoute[] = [
   { path: '/', name: '首页', permission: null },
+  { path: '/accessctl/roles', name: '角色与授权', permission: PERM.configureAccess },
   { path: '/accessctl/accounts', name: '账号管理', permission: PERM.manageAccount },
 ];

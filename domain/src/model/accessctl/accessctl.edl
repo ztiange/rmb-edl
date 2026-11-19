@@ -162,6 +162,12 @@ package rmb.domain.accessctl {
         condition self.accountId = :accountId
     }
 
+    // 角色列表（UC-12-01）：按码或名称包含筛选；停用角色仍可见，便于启用
+    criteria RoleCriteria for Role {
+        info : String
+        condition self.code like :info or self.name like :info
+    }
+
     service RbacService {
         op findAccount(accountId : String) : Account {
             #[from Account as a where a.accountId = {accountId}].uniqueResult
