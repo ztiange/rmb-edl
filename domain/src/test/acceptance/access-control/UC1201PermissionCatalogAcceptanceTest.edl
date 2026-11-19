@@ -1,0 +1,63 @@
+package rmb.domain.accessctl {
+
+    import java.util.UUID
+
+    test-case UC1201PermissionCatalogAcceptanceTest {
+        inject catalogService : AccessCatalogService
+        inject rbacService : RbacService
+        inject accountService : AccountService
+
+        // 权限点目录与权限管理员角色重复登记不产生第二条记录（UC-12-01 §7 码唯一性、授权与分配幂等）。
+        test-op registersCatalogAndRoleIdempotently() : void {
+            // 1. 同一资源与动作登记两次
+            val suffix := UUID.randomUUID.toString
+            val resourceCode := 'catalog-' + suffix
+            val first := catalogService.ensureAction(resourceCode, '目录测试资源', 'configure', '配置')
+            val second := catalogService.ensureAction(resourceCode, '目录测试资源', 'configure', '配置')
+
+            // 2. 检查资源可定位、动作只有一条且码不变
+            assertEquals(first.code, second.code)
+            assertTrue(rbacService.findResource(resourceCode) !== null)
+            assertEquals(1, rbacService.findResource(resourceCode).actions.size)
+            assertEquals('configure', rbacService.findResource(resourceCode).actions.get(0).code)
+
+            // 3. 权限管理员角色登记两次：角色可定位且只有两项授权，不重复累积
+            catalogService.ensureAction('accessctl', '访问控制', 'configure', '配置角色与授权')
+            catalogService.ensureAction('accessctl', '访问控制', 'manageAccount', '管理账号')
+            val role := catalogService.ensurePermissionAdminRole()
+            val roleAgain := catalogService.ensurePermissionAdminRole()
+            assertEquals('permission-admin', role.code)
+            assertEquals('permission-admin', roleAgain.code)
+            assertTrue(rbacService.findRole('permission-admin') !== null)
+            assertEquals(2, rbacService.getCapabilitiesForRole('permission-admin').size)
+        }
+
+        // 只有绑定权限管理员角色的账号获得受保护能力，其他账号与不存在的账号均不获得（UC-12-01 §7 判定条件）。
+        test-op grantsOnlyBootstrapAdminAndDeniesOthers() : void {
+            // 1. 目录就绪
+            catalogService.ensureAction('accessctl', '访问控制', 'configure', '配置角色与授权')
+            catalogService.ensureAction('accessctl', '访问控制', 'manageAccount', '管理账号')
+
+            // 2. 建立两个正常账号
+            val suffix := UUID.randomUUID.toString
+            val bootstrapId := 'catalog-admin-' + suffix
+            val bootstrapAccount := accountService.provisionAccount(bootstrapId)
+            accountService.resetPassword(bootstrapAccount, 'temp-pass-1')
+            accountService.changePassword(bootstrapAccount, 'temp-pass-1', 'new-pass-1')
+
+            val otherId := 'catalog-other-' + suffix
+            val otherAccount := accountService.provisionAccount(otherId)
+            accountService.resetPassword(otherAccount, 'temp-pass-1')
+            accountService.changePassword(otherAccount, 'temp-pass-1', 'new-pass-2')
+
+            // 3. 只绑定首个账号；不存在的账号绑定返回 false
+            assertTrue(catalogService.bootstrapAdmin(bootstrapId))
+            assertFalse(catalogService.bootstrapAdmin('catalog-missing-' + suffix))
+
+            // 4. 检查：首个账号放行，另一账号无角色且被拒绝
+            assertTrue(accountService.isAllowed(bootstrapAccount, 'accessctl', 'configure'))
+            assertFalse(accountService.isAllowed(otherAccount, 'accessctl', 'configure'))
+            assertEquals(0, rbacService.getRolesForAccount(otherId).size)
+        }
+    }
+}

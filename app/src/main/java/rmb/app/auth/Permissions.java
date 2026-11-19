@@ -1,0 +1,23 @@
+package rmb.app.auth;
+
+// 应用权限点目录（Q2 裁决：resource = 领域模块名，action = 封闭动词表）。
+// 端点注解、前端菜单、角色配置共用这一份码；新码只在此追加，
+// 并由 domain/src/model 的 SeedAccessControl upgrade 同步登记到库。
+// 权限点与库存目录的一致性由 AppPermissionCatalogTest 守护。
+public final class Permissions {
+
+    private Permissions() {
+    }
+
+    // 资源码：与领域模块名一致
+    public static final String ACCESSCTL = "accessctl";
+    public static final String AUTHORDER = "authorder";
+    public static final String REIMBURSEMENT = "reimbursement";
+    public static final String FUNDEXECUTION = "fundexecution";
+    public static final String EVIDENCE = "evidence";
+
+    // 访问控制（模块 12）
+    public static final String CONFIGURE = "configure";
+    public static final String MANAGE_ACCOUNT = "manageAccount";
+    public static final String BIND_IDENTITY = "bindIdentity";
+}

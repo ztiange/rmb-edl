@@ -1,0 +1,68 @@
+package rmb.domain.accessctl {
+
+    // 应用权限点目录（UC-12-01）。资源与动作由代码目录声明，经 upgrade 一次性登记；
+    // 管理员只负责建角色、授权与分配，目录对界面只读。
+    service AccessCatalogService {
+        inject rbacService : RbacService
+
+        // 幂等登记一个权限点：资源不存在则建，动作不存在则建。
+        op ensureAction(resourceCode : String, resourceName : String, actionCode : String, actionName : String) : Action {
+            val existingResource := rbacService.findResource(resourceCode)
+            val resource := if (existingResource !== null) existingResource
+                else rbacService.createResource(resourceCode, resourceName)
+            val existingAction := rbacService.findAction(resourceCode, actionCode)
+            if (existingAction !== null) existingAction
+            else resource.createAction(actionCode, actionName)
+        }
+
+        // 幂等建立「权限管理员」角色并授予访问控制管理能力。
+        op ensurePermissionAdminRole() : Role {
+            val existingRole := rbacService.findRole('permission-admin')
+            val role := if (existingRole !== null) existingRole
+                else rbacService.createRole('permission-admin', '权限管理员')
+            // 编译器对「列表字面量 for 循环」的类型推导会崩溃（见 BUG-edl-compiler-find-keyword），
+            // 逐项显式调用，动作清单以目录登记为准。
+            val configureAction := rbacService.findAction('accessctl', 'configure')
+            if (configureAction !== null) {
+                rbacService.grantPermission(role, configureAction)
+            }
+            val manageAccountAction := rbacService.findAction('accessctl', 'manageAccount')
+            if (manageAccountAction !== null) {
+                rbacService.grantPermission(role, manageAccountAction)
+            }
+            role
+        }
+
+        // 把权限管理员角色绑定到指定账号；账号尚不存在时不做任何事。
+        op bootstrapAdmin(accountId : String) : Boolean {
+            val account := rbacService.findAccount(accountId)
+            if (account === null) {
+                return false
+            }
+            val role := ensurePermissionAdminRole()
+            rbacService.assignRole(account, role)
+            true
+        }
+
+        op getResources() : Iterable<Resource> {
+            #[from Resource as r].list
+        }
+    }
+
+    // 首启数据初始化（Q1 裁决：用 upgrade 做数据初始化，不用自造启动种子）。
+    // 只登记权限点目录与权限管理员角色，不创建账号、不产生任何隐式业务特权。
+    upgrade SeedAccessControl from V_0_0 to V_0_1 {
+
+        inject catalog : AccessCatalogService
+
+        update registerAccessControlCatalog {
+            catalog.ensureAction('accessctl', '访问控制', 'configure', '配置角色与授权')
+            catalog.ensureAction('accessctl', '访问控制', 'manageAccount', '管理账号')
+            catalog.ensureAction('accessctl', '访问控制', 'bindIdentity', '绑定流程身份')
+        }
+
+        update seedPermissionAdminRole {
+            catalog.ensurePermissionAdminRole()
+        }
+    }
+}
