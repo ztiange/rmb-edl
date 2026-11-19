@@ -1,14 +1,13 @@
 import { PlusOutlined } from '@ant-design/icons';
 import { PageContainer } from '@ant-design/pro-components';
-import { Alert, Button, Empty, Form, Input, Modal, Popconfirm, Result, Space, Table, Tag, message } from 'antd';
+import { Alert, Button, Empty, Form, Input, Modal, Popconfirm, Space, Table, Tag, message } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { accountsApi, type AccountItem, type AccountStatus } from '../api/accessctl';
 import { ApiError } from '../api/client';
-import { useAuth } from '../auth/AuthContext';
+import { Access } from '../auth/Access';
+import { PERM } from '../auth/permissions';
 
-const MANAGE_PERMISSION = 'accessctl:manageAccount';
 const PASSWORD_HINT = '8-64 位，须同时包含字母和数字';
 const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/;
 
@@ -23,10 +22,9 @@ function errorText(error: unknown): string {
 }
 
 // 账号管理（UC-12-02 流程 B/C/D）：列表、开通、重置临时密码、停用与启用。
-// 菜单与页面入口依据权限点；无权限直链显示 403。
+// 页面入口由 RequirePermission 守卫拦截；页面内动作以 Access 声明权限点，
+// 为后续更细粒度授权预留接入点。
 export default function AccountsPage() {
-  const { hasPermission } = useAuth();
-  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [page, setPage] = useState(0);
   const [size, setSize] = useState(10);
@@ -36,11 +34,9 @@ export default function AccountsPage() {
   const [provisionForm] = Form.useForm<{ accountId: string }>();
   const [resetForm] = Form.useForm<{ temporaryPassword: string; confirm: string }>();
 
-  const canManage = hasPermission(MANAGE_PERMISSION);
   const accountsQuery = useQuery({
     queryKey: ['accounts', page, size, keyword],
     queryFn: () => accountsApi.list({ page, size, accountId: keyword || undefined }),
-    enabled: canManage,
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ['accounts'] });
@@ -90,20 +86,6 @@ export default function AccountsPage() {
     onError: (error) => message.error(errorText(error)),
   });
 
-  if (!canManage) {
-    return (
-      <Result
-        status="403"
-        title="无权限"
-        extra={
-          <Button type="primary" onClick={() => navigate('/')}>
-            返回首页
-          </Button>
-        }
-      />
-    );
-  }
-
   const submitProvision = async () => {
     const values = await provisionForm.validateFields();
     provisionMutation.mutate(values.accountId.trim());
@@ -122,14 +104,11 @@ export default function AccountsPage() {
       header={{
         title: '账号管理',
         extra: [
-          <Button
-            key="provision"
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => setProvisionOpen(true)}
-          >
-            开通账号
-          </Button>,
+          <Access key="provision" permission={PERM.manageAccount}>
+            <Button type="primary" icon={<PlusOutlined />} onClick={() => setProvisionOpen(true)}>
+              开通账号
+            </Button>
+          </Access>,
         ],
       }}
     >
@@ -164,9 +143,11 @@ export default function AccountsPage() {
               <Empty description="没有匹配的账号" />
             ) : (
               <Empty description="还没有账号">
-                <Button type="primary" onClick={() => setProvisionOpen(true)}>
-                  开通账号
-                </Button>
+                <Access permission={PERM.manageAccount}>
+                  <Button type="primary" onClick={() => setProvisionOpen(true)}>
+                    开通账号
+                  </Button>
+                </Access>
               </Empty>
             ),
           }}

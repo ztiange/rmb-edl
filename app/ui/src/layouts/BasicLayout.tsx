@@ -1,34 +1,53 @@
 import { LogoutOutlined } from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
-import { Button, Dropdown, Spin, Typography } from 'antd';
+import { Button, Dropdown, Result, Space, Spin } from 'antd';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { NAV_ROUTES } from '../auth/permissions';
 
-// 主布局：登录守卫 + 待首改分流；菜单按权限点（hasPermission）逐项加入，
+// 主布局：登录守卫 → 待首改分流 → 权限闸门。
+// 菜单由 NAV_ROUTES 按权限过滤，路由守卫用同一份声明与同一判定；
 // 页面内仍以后端授权为准，菜单隐藏不作为安全边界。
 export default function BasicLayout() {
-  const { session, isLoading, logout, hasPermission } = useAuth();
+  const { session, isLoading, permissionStatus, can, reloadPermissions, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
   if (isLoading) {
-    return (
-      <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Spin size="large" />
-      </div>
-    );
+    return <FullScreenSpin />;
   }
   if (!session) {
     return <Navigate to="/login" replace />;
   }
+  // 待首改分流必须先于权限等待：该阶段不取权限，等下去会永远停在加载态。
   if (session.passwordChangeRequired) {
     return <Navigate to="/change-password" replace />;
   }
-
-  const routes = [{ path: '/', name: '首页' }];
-  if (hasPermission('accessctl:manageAccount')) {
-    routes.push({ path: '/accessctl/accounts', name: '账号管理' });
+  // 权限未就绪前不渲染菜单与页面：既避免无权项闪现，也让页面内的 Access 不误判。
+  if (permissionStatus === 'loading') {
+    return <FullScreenSpin />;
   }
+  if (permissionStatus === 'error') {
+    return (
+      <Result
+        status="warning"
+        title="权限加载失败"
+        subTitle="未能获取当前账号的权限，请重试或重新登录。"
+        extra={
+          <Space>
+            <Button type="primary" onClick={() => void reloadPermissions()}>
+              重试
+            </Button>
+            <Button onClick={() => void logout()}>退出登录</Button>
+          </Space>
+        }
+      />
+    );
+  }
+
+  const routes = NAV_ROUTES.filter(
+    (route) => route.permission === null || can(route.permission),
+  ).map(({ path, name }) => ({ path, name }));
 
   return (
     <ProLayout
@@ -66,5 +85,13 @@ export default function BasicLayout() {
     >
       <Outlet />
     </ProLayout>
+  );
+}
+
+function FullScreenSpin() {
+  return (
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      <Spin size="large" />
+    </div>
   );
 }

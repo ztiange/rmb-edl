@@ -1,9 +1,18 @@
+import type { ReactNode } from 'react';
 import { Route, Routes } from 'react-router-dom';
+import { RequirePermission } from './auth/RequirePermission';
+import { NAV_ROUTES } from './auth/permissions';
 import BasicLayout from './layouts/BasicLayout';
 import AccountsPage from './pages/AccountsPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
+
+// 路由表由 NAV_ROUTES 派生：菜单与守卫共用同一份路径与权限声明。
+const PAGES: Record<string, ReactNode> = {
+  '/': <HomePage />,
+  '/accessctl/accounts': <AccountsPage />,
+};
 
 export default function App() {
   return (
@@ -11,8 +20,13 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/change-password" element={<ChangePasswordPage />} />
       <Route element={<BasicLayout />}>
-        <Route path="/" element={<HomePage />} />
-        <Route path="/accessctl/accounts" element={<AccountsPage />} />
+        {NAV_ROUTES.map((route) => (
+          <Route
+            key={route.path}
+            path={route.path}
+            element={<RequirePermission permission={route.permission}>{PAGES[route.path]}</RequirePermission>}
+          />
+        ))}
       </Route>
     </Routes>
   );
