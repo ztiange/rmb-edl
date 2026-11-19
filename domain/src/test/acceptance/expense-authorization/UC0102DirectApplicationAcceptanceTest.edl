@@ -6,20 +6,18 @@ package rmb.domain.authorder {
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
-    import rmb.domain.external.EmployeeProfileFixtureDAO
 
     test-case UC0102DirectApplicationAcceptanceTest {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
         inject approvalService : ExpenseApplicationApprovalService
         inject accountDAO : ExpenseCurrentAccountDAO
-        inject profileDAO : EmployeeProfileFixtureDAO
 
         // 员工登记并提交直报事由，申请直接生效且开立零余额往来账户，无审批、借款和预算占用（UC-01-02 主流程 1–4）。
         test-op registersDirectApplicationAndOpensZeroBalanceAccount() : void {
             // 1. 申请人填写并保存事由与费用归属 → 草稿可编辑，无预算占用
             val applicant := employeeDAO.^create('UC0102-MAIN', '直报申请人')
-            profileDAO.^create(applicant.employeeId, '6222-0102', applicant.name)
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102', applicant.name)
             val application := applicationService.createDirectApplication(applicant, applicant, '直报差旅', 'CC-UC0102')
             assertTrue(application.currentProposal.isDraft)
             assertTrue(application.currentProposal.directForm.isDraft)
@@ -57,7 +55,7 @@ package rmb.domain.authorder {
         test-op editsDraftAndAbandonsItWithoutOpeningAccount() : void {
             // 1. 申请人保存直报草稿并整体修改 → 同一方案承载新内容，新直报形式仍为草稿
             val applicant := employeeDAO.^create('UC0102-DRAFT', '直报草稿人')
-            profileDAO.^create(applicant.employeeId, '6222-0102D', applicant.name)
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102D', applicant.name)
             val application := applicationService.createDirectApplication(applicant, applicant, '原始直报事由', 'CC-UC0102D')
             val proposal := application.currentProposal
             val originalForm := application.currentProposal.directForm
@@ -98,7 +96,7 @@ package rmb.domain.authorder {
             // 1. 准备申请人与代办人，并由本人保存原始直报草稿
             val applicant := employeeDAO.^create('UC0102-SELF', '直报本人')
             val other := employeeDAO.^create('UC0102-OTHER', '直报代办人')
-            profileDAO.^create(applicant.employeeId, '6222-0102S', applicant.name)
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102S', applicant.name)
             val application := applicationService.createDirectApplication(applicant, applicant, '本人直报事由', 'CC-UC0102S')
 
             // 2. 尝试由他人代填 → 应被拒绝，不产生新申请
@@ -131,19 +129,23 @@ package rmb.domain.authorder {
             assertEquals(0, approvalService.approvalsOf(application).size)
         }
 
-        // 直报收款账号缺失或户名不符时拒绝保存，不建快照、不开户（UC-01-02 V11、REV-EXP-28）。
+        // 收款账号缺失时拒绝保存；户名不符在员工档案层即被拒绝（UC-01-02 V11、UC-11-01 V3、REV-EXP-28）。
         test-op rejectsMissingOrMismatchedReceivingAccount() : void {
-            // 1. 人员主数据没有收款账户 → 创建直报草稿应被拒绝
+            // 1. 员工档案未登记收款账户 → 创建直报草稿应被拒绝
             val missing := employeeDAO.^create('UC0102-ACCOUNT-MISS', '缺账户人')
             try {
                 applicationService.createDirectApplication(missing, missing, '直报差旅', 'CC-UC0102A')
                 fail('missing receiving account must block direct application creation')
             } catch (e : Exception) {
             }
-
-            // 2. 收款账户户名与申请人不一致 → 创建应被拒绝，不产生申请与账户
+        
+            // 2. 尝试把户名改成与姓名不一致 → 档案保存即被拒绝，费用申请无从取得该账户
             val mismatched := employeeDAO.^create('UC0102-ACCOUNT-BAD', '户名不符人')
-            profileDAO.^create(mismatched.employeeId, '6222-0102BAD', '另一个人')
+            try {
+                employeeDAO.updateReceivingAccount(mismatched.employeeId, '6222-0102BAD', '另一个人')
+                fail('mismatched account name must be rejected by employee profile')
+            } catch (e : Exception) {
+            }
             try {
                 applicationService.createDirectApplication(mismatched, mismatched, '直报差旅', 'CC-UC0102B')
                 fail('mismatched receiving account name must block direct application creation')

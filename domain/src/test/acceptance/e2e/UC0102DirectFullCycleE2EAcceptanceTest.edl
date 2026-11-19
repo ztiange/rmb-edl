@@ -26,11 +26,10 @@ package rmb.domain.authorder {
     import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
-    import rmb.domain.external.EmployeeProfileFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.BudgetConsumptionFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.external.TaxVerifyFixtureDAO
 
     // 端到端旅程：直接报销完整闭环（spec 阶段4 直报 E2E 的模型侧验收样本）。
@@ -55,10 +54,9 @@ package rmb.domain.authorder {
         inject settlementService : ReimbursementSettlementService
         inject recognitionDAO : RecognitionTransactionDAO
         inject lineDAO : ReimbursementLineDAO
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
 
         // 直报从开通账号、登记即用、消费票据、报销认账到补付等待与结清的完整闭环，
@@ -81,8 +79,8 @@ package rmb.domain.authorder {
             assertTrue(rbacService.isAllowed('e2e-dir-emp', 'reimbursement', 'fill-report'))
 
             // 3. 准备员工主数据与预算事实（UC-01-02 §3）
-            profileDAO.^create(employee.employeeId, '6222-E2E-DIR', employee.name)
-            costCenterDAO.^create(employee.employeeId, 'CC-E2E-DIR')
+            employeeDAO.updateReceivingAccount(employee.employeeId, '6222-E2E-DIR', employee.name)
+            assignmentDAO.grant(employee.employeeId, 'CC-E2E-DIR')
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-E2E-DIR', 'CNY', money(new BigDecimal('10000')))
 

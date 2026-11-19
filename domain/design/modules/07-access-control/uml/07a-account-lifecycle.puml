@@ -5,8 +5,10 @@ title 07a · 登录账号生命周期
 state "待首改" as Pending
 state "正常" as Active
 state "停用" as Disabled
+state "终止" as Terminated
 
-[*] --> Pending : 管理员开通本地账号\n/ 生成随机初始凭证，不自动分配角色
+[*] --> Pending : 员工建档联动开通 [工号未被既有账号占用]\n/ 标识取工号，一次性临时密码随建档响应返回
+[*] --> Pending : 管理员手工开通\n/ 生成随机初始凭证，不自动分配角色
 Pending --> Pending : 管理员重置临时密码\n/ 更新凭证，仍待首改
 Pending --> Active : 本人首次改密 [旧凭证正确且新密码达标]\n/ 更新凭证，解除门禁
 Active --> Active : 本人自助改密 [旧凭证正确且新密码达标]\n/ 更新凭证
@@ -15,8 +17,12 @@ Pending --> Disabled : 管理员停用\n/ 记录停用前状态
 Active --> Disabled : 管理员停用\n/ 记录停用前状态
 Disabled --> Pending : 管理员启用 [停用前状态 = 待首改]\n/ 恢复该状态
 Disabled --> Active : 管理员启用 [停用前状态 = 正常]\n/ 恢复该状态
+Pending --> Terminated : 员工离职联动（系统）\n/ 清空停用前状态
+Active --> Terminated : 员工离职联动（系统）
+Disabled --> Terminated : 员工离职联动（系统）\n/ 清空停用前状态
 Pending --> Pending : 登录验证通过\n/ 仅进入改密门禁
 Active --> Active : 登录验证通过\n/ 放行进入系统
 Disabled --> Disabled : 登录尝试\n/ 拒绝，状态不变
+Terminated --> Terminated : 登录尝试 / 启用 / 重置 / 绑定\n/ 拒绝，状态不变
 
 @enduml

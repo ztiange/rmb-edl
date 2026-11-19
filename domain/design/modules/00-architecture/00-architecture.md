@@ -23,13 +23,14 @@
 | 设计视图 | 模块 | spec 对应 | 设计书 |
 | --- | --- | --- | --- |
 | 01 | 费用申请（费用授权） | [module-01](../../../spec/modules/module-01-expense-authorization/README.md) | [01 费用申请](../01-application/01-application.md) |
+| 02 | 组织与员工 | [module-11](../../../spec/modules/module-11-organization/README.md) | [02 组织与员工](../02-organization/02-organization.md) |
 | 03 | 消费凭证（票据归集与准入） | [module-16](../../../spec/modules/module-16-evidence-management/README.md) | [03 消费凭证](../03-evidence/03-evidence.md) |
 | 04 | 消费与报销 | [module-02](../../../spec/modules/module-02-reimbursement/README.md) | [04 消费与报销](../04-reimbursement/04-reimbursement.md) |
 | 05 | 往来结算 | 无 spec 模块：纯模型能力，spec 仅指针引用（[spec 总览 §5.3](../../../spec/README.md)） | [05 往来结算](../05-current-account/05-current-account.md) |
 | 06 | 资金执行 | [module-13](../../../spec/modules/module-13-fund-execution/README.md) | [06 资金执行](../06-fund-execution/06-fund-execution.md) |
 | 07 | 访问控制（支持模块） | [module-12](../../../spec/modules/module-12-access-control/README.md) | [07 访问控制](../07-access-control/07-access-control.md) |
 
-组织与员工不建主数据模块，只作为业务身份引用（[REV-ORG-01D](../../../doc/decisions/2026-11-15-workflow-owned-assignee-query.md)）；审批流程由本系统流程实例承载，参与者经接口解析（[REV-ORG-02](../../../doc/decisions/2026-11-15-approval-actor-resolution.md)）；流程责任人查询归各流程提供接口，横切约定见[流程引擎公共衔接](../../../spec/cross-cutting/workflow-integration.md)。预算属外部权威，本应用只保存冻结引用。
+组织与员工恢复为业务模块（[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)）：维护员工档案与收款账户，员工建档成功即联动开通登录账号（[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)），登记离职并联动终止其登录账号（含同工号未绑定账号，[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)）；费用归属的目录与员工可选关系归外部成本中心系统，本应用只声明只读契约（[REV-ORG-05](../../../doc/decisions/2026-11-19-cost-center-external-catalog.md)）；不建组织树与汇报关系，责任人查询仍归各流程提供接口（[流程引擎公共衔接](../../../spec/cross-cutting/workflow-integration.md)）。审批流程由本系统流程实例承载，参与者经接口解析（[REV-ORG-02](../../../doc/decisions/2026-11-15-approval-actor-resolution.md)）。预算属外部权威，本应用只保存冻结引用。
 
 ## 3. 模块间依赖关系
 
@@ -46,14 +47,16 @@
 | 费用申请、消费与报销 | 资金执行 | 收付交易同时引用一份资金安排与一份有效匹配；「已办理＋匹配仍有效」是登记门禁 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md)、[UC-13-02](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
 | 费用申请、消费与报销 | 资金执行（引用契约） | 资金执行定义 `FundSourceRef`；备用金安排绑定费用申请单，直报补付安排绑定报销单 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md)、图 06i |
 | 全部业务模块 | 访问控制 | 受保护动作执行前经权限判定：账号正常、角色启用、授权启用 | [UC-12-01](../../../spec/modules/module-12-access-control/use-cases/UC-12-01-角色与权限配置.md)、[REV-AC-01](../../../doc/decisions/2026-11-15-account-state-integrity.md) |
-| 访问控制 | 组织（业务身份引用） | 可选流程身份桥：Account.user → EmployeeUser（userid 取工号）；授权判定不读绑定 | [REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md) |
+| 费用申请 | 组织与员工 | 保存申请方案时取得收款账户；户名须与申请人一致；费用归属经本模块声明的外部成本中心只读契约按员工查询 | [REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)、[REV-ORG-05](../../../doc/decisions/2026-11-19-cost-center-external-catalog.md)、[REV-EXP-19](../../../doc/decisions/2026-11-15-advance-receiving-account-required.md)、[REV-EXP-28](../../../doc/decisions/2026-11-15-direct-receiving-account.md) |
+| 访问控制 | 组织与员工 | 员工建档联动开通账号（标识取工号，一次性临时密码随建档响应返回）；可选流程身份桥：Account.user → EmployeeUser；授权判定不读绑定；员工离职联动终止其登录账号（绑定账号与同工号未绑定账号） | [REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md)、[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md) |
 
 依赖方向规则：
 
 - **跨边界经契约**：引用数据用引用契约（`ExpenseApplicationRef`、`FundSourceRef`），绑定由来源模块声明；调用能力用服务接口；新增来源只增加绑定，消费方不增加类型分支；
 - **交易归办理业务的模块**：具体交易由费用申请、报销创建，再以有符号金额调用往来结算记账；往来结算不反向依赖任何业务模块（[REV-EXP-33](../../../doc/decisions/2026-11-15-current-account-transaction-ownership.md)、[REV-EXP-41](../../../doc/decisions/2026-11-17-restore-abstract-transaction.md)）；
 - **跨模块编排归应用层**：交易创建、记账与资金事实的一致性由应用编排协调，事务边界与失败恢复归调用方（[05 设计书 §3.3](../05-current-account/05-current-account.md)）；
-- **访问控制授权判定独立于员工主数据**：账号访问身份与 RBAC 配置不依赖员工档案，流程职责不混入授权角色；可选流程身份桥（Account.user → EmployeeUser）是唯一例外，不构成授权前提（[REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md)）。
+- **访问控制授权判定独立于员工档案**：账号访问身份与 RBAC 配置不依赖员工档案，流程职责不混入授权角色；可选流程身份桥（Account.user → EmployeeUser）与建档联动开通是仅有的两处员工事实引用，都不构成授权前提（[REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md)）；建档联动开通与离职联动终止只改变账号成立与状态，不改变授权配置（[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)、[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)）。
+- **员工→账号联动由访问控制侧承担**：访问控制依赖组织与员工，监听员工创建完成与离职动作自动开号、终止；组织模块不反向依赖访问控制，联动失败按调用方事务整体回滚（[07 设计书 §2.2](../07-access-control/07-access-control.md)）。
 
 ## 4. 待评审
 

@@ -94,7 +94,7 @@
 | 额度规则 | Quota Rule | 单笔上限 / 未核销笔数上限 / 未核销总金额上限，多维度组合；多规则命中取最小值。 | |
 | 预算 | Budget | 按部门、项目、费用类型等维度分配，用于约束费用支出的额度。 | 消耗及关账差额释放的现有约定见 [UC-02-02 §4](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#4-后置条件)；UC3 具体流程待建。 |
 | 预算冻结 | Budget Freeze | 为费用申请预留预算额度，使其暂不可供其他申请使用；冻结尚不等于预算消耗。 | 占用见 [UC-01-01 §5](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md#5-主事件流)，保持与驳回释放见 [§4](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md#4-后置条件)；终止处理见 [§8](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md#8-异常todo)。 |
-| 成本中心 | Cost Center | 承担费用的组织单元，用于预算归属与费用核算（辅助核算维度）。 | |
+| 成本中心 | Cost Center | 承担费用的组织单元，用于预算归属与费用核算（辅助核算维度）。 | 目录与员工可选范围由外部成本中心系统提供，本系统只读；外部编码为键、名称仅展示，见 [REV-ORG-05](../doc/decisions/2026-11-19-cost-center-external-catalog.md) |
 | 人员级别 | Personnel Level | 员工职级分类，用于额度上限配置与审批矩阵判断。 | |
 | 门禁 | Gate | 事实性校验，可自动化（验真 / 查重 / 借贷平衡 / 平账）；与裁决分离。 | |
 | 裁决 | Adjudication | 人的权威判断（该不该认、核减多少、事由合理性），不可纯门禁。 | |
@@ -103,12 +103,14 @@
 
 | 术语 | 英文 | 定义 | 备注 |
 |------|------|------|------|
-| 员工 | Employee | 与公司存在用工关系的自然人；可在报销业务中作为申请人或承担流程节点职责。 | 仅保留业务所需身份引用；员工管理本期退出（[REV-ORG-01D](../doc/decisions/2026-11-15-workflow-owned-assignee-query.md)） |
-| 员工身份引用 | Employee Reference | 本系统在报销业务中用于识别和引用员工的信息，不等同于完整员工档案；可由内部模块或外部系统提供。 | 通用字段与标识稳定性随 [ORG-03](reviews/organization-access-control.md#org-03-r1r2r4-把单一-hr-政策写成系统规则) 延期，不作为本期 RBAC 的前置；各流程已确认的上下文要求仍适用 |
+| 员工 | Employee | 与公司存在用工关系的自然人；可在报销业务中作为申请人或承担流程节点职责。 | 本期恢复员工档案：建档、档案维护与离职见 [UC-11-01](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md)、[UC-11-02](modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md)；依据 [REV-ORG-03](../doc/decisions/2026-11-19-restore-employee-management.md) |
+| 员工身份引用 | Employee Reference | 本系统在报销业务中用于识别和引用员工的信息，不等同于完整员工档案；可由内部员工档案或外部系统提供。 | 本期由员工档案提供，含收款账户；费用归属不属于员工身份引用（[REV-ORG-05](../doc/decisions/2026-11-19-cost-center-external-catalog.md)）；员工标识作为跨客户稳定键的政策仍随 [ORG-03](reviews/organization-access-control.md#org-03-r1r2r4-把单一-hr-政策写成系统规则) 延期 |
 | 流程职责 | Process Duty | 流程节点需要承担的办理职责，例如主管审批、财务审核、出纳办理；在给定业务上下文中由具体员工承担。 | 与授权角色区分，见 [REV-ORG-01B](../doc/decisions/2026-11-15-role-duty-terminology.md) |
 | 流程节点责任人 | Workflow Node Assignee | 在给定业务上下文中承担某个流程节点办理职责的员工。 | 各流程提供查询接口，约定见[流程引擎公共衔接说明](cross-cutting/workflow-integration.md) |
-| 工号 | Employee ID | 客户人员系统标识员工的编号；作为跨客户稳定键及复用的通用政策留待后续评审。 | R2 的适用范围随 [ORG-03](reviews/organization-access-control.md#org-03-r1r2r4-把单一-hr-政策写成系统规则) 延期，不作为本期 RBAC 的前置；账号标识见“登录账号” |
-| 登录账号 | User Account | 用户访问系统的身份凭证载体；账号标识不强制等于工号。 | 本地账号开通与生命周期见 [UC-12-02](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)；凭证规则见 cross-cutting 密码策略 |
+| 工号 | Employee ID | 客户人员系统标识员工的编号；本期作为员工档案的唯一业务键与历史单据的关联键。 | 工号终身唯一、创建后不可修改（R2，[UC-11-01](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md)）；跨客户是否复用等通用政策仍随 [ORG-03](reviews/organization-access-control.md#org-03-r1r2r4-把单一-hr-政策写成系统规则) 延期；账号标识见“登录账号” |
+| 登录账号 | User Account | 用户访问系统的身份凭证载体；账号有两个开通入口：员工建档联动自动开通（标识等于工号），管理员手工开通（标识不强制等于工号）。 | 本地账号开通与生命周期见 [UC-12-02](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)，自动开通用例见 [UC-11-01](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md)；凭证规则见 cross-cutting 密码策略；依据 [REV-ORG-04](../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md) |
+| 一次性临时密码 | One-Time Temporary Password | 员工建档自动开通账号时生成、仅随建档响应返回一次的临时凭证；明文不落库、不写日志，员工首次登录须改密。 | 手工开通不返回初始密码，由管理员按 UC-12-02 流程 B 重置后交付；见 [REV-ORG-04](../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md) |
+| 账号终止 | Account Termination | 员工离职联动的账号终态：不可启用、不可重置、不可绑定，登录与权限判定即时拒绝。 | 与管理员可恢复的「停用」不同；见 [UC-12-02 流程 F](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) 与 [REV-AC-09](../doc/decisions/2026-11-19-resigned-account-terminated.md) |
 | 授权角色（RBAC 角色） | Authorization Role | 一组应用功能授权的集合载体，可在运行时定义并分配给账号；可停用 / 启用。 | 访问控制中的“角色”指本概念；用例参与者表中的“角色”表示参与者身份，不等于授权配置 |
 | 资源 / 动作 | Resource / Action | 资源是被保护的业务对象，动作是资源上的操作；动作码在资源内唯一。 | |
 | 授权 | Permission | 角色 × 动作的授予事实；可停用（保留记录）或撤销（删除记录）。 | |
@@ -120,6 +122,8 @@
 本节仅保留追溯索引，历史结论已迁入[只追加决策日志](../doc/decisions/README.md)。原编号和本节锚点保留；现行行为以对应用例为准。
 
 R1/R2/R4 涉及的员工管理政策随 [REV-ORG-01D](../doc/decisions/2026-11-15-workflow-owned-assignee-query.md) 退出本期，原记录不作为当前 RBAC 或本地账号开通的前置。账号开通现行依据为 [REV-AC-03](../doc/decisions/2026-11-15-local-account-provisioning.md)；R3 密码策略继续适用。延期不构成对员工政策的新裁决。
+
+2026-11-19 该延期仅保留为历史记录：[REV-ORG-03](../doc/decisions/2026-11-19-restore-employee-management.md) 恢复员工建档、档案维护与离职联动；R1 按离职终态定为不支持复职，R2 工号终身不可复用，R4 注销不引入，现行行为以 [UC-11-01](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md)、[UC-11-02](modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md) 为准。
 
 | 编号 | 议题 | 日志 |
 |---|---|---|

@@ -1,0 +1,87 @@
+package rmb.domain.organization {
+
+    import java.util.UUID
+    import rmb.domain.accessctl.AccountService
+
+    // UC-11-01 员工入职与账号开通：建档联动开通账号（REV-ORG-04）并同事务绑定流程身份（REV-ORG-07）的验收测试。
+    test-case UC1101OnboardingAccountProvisioningAcceptanceTest {
+        inject employeeService : EmployeeService
+        inject accountService : AccountService
+
+        // 建档成功即联动开通账号并绑定流程身份：档案成立、账号标识等于工号、待首改且代表该员工，一次性临时密码可登录并走完首改（UC-11-01 主流程 1–4，REV-ORG-04、REV-ORG-07）。
+        test-op createsProfileAndProvisionedAccountInOneSubmission() : void {
+            // 1. 管理员只提交工号与姓名（收款账户允许后补）
+            val employeeId := 'UC1101-ACC-' + UUID.randomUUID.toString
+            val employee := employeeService.createEmployee(employeeId, '入职员工', null, null)
+
+            // 2. 检查档案与账号同时成立：账号标识等于工号、待首改、不自动分配角色，已绑定该员工的流程身份
+            assertEquals(employeeId, employee.employeeId)
+            assertTrue(employee.isOnjob)
+            val account := accountService.findByAccountId(employeeId)
+            assertTrue(account !== null)
+            assertTrue(account.isPasswordChangeRequired)
+            assertEquals(0, accountService.getRoles(account).size)
+            assertEquals(employee, account.user.employee)
+            assertEquals(employeeId, account.user.userid)
+
+            // 3. 一次性临时密码随建档响应交付 → 登录认证通过，进入首改门禁
+            val temporaryPassword := accountService.issueOneTimeTemporaryPassword(account)
+            assertEquals(account, accountService.authenticate(employeeId, temporaryPassword))
+            assertTrue(account.isPasswordChangeRequired)
+
+            // 4. 本人凭临时密码完成首改 → 账号正常，旧临时密码失效
+            accountService.changePassword(account, temporaryPassword, 'onboard-pass-1')
+            assertTrue(account.isActive)
+            assertEquals(account, accountService.authenticate(employeeId, 'onboard-pass-1'))
+            assertEquals(null, accountService.authenticate(employeeId, temporaryPassword))
+        }
+
+        // 建档自动绑定后该员工已由同工号账号代表：再按流程 E 把另一账号绑给同一员工应被拒绝，不改变既有代表关系（UC-12-02 V8）。
+        test-op manualAccountCannotTakeRepresentedEmployee() : void {
+            // 1. 建档 → 同工号账号已代表该员工
+            val employeeId := 'UC1101-REPRESENTED-' + UUID.randomUUID.toString
+            val employee := employeeService.createEmployee(employeeId, '已被代表员工', null, null)
+            val provisioned := accountService.findByAccountId(employeeId)
+            assertEquals(employee, provisioned.user.employee)
+
+            // 2. 管理员另建手工账号（流程 D）：可不等于工号，开通后无流程身份
+            val manualId := 'UC1101-MANUAL-' + UUID.randomUUID.toString
+            val manual := accountService.provisionAccount(manualId)
+            val temporaryPassword := accountService.issueOneTimeTemporaryPassword(manual)
+            assertEquals(null, manual.user)
+
+            // 3. 尝试把手工账号绑给同一员工 → 应被拒绝（该员工已由同工号账号代表）；绑定成功则下步断言失败
+            try {
+                accountService.bindEmployeeUser(manual, employee)
+            } catch (e : Exception) {
+            }
+
+            // 4. 拒绝后检查：手工账号仍未绑定、仍可登录；既有代表账号不变
+            assertEquals(null, manual.user)
+            assertEquals(manual, accountService.authenticate(manualId, temporaryPassword))
+            assertEquals(employee, provisioned.user.employee)
+        }
+
+        // 工号已被既有登录账号占用 → 拒绝建档，不新增账号，既有账号与凭证不变（UC-11-01 V7；UC-12-02 V11；REV-ORG-04）。
+        // 档案不成立由调用方事务回滚保证（REV-ORG-04 结论 4），应用层集成测试验证失败后无档案残留。
+        test-op rejectsOnboardingWhenAccountIdentifierOccupied() : void {
+            // 1. 该工号已有管理员按流程 D 手工开通的账号
+            val employeeId := 'UC1101-TAKEN-' + UUID.randomUUID.toString
+            val existingAccount := accountService.provisionAccount(employeeId)
+            val existingHash := existingAccount.passwordHash
+
+            // 2. 尝试以同一工号建档 → 应被拒绝
+            try {
+                employeeService.createEmployee(employeeId, '冲突员工', null, null)
+                fail('onboarding must be rejected when the account identifier is occupied')
+            } catch (e : Exception) {
+            }
+
+            // 3. 拒绝后检查：既有账号未被覆盖，仍待首改
+            val accountAfterReject := accountService.findByAccountId(employeeId)
+            assertEquals(existingAccount, accountAfterReject)
+            assertEquals(existingHash, accountAfterReject.passwordHash)
+            assertTrue(accountAfterReject.isPasswordChangeRequired)
+        }
+    }
+}

@@ -12,6 +12,7 @@ public final class Permissions {
     // 资源码：与领域模块名一致
     public static final String ACCESSCTL = "accessctl";
     public static final String AUTHORDER = "authorder";
+    public static final String ORGANIZATION = "organization";
     public static final String REIMBURSEMENT = "reimbursement";
     public static final String FUNDEXECUTION = "fundexecution";
     public static final String EVIDENCE = "evidence";
@@ -20,4 +21,7 @@ public final class Permissions {
     public static final String CONFIGURE = "configure";
     public static final String MANAGE_ACCOUNT = "manageAccount";
     public static final String BIND_IDENTITY = "bindIdentity";
+
+    // 组织与员工（模块 11，REV-ORG-03）
+    public static final String MANAGE_EMPLOYEE = "manageEmployee";
 }

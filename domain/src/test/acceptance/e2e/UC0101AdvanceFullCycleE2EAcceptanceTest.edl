@@ -30,12 +30,11 @@ package rmb.domain.authorder {
     import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
-    import rmb.domain.external.EmployeeProfileFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.BudgetOccupancyFixtureDAO
     import rmb.domain.external.BudgetConsumptionFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.external.TaxVerifyFixtureDAO
 
     // 端到端旅程：备用金完整闭环（spec 阶段4 备用金 E2E 的模型侧验收样本）。
@@ -67,9 +66,8 @@ package rmb.domain.authorder {
         inject settlementService : ReimbursementSettlementService
         inject recognitionDAO : RecognitionTransactionDAO
         inject lineDAO : ReimbursementLineDAO
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
         inject occupancyDAO : BudgetOccupancyFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
@@ -208,8 +206,8 @@ package rmb.domain.authorder {
         }
 
         private op seedFixtures(employee : Employee, costCenter : String, accountNo : String, budgetAvailable : BigDecimal) : void {
-            profileDAO.^create(employee.employeeId, accountNo, employee.name)
-            costCenterDAO.^create(employee.employeeId, costCenter)
+            employeeDAO.updateReceivingAccount(employee.employeeId, accountNo, employee.name)
+            assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
         }

@@ -26,10 +26,9 @@ package rmb.domain.reimbursement {
     import rmb.domain.authorder.AdvanceApplicationForm
     import rmb.domain.authorder.ExpenseApplication
     import rmb.domain.authorder.integration.ExpenseApplicationService
-    import rmb.domain.external.EmployeeProfileFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.external.BudgetConsumptionFixtureDAO
     import rmb.domain.external.TaxVerifyFixtureDAO
 
@@ -51,10 +50,9 @@ package rmb.domain.reimbursement {
         inject admissionService : InvoiceAdmissionService
         inject companyDAO : CompanyRegistrationDAO
         inject applicationService : ExpenseApplicationService
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
 
@@ -406,8 +404,8 @@ package rmb.domain.reimbursement {
 
         // 播种外部桩：主数据（收款账号＋可选归属）、额度规则（宽松，避免借款门禁干扰）、部门可用预算。
         private op seedEmployee(employee : Employee, costCenter : String, payeeAccount : String) : void {
-            profileDAO.^create(employee.employeeId, payeeAccount, employee.name)
-            costCenterDAO.^create(employee.employeeId, costCenter)
+            employeeDAO.updateReceivingAccount(employee.employeeId, payeeAccount, employee.name)
+            assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('100000')), 10, money(new BigDecimal('1000000')))
             budgetDAO.^create(costCenter, 'CNY', money(new BigDecimal('1000000')))
         }

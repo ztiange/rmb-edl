@@ -1,0 +1,51 @@
+package rmb.domain.organization {
+
+    test-case UC1102EmployeeResignationAcceptanceTest {
+        inject employeeService : EmployeeService
+        inject employeeDAO : EmployeeDAO
+
+        // 在职员工可登记离职，离职为终态并保留档案；重复离职被拒绝（UC-11-02 主流程、V3）。
+        test-op resignsEmployeeAndKeepsProfile() : void {
+            // 1. 建立在职档案
+            val employee := employeeService.createEmployee('UC1102-MAIN', '李四', '6222 0202 0000 5678', '李四')
+            assertFalse(employee.isResigned)
+
+            // 2. 登记离职 → 员工状态为离职（终态）
+            employeeService.resign('UC1102-MAIN')
+            assertTrue(employeeDAO.findByEmployeeId('UC1102-MAIN').isResigned)
+
+            // 3. 尝试再次登记离职 → 应被拒绝，状态仍为离职
+            try {
+                employeeService.resign('UC1102-MAIN')
+                fail('repeated resignation must be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(employeeDAO.findByEmployeeId('UC1102-MAIN').isResigned)
+        }
+
+        // 离职后档案只读且工号不可复用；档案与账户事实保留可查（UC-11-02 业务规则、UC-11-01 V1、V6）。
+        test-op keepsResignedProfileReadOnlyAndRejectsReuse() : void {
+            // 1. 建立档案并登记离职
+            employeeService.createEmployee('UC1102-READONLY', '周九', '6222-0000-0009', '周九')
+            employeeService.resign('UC1102-READONLY')
+
+            // 2. 尝试维护离职档案 → 应被拒绝，档案内容不变
+            try {
+                employeeService.updateProfile('UC1102-READONLY', '周九改', '6222-0000-0010', '周九改')
+                fail('resigned profile must be read only')
+            } catch (e : Exception) {
+            }
+            val resigned := employeeDAO.findByEmployeeId('UC1102-READONLY')
+            assertEquals('周九', resigned.name)
+            assertEquals('6222-0000-0009', resigned.accountNo)
+
+            // 3. 尝试用离职员工的工号重新建档 → 应被拒绝，工号不复用
+            try {
+                employeeService.createEmployee('UC1102-READONLY', '新员工', null, null)
+                fail('resigned employee id must not be reused')
+            } catch (e : Exception) {
+            }
+            assertEquals('周九', employeeDAO.findByEmployeeId('UC1102-READONLY').name)
+        }
+    }
+}

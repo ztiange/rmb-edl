@@ -1,0 +1,20 @@
+@startuml
+!include style.puml
+title 02i · 申请人引用集成 — 契约与员工绑定
+allowmixing
+
+package "费用申请" as Application {
+  class "申请人引用" as ApplicantRef <<ref-contract>> {
+    姓名 : 文本（快照）
+  }
+}
+
+package "组织与员工" as Organization {
+  class "员工" as Employee
+  class "员工→申请人绑定" as ApplicantFromEmployee <<ref-binding>>
+}
+
+ApplicantFromEmployee --> Employee : 来源
+ApplicantFromEmployee ..> ApplicantRef : 以身份与姓名快照适配
+
+@enduml

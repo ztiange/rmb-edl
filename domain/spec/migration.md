@@ -23,7 +23,15 @@
 
 2026-11-15 原 UC-11-01 的账号开通职责由 [UC-12-02](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) 流程 D 承接，停用 / 启用统一归其流程 C；员工入离职触发的账号联动不随职责迁移恢复。依据见 [REV-AC-03](../doc/decisions/2026-11-15-local-account-provisioning.md)：本期管理员独立开通本地账号，账号标识不强制等于工号。此处记录需求归属调整；账号开通、凭证状态与访问控制的模型及验收同步情况见 [AC-03](reviews/organization-access-control.md#ac-03-账号生命周期有两个家)。
 
-员工管理、员工标识通用政策及员工状态与账号联动随 [ORG-03](reviews/organization-access-control.md#org-03-r1r2r4-把单一-hr-政策写成系统规则)、[ORG-04](reviews/organization-access-control.md#org-04-同事务整体回滚与外部员工源不兼容) 延期，不作为本期 RBAC 的前置；历史 R1/R2/R4 保留供追溯。
+员工管理、员工标识通用政策及员工状态与账号联动随 [ORG-03](reviews/organization-access-control.md#org-03-r1r2r4-把单一-hr-政策写成系统规则)、[ORG-04](reviews/organization-access-control.md#org-04-同事务整体回滚与外部员工源不兼容) 延期，不作为本期 RBAC 的前置；历史 R1/R2/R4 保留供追溯。该延期结论已由下方 2026-11-19 段落取代，此处保留原文供追溯。
+
+2026-11-19 恢复本期员工管理：[UC-11-01 员工建档与档案维护](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md)、[UC-11-02 员工离职与账号终止](modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md) 解封为现行用例；建档不再自动开通账号，账号开通仍由 [UC-12-02](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) 流程 D 承接，绑定归其流程 E。收款账户与费用归属候选改由员工档案提供，费用申请的必填、户名一致与快照规则不变。UC-11-04 责任人与职责查询不恢复，仍按[流程引擎公共衔接说明](cross-cutting/workflow-integration.md)由各流程提供。依据见 [REV-ORG-03](../doc/decisions/2026-11-19-restore-employee-management.md)，旧用例原文仍见[历史快照](../doc/history/2026-11-15-module-11-before-exit.md)。
+
+2026-11-19 员工建档恢复联动开通账号：按 [REV-ORG-04](../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)，[UC-11-01](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md) 建档成功即由系统开通账号标识等于工号、状态待首改的登录账号，一次性临时密码随建档响应返回，开号与建档同次提交成败一致；[UC-12-02](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) 新增流程 G 承接建档联动，流程 D 保留为手工渠道（非员工账号与异常补救），流程身份绑定仍在流程 E 由管理员单独执行。上一段 2026-11-19 中「建档不再自动开通账号」的口径由本段取代，原文保留供追溯。
+
+2026-11-19 费用归属改由外部成本中心系统提供：按 [REV-ORG-05](../doc/decisions/2026-11-19-cost-center-external-catalog.md)，[UC-11-01](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md) 不再保存费用归属候选，档案维护只含姓名与收款账户；成本中心目录与员工可选关系统一由外部系统按员工提供，本系统只声明只读契约，外部编码为键、名称随申请方案快照。上两段中「收款账户与费用归属候选改由员工档案提供」的费用归属部分由本段取代，收款账户仍归档案；费用申请的必填、户名一致与快照规则不变。
+
+2026-11-19 建档自动开通即绑定流程身份：按 [REV-ORG-07](../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)，[UC-11-01](modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md) 步骤 3 在开通同工号账号的同一事务内绑定该员工的流程身份，原「另办绑定」步骤与 V8 口径同步修订；[UC-12-02](modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md) 流程 G 增绑定步骤与 V12，流程 E 收窄为手工开通与存量账号。存量账号不回溯补绑，仍按流程 E 处理；上段中「流程身份绑定仍在流程 E 由管理员单独执行」的口径由本段取代，原文保留供追溯。
 
 只维护任务入口，不复制业务待决问题的完整正文。
 

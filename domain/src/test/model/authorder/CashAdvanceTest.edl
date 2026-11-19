@@ -21,11 +21,10 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundConfirmationService
-    import rmb.domain.external.EmployeeProfileFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.BudgetOccupancyFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
 
     test-case CashAdvanceTest {
 
@@ -37,11 +36,10 @@ package rmb.domain.authorder {
         inject statementDAO : BankStatementDAO
         inject statementImportService : BankStatementImportService
         inject confirmationService : FundConfirmationService
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
         inject occupancyDAO : BudgetOccupancyFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject approvalActorDAO : ApprovalActorDAO
         inject approvalAssignmentDAO : ApprovalActorRoleAssignmentDAO
         inject approvalService : ExpenseApplicationApprovalService
@@ -87,7 +85,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             try {
-                application.currentProposal.replaceContent('改成培训', 'CC-001',
+                application.currentProposal.replaceContent('改成培训', 'CC-001', 'CC-001',
                     draftForm, new Date())
                 fail('submitted proposal content replacement should be rejected')
             } catch (e : Exception) {
@@ -287,7 +285,7 @@ package rmb.domain.authorder {
         test-op rejectsMissingReceivingAccount() : void {
             // 1. 准备员工但不播种收款账户主数据
             val employee := employeeDAO.^create('E012', '测试甲')
-            costCenterDAO.^create('E012', 'CC-012')
+            assignmentDAO.grant('E012', 'CC-012')
             quotaDAO.^create('E012', 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-012', 'CNY', money(new BigDecimal('10000')))
 
@@ -540,7 +538,7 @@ package rmb.domain.authorder {
         test-op directApplicationBecomesEffectiveAndOpensAccount() : void {
             // 1. 准备员工并创建直报申请 → 草稿，方案形式为直报
             val employee := employeeDAO.^create('E020', '直报甲')
-            profileDAO.^create(employee.employeeId, '6222-0020', employee.name)
+            employeeDAO.updateReceivingAccount(employee.employeeId, '6222-0020', employee.name)
             val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-020')
             assertNotNull(application.currentProposal.directForm)
             assertTrue(application.currentProposal.directForm.isDraft)
@@ -572,7 +570,7 @@ package rmb.domain.authorder {
         test-op abandonsDirectDraft() : void {
             // 1. 准备员工并创建直报草稿
             val employee := employeeDAO.^create('E021', '直报乙')
-            profileDAO.^create(employee.employeeId, '6222-0021', employee.name)
+            employeeDAO.updateReceivingAccount(employee.employeeId, '6222-0021', employee.name)
             val application := applicationService.createDirectApplication(employee, employee, '直报培训', 'CC-021')
             assertTrue(application.currentProposal.directForm.isDraft)
 
@@ -605,8 +603,8 @@ package rmb.domain.authorder {
 
         private op seedFixtures(employeeId : String, costCenter : String, accountNo : String, accountName : String,
                 singleLimit : BigDecimal, countLimit : Integer, amountLimit : BigDecimal, budgetAvailable : BigDecimal) : void {
-            profileDAO.^create(employeeId, accountNo, accountName)
-            costCenterDAO.^create(employeeId, costCenter)
+            employeeDAO.updateReceivingAccount(employeeId, accountNo, accountName)
+            assignmentDAO.grant(employeeId, costCenter)
             quotaDAO.^create(employeeId, 'CNY', money(singleLimit), countLimit, money(amountLimit))
             budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
         }

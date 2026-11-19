@@ -9,9 +9,8 @@ package rmb.domain.fundexecution {
     import rmb.domain.authorder.ExpenseApplicationDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.external.BudgetFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
-    import rmb.domain.external.EmployeeProfileFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.organization.EmployeeDAO
 
     test-case UC1302FundConfirmationAcceptanceTest {
@@ -19,10 +18,9 @@ package rmb.domain.fundexecution {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
         inject applicationDAO : ExpenseApplicationDAO
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject arrangementDAO : FundArrangementDAO
         inject importService : BankStatementImportService
         inject statementDAO : BankStatementDAO
@@ -106,8 +104,8 @@ package rmb.domain.fundexecution {
             val employee := employeeDAO.^create('UC1302-' + java.util.UUID.randomUUID.toString, '验收申请人')
             val costCenter := 'CC-' + employee.employeeId
             val amount := money('1000')
-            profileDAO.^create(employee.employeeId, '6222-UC1302', employee.name)
-            costCenterDAO.^create(employee.employeeId, costCenter)
+            employeeDAO.updateReceivingAccount(employee.employeeId, '6222-UC1302', employee.name)
+            assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money('1000'), 3, money('1000'))
             budgetDAO.^create(costCenter, 'CNY', money('1000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, amount)

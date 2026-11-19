@@ -18,6 +18,7 @@ package rmb.domain.authorder.integration {
     import rmb.domain.authorder.SupplementTransaction
     import rmb.domain.authorder.SupplementTransactionDAO
     import rmb.domain.authorder.port.EmployeeProfilePort
+    import rmb.domain.organization.ICostCenterCatalog
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
     import rmb.domain.expenseaccount.ExpenseApplicationRef
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
@@ -57,6 +58,7 @@ package rmb.domain.authorder.integration {
         inject arrangementDAO : FundArrangementDAO
         inject matchRegistrationService : FundMatchRegistrationService
         inject profilePort : EmployeeProfilePort
+        inject costCenterCatalog : ICostCenterCatalog
 
         // 步骤 1：创建备用金申请；收款账户从外部主数据取得并复制为方案快照。
         op createAdvanceApplication(operator : Employee, employee : Employee, purpose : String, costCenter : String, amount : Money) : ExpenseApplication {
@@ -69,7 +71,7 @@ package rmb.domain.authorder.integration {
 
             val application := applicationDAO.^create(ref-build ApplicantRef(employee), ExpenseApplicationCategory.advance)
             val proposal := application.createAndAddtoProposals(1, purpose, costCenter)
-            proposal.replaceContent(purpose, costCenter,
+            proposal.replaceContent(purpose, costCenter, costCenterNameOf(costCenter),
                 create AdvanceApplicationForm(application, copyMoney(amount), snapshot),
                 new Date())
             application.replaceCurrentProposal(proposal)
@@ -86,7 +88,7 @@ package rmb.domain.authorder.integration {
 
             val application := applicationDAO.^create(ref-build ApplicantRef(employee), ExpenseApplicationCategory.direct)
             val proposal := application.createAndAddtoProposals(1, purpose, costCenter)
-            proposal.replaceContent(purpose, costCenter, create DirectApplicationForm(application, snapshot), new Date())
+            proposal.replaceContent(purpose, costCenter, costCenterNameOf(costCenter), create DirectApplicationForm(application, snapshot), new Date())
             application.replaceCurrentProposal(proposal)
             application
         }
@@ -98,7 +100,7 @@ package rmb.domain.authorder.integration {
             assertSelfService(operator, application)
             val employee := ref-resolve application.applicant
             Assert(employee !== null, '申请人员工档案不存在')
-            application.editCurrentProposal(purpose, costCenter,
+            application.editCurrentProposal(purpose, costCenter, costCenterNameOf(costCenter),
                 create AdvanceApplicationForm(application, copyMoney(amount), snapshotReceivingAccount(employee)))
         }
 
@@ -108,7 +110,7 @@ package rmb.domain.authorder.integration {
             assertSelfService(operator, application)
             val employee := ref-resolve application.applicant
             Assert(employee !== null, '申请人员工档案不存在')
-            application.editCurrentProposal(purpose, costCenter,
+            application.editCurrentProposal(purpose, costCenter, costCenterNameOf(costCenter),
                 create DirectApplicationForm(application, snapshotReceivingAccount(employee)))
         }
 
@@ -126,7 +128,7 @@ package rmb.domain.authorder.integration {
             val employee := ref-resolve application.applicant
             Assert(employee !== null, '申请人员工档案不存在')
             val currentForm := application.currentProposal.advanceForm
-            currentForm.revise(purpose, costCenter,
+            currentForm.revise(purpose, costCenter, costCenterNameOf(costCenter),
                 create AdvanceApplicationForm(application, copyMoney(amount), snapshotReceivingAccount(employee)))
         }
 
@@ -176,6 +178,16 @@ package rmb.domain.authorder.integration {
             Assert(account.accountName !== null && account.accountName.trim.length > 0, '收款户名不能为空')
             Assert(account.accountName == employee.name, '收款户名须与申请人一致')
             receivingAccount(account.accountNo, account.accountName)
+        }
+
+        // 费用归属名称快照（REV-ORG-05）：编码是权威键，名称取保存时的外部目录值；
+        // 目录查不到时留空，不阻断保存，候选校验仍由形式提交门禁承担。
+        private op costCenterNameOf(code : String) : String {
+            val costCenter := costCenterCatalog.findByCode(code)
+            if (costCenter === null) {
+                return null
+            }
+            costCenter.name
         }
 
         private op copyMoney(amount : Money) : Money {

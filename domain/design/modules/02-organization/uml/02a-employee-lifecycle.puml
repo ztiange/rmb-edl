@@ -1,0 +1,13 @@
+@startuml
+!include style.puml
+title 02a · 员工生命周期
+
+state "在职" as Active
+state "离职" as Resigned
+
+[*] --> Active : 管理员建档 [工号未占用、姓名非空且标识可用于开通账号]\n/ 工号与姓名定格，联动开通标识取工号的账号
+Active --> Active : 管理员维护姓名与收款账户\n/ 已生效单据快照不变
+Active --> Resigned : 管理员登记离职 [在职]\n/ 终止登录账号（绑定账号与同工号未绑定账号），档案转只读
+Resigned --> [*]
+
+@enduml

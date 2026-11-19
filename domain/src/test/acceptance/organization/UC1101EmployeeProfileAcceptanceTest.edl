@@ -1,0 +1,98 @@
+package rmb.domain.organization {
+
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.external.CostCenterFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
+
+    test-case UC1101EmployeeProfileAcceptanceTest {
+        inject employeeService : EmployeeService
+        inject employeeDAO : EmployeeDAO
+        inject applicationService : ExpenseApplicationService
+        inject costCenterDAO : CostCenterFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
+        inject costCenterCatalog : ICostCenterCatalog
+
+        // 建档建立工号、姓名与收款账户；费用归属候选改由外部成本中心系统提供，不在档案保存（UC-11-01 主流程 1–3、REV-ORG-05）。
+        test-op createsProfileAndReadsCostCentersFromExternalCatalog() : void {
+            // 1. 管理员建档并登记收款账户
+            val employee := employeeService.createEmployee('UC1101-MAIN', '张三', '6222 0202 0000 1234', '张三')
+
+            // 2. 检查档案事实：只有工号、姓名与收款账户
+            assertEquals('UC1101-MAIN', employee.employeeId)
+            assertEquals('张三', employee.name)
+            assertTrue(employee.hasReceivingAccount)
+            assertEquals('6222 0202 0000 1234', employee.accountNo)
+            assertEquals('张三', employee.accountName)
+
+            // 3. 外部系统登记目录并授权两个归属 → 本人可选范围由目录返回
+            costCenterDAO.^create('CC-RD-PLATFORM', '研发中心-平台组')
+            assignmentDAO.grant('UC1101-MAIN', 'CC-RD-PLATFORM')
+            assignmentDAO.grant('UC1101-MAIN', 'CC-RD-BASE')
+            val candidates := costCenterCatalog.costCentersOf('UC1101-MAIN')
+            assertEquals(2, candidates.size)
+            assertTrue(candidates.exists[it.code == 'CC-RD-PLATFORM'])
+
+            // 4. 费用申请取得收款账户快照，并按编码保存费用归属与名称快照
+            val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-RD-PLATFORM')
+            assertEquals('6222 0202 0000 1234', application.currentProposal.directForm.receivingAccount.accountNo)
+            assertEquals('CC-RD-PLATFORM', application.currentProposal.costCenter)
+            assertEquals('研发中心-平台组', application.currentProposal.costCenterName)
+
+            // 5. 外部授权再增加一个归属 → 已保存单据的费用归属与名称快照不变
+            assignmentDAO.grant('UC1101-MAIN', 'CC-RD-OPS')
+            assertEquals('CC-RD-PLATFORM', application.currentProposal.costCenter)
+            assertEquals('研发中心-平台组', application.currentProposal.costCenterName)
+        }
+
+        // 工号重复（含离职）、姓名为空或户名不符时拒绝保存，既有档案不变（UC-11-01 V1–V3）。
+        test-op rejectsDuplicateBlankAndMismatchedProfile() : void {
+            // 1. 建立在职档案
+            employeeDAO.^create('UC1101-DUP', '李四')
+
+            // 2. 尝试用同一工号再次建档 → 应被拒绝
+            try {
+                employeeService.createEmployee('UC1101-DUP', '另一个李四', null, null)
+                fail('duplicate employee id must be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals('李四', employeeDAO.findByEmployeeId('UC1101-DUP').name)
+
+            // 3. 尝试建姓名为空的档案 → 应被拒绝
+            try {
+                employeeService.createEmployee('UC1101-BLANK', '  ', null, null)
+                fail('blank employee name must be rejected')
+            } catch (e : Exception) {
+            }
+            assertNull(employeeDAO.findByEmployeeId('UC1101-BLANK'))
+
+            // 4. 尝试保存与姓名不一致的收款户名 → 应被拒绝，档案无账户
+            try {
+                employeeDAO.updateReceivingAccount('UC1101-DUP', '6222-0000', '王五')
+                fail('mismatched account name must be rejected')
+            } catch (e : Exception) {
+            }
+            assertFalse(employeeDAO.findByEmployeeId('UC1101-DUP').hasReceivingAccount)
+        }
+
+        // 收款账户允许后补，后补后可供费用申请使用；工号不可通过维护改变（UC-11-01 V4、V5）。
+        test-op allowsLaterAccountCompletionAndKeepsEmployeeId() : void {
+            // 1. 只登记工号与姓名 → 建档成立但收款账户缺失
+            val employee := employeeService.createEmployee('UC1101-LATER', '王六', null, null)
+            assertFalse(employee.hasReceivingAccount)
+
+            // 2. 尝试以缺失账户创建直报 → 应被拒绝
+            try {
+                applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-RD-PLATFORM')
+                fail('missing receiving account must block direct application creation')
+            } catch (e : Exception) {
+            }
+
+            // 3. 后补账户后再次创建 → 成功，工号不变
+            val updated := employeeService.updateProfile('UC1101-LATER', '王六', '6222-0202-0000-9999', '王六')
+            assertEquals('UC1101-LATER', updated.employeeId)
+            assertTrue(updated.hasReceivingAccount)
+            val application := applicationService.createDirectApplication(updated, updated, '直报差旅', 'CC-RD-PLATFORM')
+            assertEquals('6222-0202-0000-9999', application.currentProposal.directForm.receivingAccount.accountNo)
+        }
+    }
+}

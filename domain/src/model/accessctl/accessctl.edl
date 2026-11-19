@@ -21,11 +21,13 @@ package rmb.domain.accessctl {
             state passwordChangeRequired "待首改"
             state active "正常"
             state inactive "停用"
+            state terminated "终止"
 
             signal changePassword
             signal resetPassword
             signal activate
             signal deactivate
+            signal terminate
 
             start() {
                 next state passwordChangeRequired
@@ -61,6 +63,14 @@ package rmb.domain.accessctl {
                         next state active
                     }
                     resumeState := null
+                }
+            }
+
+            // 终止是终态（REV-AC-09）：只由员工离职联动进入，清空停用前状态且无迁出
+            on passwordChangeRequired, active, inactive {
+                input terminate() {
+                    resumeState := null
+                    next state terminated
                 }
             }
         }
@@ -159,7 +169,10 @@ package rmb.domain.accessctl {
 
     criteria AccountCriteria for Account {
         accountId : String
+        // 按流程身份绑定的工号筛选（UC-12-02 流程 E 回读、UC-11-02 离职联动）
+        employeeId : String
         condition self.accountId = :accountId
+        condition self.user.employee.employeeId = :employeeId
     }
 
     // 角色列表（UC-12-01）：按码或名称包含筛选；停用角色仍可见，便于启用
@@ -272,13 +285,23 @@ package rmb.domain.accessctl {
             create Account(accountId, PasswordPolicy.hash(PasswordPolicy.randomInitialPassword()))
         }
 
+        // 一次性临时密码（UC-11-01 步骤 3、UC-12-02 流程 G）：生成随机明文、只落哈希并把账号置回待首改；
+        // 明文只经本次返回值交付，不落库、不写日志、不可重复获取（REV-ORG-04）
+        op issueOneTimeTemporaryPassword(account : Account) : String {
+            Assert(account !== null, '账号不能为空')
+            Assert(!account.isTerminated, '账号已终止，不能生成临时密码')
+            val temporaryPassword := PasswordPolicy.randomInitialPassword()
+            account.resetPassword(PasswordPolicy.hash(temporaryPassword))
+            temporaryPassword
+        }
+
         op findByAccountId(accountId : String) : Account {
             #[from Account as a where a.accountId = {accountId}].uniqueResult
         }
 
         op authenticate(accountId : String, password : String) : Account {
             val account := findByAccountId(accountId)
-            if (account === null || account.isInactive) {
+            if (account === null || account.isInactive || account.isTerminated) {
                 return null
             }
             if (!PasswordPolicy.matches(password, account.passwordHash)) {
@@ -288,25 +311,37 @@ package rmb.domain.accessctl {
         }
 
         op changePassword(account : Account, oldPassword : String, newPassword : String) : void {
+            Assert(!account.isTerminated, '账号已终止，不能改密')
             Assert(PasswordPolicy.matches(oldPassword, account.passwordHash), 'Old password does not match')
             Assert(PasswordPolicy.isStrong(newPassword), 'Password must be 8-64 chars with letters and digits')
             account.changePassword(PasswordPolicy.hash(newPassword))
         }
 
         op resetPassword(account : Account, temporaryPassword : String) : void {
+            Assert(!account.isTerminated, '账号已终止，不能重置密码')
             Assert(PasswordPolicy.isStrong(temporaryPassword), 'Password must be 8-64 chars with letters and digits')
             account.resetPassword(PasswordPolicy.hash(temporaryPassword))
         }
 
         op enable(account : Account) : void {
+            Assert(!account.isTerminated, '账号已终止，不能启用')
             if (account.isInactive) {
                 account.activate
             }
         }
 
         op disable(account : Account) : void {
-            if (!account.isInactive) {
+            // 终止为终态：停用动作不回退终止账号
+            if (!account.isInactive && !account.isTerminated) {
                 account.deactivate
+            }
+        }
+
+        // 员工离职联动（UC-11-02 步骤 2）：幂等把绑定账号推进终止终态
+        op terminate(account : Account) : void {
+            Assert(account !== null, '账号不能为空')
+            if (!account.isTerminated) {
+                account.terminate
             }
         }
 
@@ -326,10 +361,11 @@ package rmb.domain.accessctl {
             rbacService.isAllowed(account.accountId, resourceCode, actionCode)
         }
 
-        // 可选绑定流程身份（UC-12-02 流程 E）：不影响开通、登录与授权判定
+        // 可选绑定流程身份（手工开通与存量账号，UC-12-02 流程 E）：不影响开通、登录与授权判定
         op bindEmployeeUser(account : Account, employee : Employee) : void {
             Assert(account !== null, '账号不能为空')
             Assert(employee !== null, '员工档案不能为空')
+            Assert(!account.isTerminated, '账号已终止，不能绑定流程身份')
             Assert(account.user === null, '账号已绑定流程身份')
             val existingUser := employee.asUser
             if (existingUser !== null) {
@@ -337,6 +373,26 @@ package rmb.domain.accessctl {
                     '该员工的流程身份已绑定其他账号')
             }
             account.user := employee.ensureUser
+        }
+
+        // 建档联动自动绑定（REV-ORG-07）：能绑则绑；该员工已由其他账号代表时返回 false，
+        // 不抛异常，也不阻断建档与开号（UC-11-01 V8、UC-12-02 流程 G 与 V12）。
+        op tryBindEmployeeUser(account : Account, employee : Employee) : Boolean {
+            Assert(account !== null, '账号不能为空')
+            Assert(employee !== null, '员工档案不能为空')
+            Assert(!account.isTerminated, '账号已终止，不能绑定流程身份')
+            if (account.user !== null) {
+                return false
+            }
+            val existingUser := employee.asUser
+            if (existingUser !== null) {
+                val boundAccount := #[from Account as a where a.user = {existingUser}].uniqueResult
+                if (boundAccount !== null) {
+                    return false
+                }
+            }
+            account.user := employee.ensureUser
+            true
         }
     }
 }

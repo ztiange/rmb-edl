@@ -24,10 +24,9 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.fundexecution.integration.CashAdvanceFundService
-    import rmb.domain.external.EmployeeProfileFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.external.BudgetConsumptionFixtureDAO
     import rmb.domain.external.TaxVerifyFixtureDAO
     import rmb.domain.reimbursement.integration.ReimbursementService
@@ -62,10 +61,9 @@ package rmb.domain.authorder {
         inject statementImportService : BankStatementImportService
         inject confirmationService : FundConfirmationService
         inject advanceFundService : CashAdvanceFundService
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
 
         // 直报从消费和票据填报、删行换票、核减、提交、驳回重提到认账补付及结清，跨模块事实完整可追溯（UC-02-02 主流程、V1、V3、V8、V9、V10）。
@@ -355,8 +353,8 @@ package rmb.domain.authorder {
         }
 
         private op seedEmployee(employee : Employee, costCenter : String, payeeAccount : String) : void {
-            profileDAO.^create(employee.employeeId, payeeAccount, employee.name)
-            costCenterDAO.^create(employee.employeeId, costCenter)
+            employeeDAO.updateReceivingAccount(employee.employeeId, payeeAccount, employee.name)
+            assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('10000')), 10, money(new BigDecimal('100000')))
             budgetDAO.^create(costCenter, 'CNY', money(new BigDecimal('100000')))
             return

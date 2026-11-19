@@ -22,10 +22,13 @@ import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountCriteria;
 import rmb.domain.accessctl.AccountService;
 import rmb.domain.accessctl.PasswordPolicy;
+import rmb.domain.organization.Employee;
+import rmb.domain.organization.EmployeeDAO;
 
-// 账号管理（步骤 2，UC-12-02 流程 B/C/D 与 V3、V4、V7）：
-// 列表、开通、重置临时密码、停用 / 启用。临时密码由管理员输入（P2 强度校验），
+// 账号管理（步骤 2，UC-12-02 流程 B/C/D/E 与 V3、V4、V7、V10）：
+// 列表、开通、重置临时密码、停用 / 启用、绑定流程身份。临时密码由管理员输入（P2 强度校验），
 // 开通的初始密码仍由领域随机生成且不交付（P3/P4）。写操作在本事务内重新加载账号。
+// 「终止」是员工离职联动产生的终态（REV-AC-09），不设管理入口，对终止账号的管理动作一律拒绝。
 @RestController
 @RequestMapping("/api/accessctl/accounts")
 public class AccountAdminController {
@@ -38,11 +41,17 @@ public class AccountAdminController {
     public record ResetPasswordRequest(String temporaryPassword) {
     }
 
-    public record AccountDto(String accountId, String status) {
+    public record BindEmployeeRequest(String employeeId) {
+    }
+
+    public record AccountDto(String accountId, String status, String employeeId) {
     }
 
     @Autowired
     private AccountService accountService;
+
+    @Autowired
+    private EmployeeDAO employeeDAO;
 
     @Autowired
     private IObjectFactory objectFactory;
@@ -84,13 +93,42 @@ public class AccountAdminController {
         return Map.of("accountId", account.getAccountId(), "status", account.getStatus().name());
     }
 
+    // 流程 E：绑定员工流程身份（手工开通与存量账号；建档自动开通的账号已随建档绑定，REV-ORG-07）。
+    // 只影响流程参与能力，不改账号状态与授权判定（REV-AC-07）
+    @PostMapping("/{accountId}/bind-employee")
+    @RequiresPermission(resource = Permissions.ACCESSCTL, action = Permissions.BIND_IDENTITY)
+    @Transactional
+    public Map<String, Object> bindEmployee(@PathVariable String accountId,
+            @RequestBody BindEmployeeRequest req) {
+        Account account = requireAccount(accountId);
+        if (Boolean.TRUE.equals(account.isTerminated())) {
+            throw ApiRejection.badRequest("ACCOUNT_TERMINATED", "账号已终止，不能绑定流程身份");
+        }
+        String employeeId = req.employeeId() == null ? "" : req.employeeId().trim();
+        if (employeeId.isEmpty()) {
+            throw ApiRejection.badRequest("EMPLOYEE_ID_REQUIRED", "请输入工号");
+        }
+        Employee employee = employeeDAO.findByEmployeeId(employeeId);
+        if (employee == null) {
+            throw ApiRejection.notFound("EMPLOYEE_NOT_FOUND", "员工档案不存在");
+        }
+        if (Boolean.TRUE.equals(employee.isResigned())) {
+            throw ApiRejection.badRequest("EMPLOYEE_RESIGNED", "离职员工的流程身份不可再绑定");
+        }
+        accountService.bindEmployeeUser(account, employee);
+        return Map.of("ok", true, "employeeId", employeeId);
+    }
+
     @PostMapping("/{accountId}/reset-password")
     @RequiresPermission(resource = Permissions.ACCESSCTL, action = Permissions.MANAGE_ACCOUNT)
     @Transactional
     public Map<String, Object> resetPassword(@PathVariable String accountId,
             @RequestBody ResetPasswordRequest req) {
         Account account = requireAccount(accountId);
-        // 用例 B 步骤 1：停用账号须先启用
+        // 用例 B 步骤 1：停用账号须先启用；终止账号无恢复路径（V10）
+        if (Boolean.TRUE.equals(account.isTerminated())) {
+            throw ApiRejection.badRequest("ACCOUNT_TERMINATED", "账号已终止，不能重置密码");
+        }
         if (Boolean.TRUE.equals(account.isInactive())) {
             throw ApiRejection.badRequest("ACCOUNT_INACTIVE", "账号已停用，请先启用");
         }
@@ -107,6 +145,9 @@ public class AccountAdminController {
     @Transactional
     public Map<String, Object> disable(@PathVariable String accountId) {
         Account account = requireAccount(accountId);
+        if (Boolean.TRUE.equals(account.isTerminated())) {
+            throw ApiRejection.badRequest("ACCOUNT_TERMINATED", "账号已终止，不能停用");
+        }
         if (!Boolean.TRUE.equals(account.isInactive())) {
             accountService.disable(account);
         }
@@ -118,6 +159,9 @@ public class AccountAdminController {
     @Transactional
     public Map<String, Object> enable(@PathVariable String accountId) {
         Account account = requireAccount(accountId);
+        if (Boolean.TRUE.equals(account.isTerminated())) {
+            throw ApiRejection.badRequest("ACCOUNT_TERMINATED", "账号已终止，不能启用");
+        }
         if (Boolean.TRUE.equals(account.isInactive())) {
             accountService.enable(account);
         }
@@ -133,6 +177,7 @@ public class AccountAdminController {
     }
 
     private AccountDto toDto(Account account) {
-        return new AccountDto(account.getAccountId(), account.getStatus().name());
+        String employeeId = account.getUser() == null ? null : account.getUser().getEmployee().getEmployeeId();
+        return new AccountDto(account.getAccountId(), account.getStatus().name(), employeeId);
     }
 }

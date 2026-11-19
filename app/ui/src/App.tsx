@@ -5,6 +5,7 @@ import { NAV_ROUTES } from './auth/permissions';
 import BasicLayout from './layouts/BasicLayout';
 import AccountsPage from './pages/AccountsPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
+import EmployeesPage from './pages/EmployeesPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import RolesPage from './pages/RolesPage';
@@ -12,6 +13,7 @@ import RolesPage from './pages/RolesPage';
 // 路由表由 NAV_ROUTES 派生：菜单与守卫共用同一份路径与权限声明。
 const PAGES: Record<string, ReactNode> = {
   '/': <HomePage />,
+  '/organization/employees': <EmployeesPage />,
   '/accessctl/roles': <RolesPage />,
   '/accessctl/accounts': <AccountsPage />,
 };

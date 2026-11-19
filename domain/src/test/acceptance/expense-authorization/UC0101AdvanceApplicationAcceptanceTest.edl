@@ -16,11 +16,10 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundConfirmationService
-    import rmb.domain.external.EmployeeProfileFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.BudgetOccupancyFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
 
     test-case UC0101AdvanceApplicationAcceptanceTest {
         inject employeeDAO : EmployeeDAO
@@ -34,11 +33,10 @@ package rmb.domain.authorder {
         inject statementDAO : BankStatementDAO
         inject statementImportService : BankStatementImportService
         inject confirmationService : FundConfirmationService
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
         inject occupancyDAO : BudgetOccupancyFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
 
         // 员工提交备用金申请，经流程批准、出纳声明和流水匹配后成立借款及欠款（UC-01-01 主流程 1–10）。
         test-op completesApplicationApprovalAndConfirmedDisbursement() : void {
@@ -215,7 +213,7 @@ package rmb.domain.authorder {
         test-op rejectsCreationWhenReceivingAccountIsMissing() : void {
             // 1. 准备员工、额度与预算，但外部人员主数据没有收款账号和户名
             val applicant := employeeDAO.^create('UC0101-ACCOUNT', '账户申请人')
-            costCenterDAO.^create(applicant.employeeId, 'CC-UC0101A')
+            assignmentDAO.grant(applicant.employeeId, 'CC-UC0101A')
             quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-UC0101A', 'CNY', money(new BigDecimal('10000')))
 
@@ -330,8 +328,8 @@ package rmb.domain.authorder {
         }
 
         private op seedFixtures(employee : Employee, costCenter : String, accountNo : String, budgetAvailable : BigDecimal) : void {
-            profileDAO.^create(employee.employeeId, accountNo, employee.name)
-            costCenterDAO.^create(employee.employeeId, costCenter)
+            employeeDAO.updateReceivingAccount(employee.employeeId, accountNo, employee.name)
+            assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
         }

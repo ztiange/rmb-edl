@@ -29,6 +29,58 @@ package rmb.domain.accessctl {
             assertEquals(account, rbacService.findAccount(accountId))
         }
 
+        // 员工建档即联动开通账号：标识取工号、待首改，并在同一事务内绑定该员工的流程身份（REV-ORG-07），一次性临时密码只返回一次且可登录（UC-11-01 步骤 3；UC-12-02 流程 G，REV-ORG-04）。
+        test-op provisionsAccountWhenEmployeeCreated() : void {
+            // 1. 建档（收款账户与费用归属可后补，此处暂缺）
+            val employeeId := 'E-' + UUID.randomUUID.toString
+            val employee := employeeDAO.^create(employeeId, '联动开通员工')
+
+            // 2. 检查账号事实：标识等于工号、待首改、只存哈希、无角色、已绑定该员工的流程身份
+            val account := accountService.findByAccountId(employeeId)
+            assertTrue(account !== null)
+            assertTrue(account.isPasswordChangeRequired)
+            assertTrue(account.passwordHash.startsWith('pbkdf2:'))
+            assertEquals(0, accountService.getRoles(account).size)
+            assertEquals(employee, account.user.employee)
+            assertEquals(employeeId, account.user.userid)
+            assertTrue(employee.asUser !== null)
+
+            // 3. 生成一次性临时密码 → 强口令生效，账号仍待首改
+            val temporaryPassword := accountService.issueOneTimeTemporaryPassword(account)
+            assertTrue(PasswordPolicy.isStrong(temporaryPassword))
+            assertTrue(PasswordPolicy.matches(temporaryPassword, account.passwordHash))
+            assertTrue(account.isPasswordChangeRequired)
+
+            // 4. 凭该密码登录 → 认证通过（进入首改门禁）；再次获取后旧密码失效，密码不可重复获取
+            assertEquals(account, accountService.authenticate(employeeId, temporaryPassword))
+            val secondPassword := accountService.issueOneTimeTemporaryPassword(account)
+            assertFalse(secondPassword.equals(temporaryPassword))
+            assertEquals(null, accountService.authenticate(employeeId, temporaryPassword))
+            assertEquals(account, accountService.authenticate(employeeId, secondPassword))
+        }
+
+        // 工号已被既有登录账号占用 → 开号失败、建档请求被拒绝，不新增账号且既有账号不变（UC-11-01 V7、UC-12-02 V11，REV-ORG-04）。
+        // 档案回滚由调用方事务承担（REV-ORG-04 结论 4），应用层集成测试验证失败后无档案残留。
+        test-op rejectsEmployeeCreationWhenAccountIdOccupied() : void {
+            // 1. 管理员已按流程 D 用该标识手工开通账号
+            val employeeId := 'E-' + UUID.randomUUID.toString
+            val existingAccount := accountService.provisionAccount(employeeId)
+            val existingHash := existingAccount.passwordHash
+
+            // 2. 尝试以同一工号建档 → 开号被拒绝，建档请求失败
+            try {
+                employeeDAO.^create(employeeId, '占用冲突员工')
+                fail('employee creation must fail when account identifier is occupied')
+            } catch (e : Exception) {
+            }
+
+            // 3. 拒绝后检查：既有账号仍以待首改存在且凭证未被覆盖
+            val accountAfterReject := accountService.findByAccountId(employeeId)
+            assertEquals(existingAccount, accountAfterReject)
+            assertEquals(existingHash, accountAfterReject.passwordHash)
+            assertTrue(accountAfterReject.isPasswordChangeRequired)
+        }
+
         // 凭证状态机：待首改 → 正常；正常 → 待首改；管理员重置不验旧并重新进入首改门禁（UC-12-02 流程 A、B）。
         test-op enforcesFirstChangeAndAdminResetLifecycle() : void {
             // 1. 开通账号，管理员重置为已知临时密码
@@ -175,16 +227,14 @@ package rmb.domain.accessctl {
             assertTrue(accountService.isAllowed(account, resource.code, selectedAction.code))
         }
 
-        // 可选绑定流程身份：员工无 EmployeeUser 时按工号建立，绑定不影响账号状态与授权（UC-12-02 流程 E，REV-AC-07）。
-        test-op bindsEmployeeUserLazilyWithoutAffectingAuthorization() : void {
-            // 1. 开通账号、建立员工档案；绑定前账号无流程身份、员工无平台身份
-            val account := accountService.provisionAccount('local-' + UUID.randomUUID.toString)
+        // 建档自动开通即绑定流程身份，且绑定不改变账号状态与授权（UC-12-02 流程 G、REV-ORG-07、REV-AC-07）。
+        test-op autoBindsEmployeeUserWithoutAffectingAuthorization() : void {
+            // 1. 建立员工档案；系统自动开通同工号账号并绑定其流程身份
             val employee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '绑定测试员工')
-            assertEquals(null, account.user)
-            assertEquals(null, employee.asUser)
+            val account := accountService.findByAccountId(employee.employeeId)
+            assertNotNull(account)
 
-            // 2. 绑定 → 自动建立 EmployeeUser（userid 取工号），账号指向同一身份
-            accountService.bindEmployeeUser(account, employee)
+            // 2. 检查绑定事实：账号指向该员工的 EmployeeUser，userid 取工号，成对唯一
             assertNotNull(account.user)
             assertEquals(employee.employeeId, account.user.userid)
             assertEquals(employee, account.user.employee)
@@ -196,42 +246,121 @@ package rmb.domain.accessctl {
             assertEquals(0, accountService.getRoles(account).size)
         }
 
-        // 同一员工的流程身份已绑定其他账号 → 拒绝绑定，既有绑定不变（UC-12-02 V8，REV-AC-07）。
+        // 同一员工的流程身份已由建档自动账号代表 → 拒绝其他账号抢绑，既有绑定不变（UC-12-02 V8，REV-AC-07、REV-ORG-07）。
         test-op rejectsBindingWhenEmployeeUserAlreadyBound() : void {
-            // 1. 员工流程身份已绑定账号甲
+            // 1. 员工建档，其同工号账号已在建档时绑定该员工的流程身份（即为「账号甲」）
             val employee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '唯一绑定员工')
-            val accountA := accountService.provisionAccount('local-' + UUID.randomUUID.toString)
-            accountService.bindEmployeeUser(accountA, employee)
+            val accountA := accountService.findByAccountId(employee.employeeId)
+            assertEquals(employee, accountA.user.employee)
 
-            // 2. 账号乙尝试绑定同一员工 → 应被拒绝
+            // 2. 手工开通账号乙，尝试绑定同一员工 → 应被拒绝
             val accountB := accountService.provisionAccount('local-' + UUID.randomUUID.toString)
             try {
                 accountService.bindEmployeeUser(accountB, employee)
                 fail('binding an already-bound employee user should be rejected')
             } catch (e : Exception) {
-                // 3. 拒绝后检查：乙未绑定，甲的绑定不变
-                assertEquals(null, accountB.user)
-                assertEquals(employee.asUser, accountA.user)
             }
+
+            // 3. 拒绝后检查：乙仍未绑定、仍可独立使用；甲的代表关系不变
+            assertEquals(null, accountB.user)
+            assertEquals(employee.asUser, accountA.user)
+            assertEquals(employee.employeeId, employee.asUser.userid)
         }
 
-        // 账号已绑定流程身份 → 拒绝重复绑定，原绑定不变（UC-12-02 V9，REV-AC-07）。
+        // 账号已在建档时绑定流程身份 → 拒绝改绑其他员工，原绑定不变（UC-12-02 V9，REV-AC-07、REV-ORG-07）。
         test-op rejectsRebindingBoundAccount() : void {
-            // 1. 账号已绑定员工甲
+            // 1. 员工甲建档，其同工号账号已绑定员工甲
             val employeeA := employeeDAO.^create('E-' + UUID.randomUUID.toString, '员工甲')
             val employeeB := employeeDAO.^create('E-' + UUID.randomUUID.toString, '员工乙')
-            val account := accountService.provisionAccount('local-' + UUID.randomUUID.toString)
-            accountService.bindEmployeeUser(account, employeeA)
+            val account := accountService.findByAccountId(employeeA.employeeId)
+            assertEquals(employeeA, account.user.employee)
 
-            // 2. 尝试改绑员工乙 → 应被拒绝
+            // 2. 尝试把该账号改绑到员工乙 → 应被拒绝
             try {
                 accountService.bindEmployeeUser(account, employeeB)
                 fail('rebinding a bound account should be rejected')
             } catch (e : Exception) {
-                // 3. 拒绝后检查：原绑定不变，员工乙未被建立平台身份
-                assertEquals(employeeA.asUser, account.user)
-                assertEquals(null, employeeB.asUser)
             }
+
+            // 3. 拒绝后检查：原绑定不变，员工乙仍由自己的同工号账号代表
+            assertEquals(employeeA.asUser, account.user)
+            assertEquals(employeeB.employeeId, employeeB.asUser.userid)
+            assertEquals(employeeB, employeeB.asUser.employee)
+        }
+
+        // 离职联动终止账号：进入不可恢复的终态，启用 / 重置 / 绑定 / 登录 / 业务判定一律拒绝（UC-12-02 流程 F、V6、V10，REV-AC-09）。
+        test-op terminatesAccountPermanently() : void {
+            // 1. 开通、重置并完成首改，账号正常
+            val account := accountService.provisionAccount('local-' + UUID.randomUUID.toString)
+            accountService.resetPassword(account, 'temp-pass-1')
+            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+            assertTrue(account.isActive)
+
+            // 2. 终止 → 终止终态，清空停用前状态
+            accountService.terminate(account)
+            assertTrue(account.isTerminated)
+            assertFalse(account.isActive)
+            assertFalse(account.isInactive)
+            assertEquals(null, account.resumeState)
+
+            // 3. 尝试启用 → 应被拒绝，仍为终止
+            try {
+                accountService.enable(account)
+                fail('terminated account must not be enabled')
+            } catch (e : Exception) {
+            }
+            assertTrue(account.isTerminated)
+
+            // 4. 尝试重置临时密码 → 应被拒绝，凭证与状态不变
+            val hashBeforeReject := account.passwordHash
+            try {
+                accountService.resetPassword(account, 'temp-pass-2')
+                fail('terminated account must not reset password')
+            } catch (e : Exception) {
+            }
+            assertEquals(hashBeforeReject, account.passwordHash)
+            assertTrue(account.isTerminated)
+
+            // 5. 尝试绑定流程身份 → 应被拒绝，账号仍无流程身份
+            val employee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '离职员工')
+            try {
+                accountService.bindEmployeeUser(account, employee)
+                fail('terminated account must not bind employee user')
+            } catch (e : Exception) {
+            }
+            assertEquals(null, account.user)
+
+            // 6. 登录与业务动作判定即时拒绝
+            assertEquals(null, accountService.authenticate(account.accountId, 'new-pass-1'))
+            assertFalse(accountService.isAllowed(account, 'accessctl', 'manageAccount'))
+
+            // 7. 停用动作不回退终止账号
+            accountService.disable(account)
+            assertTrue(account.isTerminated)
+        }
+
+        // 已停用账号在离职时一并转为终止并清空停用前状态，此后不可启用（UC-11-02 V2、UC-12-02 V6，REV-AC-09）。
+        test-op terminatesInactiveAccountAndClearsResumeState() : void {
+            // 1. 开通后未首改即停用 → 记录待首改
+            val account := accountService.provisionAccount('local-' + UUID.randomUUID.toString)
+            accountService.disable(account)
+            assertTrue(account.isInactive)
+            assertEquals(AccountResumeState.passwordChangeRequired, account.resumeState)
+
+            // 2. 离职联动终止 → 终止终态，停用前状态清空
+            accountService.terminate(account)
+            assertTrue(account.isTerminated)
+            assertFalse(account.isInactive)
+            assertEquals(null, account.resumeState)
+
+            // 3. 尝试启用 → 应被拒绝，不恢复待首改
+            try {
+                accountService.enable(account)
+                fail('terminated account must not be restored to pending state')
+            } catch (e : Exception) {
+            }
+            assertTrue(account.isTerminated)
+            assertFalse(account.isPasswordChangeRequired)
         }
     }
 }

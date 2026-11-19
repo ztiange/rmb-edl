@@ -50,15 +50,10 @@ class SessionSystemUserServiceTest {
     // 绑定账号的会话 → 平台 User 为员工的 EmployeeUser；参与者建立前 Party 为空，建立后取得 ApprovalActor。
     @Test
     void bridgesSessionAccountToEmployeeUserAndApprovalActor() {
-        // 1. 准备：员工 + 账号 + 可选绑定（UC-12-02 流程 E）；同一事务内完成，与控制器事务边界一致
+        // 1. 准备：建档即自动开通同工号账号并绑定流程身份（UC-12-02 流程 G、REV-ORG-07）；同一事务内完成，与控制器事务边界一致
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         Employee employee = tx.execute(s -> employeeDAO.create("E-BRIDGE-1", "桥接员工"));
-        Account account = tx.execute(s -> {
-            Employee emp = employeeDAO.findByEmployeeId("E-BRIDGE-1");
-            Account a = accountService.provisionAccount("bridge-acct-1");
-            accountService.bindEmployeeUser(a, emp);
-            return a;
-        });
+        Account account = tx.execute(s -> accountService.findByAccountId("E-BRIDGE-1"));
         loginAs(account.getAccountId());
 
         // 2. 检查平台身份：userid 取工号，回指员工

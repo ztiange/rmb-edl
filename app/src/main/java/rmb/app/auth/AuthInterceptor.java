@@ -49,10 +49,11 @@ public class AuthInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        // 3. 账号有效性（停用账号即使会话未过期也拒绝）
+        // 3. 账号有效性（停用、终止账号即使会话未过期也拒绝；终止是离职产生的终态，REV-AC-09）
         Account account = accountService.findByAccountId(accountId);
-        if (account == null || Boolean.TRUE.equals(account.isInactive())) {
-            HttpJson.writeError(response, 401, "UNAUTHENTICATED", "账号不存在或已停用");
+        if (account == null || Boolean.TRUE.equals(account.isInactive())
+                || Boolean.TRUE.equals(account.isTerminated())) {
+            HttpJson.writeError(response, 401, "UNAUTHENTICATED", "账号不存在、已停用或已终止");
             return false;
         }
         request.setAttribute(REQUEST_ACCOUNT, account);

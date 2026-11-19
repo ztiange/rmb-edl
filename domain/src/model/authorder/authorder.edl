@@ -4,8 +4,8 @@ package rmb.domain.authorder {
     import rmb.domain.common.ApplicantRef
     import rmb.domain.expenseaccount.CurrentAccountTransaction
     import rmb.domain.Money
+    import rmb.domain.organization.ICostCenterCatalog
     import rmb.domain.authorder.port.BudgetPort
-    import rmb.domain.authorder.port.EmployeeProfilePort
     import rmb.domain.authorder.port.QuotaPolicyPort
     import rmb.domain.authorder.port.OutstandingLoanPort
 
@@ -43,7 +43,7 @@ package rmb.domain.authorder {
         inject quotaPort : QuotaPolicyPort
         inject outstandingPort : OutstandingLoanPort
         inject budgetPort : BudgetPort
-        inject profilePort : EmployeeProfilePort
+        inject costCenterCatalog : ICostCenterCatalog
 
         override acceptsApplication(application : ExpenseApplication) : Boolean {
             application !== null && application.category == ExpenseApplicationCategory.advance
@@ -80,8 +80,9 @@ package rmb.domain.authorder {
             val currency := amount.currency
             val costCenter := proposal.costCenter
 
-            val candidates := profilePort.costCentersOf(employeeId)
-            Assert(candidates !== null && candidates.contains(costCenter), '费用归属不在本人可选范围内，不能提交')
+            // 费用归属必须在本人可选范围内；候选范围由外部成本中心系统提供（REV-ORG-05）。
+            val candidates := costCenterCatalog.costCentersOf(employeeId)
+            Assert(candidates !== null && candidates.exists[it.code == costCenter], '费用归属不在本人可选范围内，不能提交')
             val limits := quotaPort.limitsOf(employeeId, currency)
             Assert(limits !== null, '额度规则缺失，不能提交')
             Assert(amount.amount.compareTo(limits.singleLimit) <= 0, '申请金额超过单笔额度上限')
@@ -129,7 +130,7 @@ package rmb.domain.authorder {
         }
 
         // V3：复制业务内容，新建独立方案与形式对象；旧方案及旧形式不改写。
-        op revise(purpose : String, costCenter : String, revisedForm : AdvanceApplicationForm) : void {
+        op revise(purpose : String, costCenter : String, costCenterName : String, revisedForm : AdvanceApplicationForm) : void {
             Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
             val application := this.application
@@ -140,7 +141,7 @@ package rmb.domain.authorder {
             Assert(current !== null && current.advanceForm !== null && current.advanceForm.getId() == this.getId(),
                 '只能修订当前被驳回的备用金形式')
             val proposal := application.createAndAddtoProposals(current.sequenceNo + 1, purpose, costCenter)
-            proposal.replaceContent(purpose, costCenter, revisedForm, new Date())
+            proposal.replaceContent(purpose, costCenter, costCenterName, revisedForm, new Date())
             application.replaceCurrentProposal(proposal)
         }
 
@@ -289,6 +290,8 @@ package rmb.domain.authorder {
         readonly required sequenceNo : Integer
         required purpose : String
         required costCenter : String
+        // 费用归属名称快照（REV-ORG-05）：保存时取自外部目录，编码是权威键，名称仅用于展示。
+        costCenterName : String
         // 形式子类各自作为具体关联；同一方案只能挂其中一个，类型由申请分类约束。
         part advanceForm : AdvanceApplicationForm
         part directForm : DirectApplicationForm
@@ -297,7 +300,7 @@ package rmb.domain.authorder {
         budgetOccupancyRef : String
 
         // 草稿方案可整体替换内容；形式必须与申请类别一致，并替换掉旧形式关联。
-        op replaceContent(newPurpose : String, newCostCenter : String, newForm : ApplicationForm, draftedAt : Date) : void {
+        op replaceContent(newPurpose : String, newCostCenter : String, newCostCenterName : String, newForm : ApplicationForm, draftedAt : Date) : void {
             Assert(this.isDraft, '只有草稿方案可以替换内容')
             Assert(newPurpose !== null && newPurpose.trim.length > 0, '公务事由不能为空')
             Assert(newCostCenter !== null && newCostCenter.trim.length > 0, '费用归属不能为空')
@@ -306,6 +309,7 @@ package rmb.domain.authorder {
             Assert(draftedAt !== null, '起草时间不能为空')
             this.purpose := newPurpose
             this.costCenter := newCostCenter
+            this.costCenterName := newCostCenterName
             newForm.attachTo(this)
             this.draftedAt := draftedAt
         }
@@ -370,11 +374,11 @@ package rmb.domain.authorder {
         }
 
         // V1：提交前更新当前方案；可编辑性由当前形式多态判断。
-        op editCurrentProposal(purpose : String, costCenter : String, form : ApplicationForm) : void {
+        op editCurrentProposal(purpose : String, costCenter : String, costCenterName : String, form : ApplicationForm) : void {
             Assert(this.currentProposal !== null && this.currentProposal.isDraft, '当前方案不存在或已提交')
             Assert(this.currentProposal.form().isEditable, '当前申请形式不可编辑')
             Assert(form !== null && form.acceptsApplication(this), '申请形式必须与申请类别一致')
-            this.currentProposal.replaceContent(purpose, costCenter, form, new Date())
+            this.currentProposal.replaceContent(purpose, costCenter, costCenterName, form, new Date())
         }
 
         // 提交行为由当前形式多态承接：备用金进入审批，直报直接生效。

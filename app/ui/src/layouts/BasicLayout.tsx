@@ -1,9 +1,17 @@
-import { LogoutOutlined } from '@ant-design/icons';
+import { LogoutOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
 import { Button, Dropdown, Result, Space, Spin } from 'antd';
+import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { NAV_ROUTES } from '../auth/permissions';
+
+// 菜单图标按路由声明：侧栏折叠时只显示图标，缺图标会退化成名称首字
+const MENU_ICONS: Record<string, ReactNode> = {
+  '/organization/employees': <TeamOutlined />,
+  '/accessctl/roles': <SafetyCertificateOutlined />,
+  '/accessctl/accounts': <UserOutlined />,
+};
 
 // 主布局：登录守卫 → 待首改分流 → 权限闸门。
 // 菜单由 NAV_ROUTES 按权限过滤，路由守卫用同一份声明与同一判定；
@@ -47,7 +55,7 @@ export default function BasicLayout() {
 
   const routes = NAV_ROUTES.filter(
     (route) => route.permission === null || can(route.permission),
-  ).map(({ path, name }) => ({ path, name }));
+  ).map(({ path, name }) => ({ path, name, icon: MENU_ICONS[path] }));
 
   return (
     <ProLayout

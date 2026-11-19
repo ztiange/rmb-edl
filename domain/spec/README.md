@@ -92,7 +92,7 @@
 - **用例 / 模块 / BC 是三个维度**：用例是需求原子（业务目标），模块是需求组织（内聚用例集合），BC 是模型侧一致性边界。一个用例可跨多 BC，一个 BC 可服务多用例——三者非 1:1:1。
 - 无独立用户旅程的纯模型能力（如承载往来余额的费用往来账户账本）不设 spec 模块，spec 仅做指针引用。
 - 模块骨架由 §5.1–5.2 的顶层用例框架导出（阶段2 确认）；旧库 01～09 编号仅作移植素材索引，不作为新模块编号权威。
-- **编号方案**：主用例模块 01–03 对应 UC1–UC3；支持模块自 11 起（11 暂退出本期（保留历史入口）、12 访问控制、13 资金执行、16 票据归集与准入已建；14 费控政策配置、15 查询与门户预留）。
+- **编号方案**：主用例模块 01–03 对应 UC1–UC3；支持模块自 11 起（11 组织与人员主数据：2026-11-19 恢复 UC-11-01/02，UC-11-04 仍退出，见 [REV-ORG-03](../doc/decisions/2026-11-19-restore-employee-management.md)；12 访问控制、13 资金执行、16 票据归集与准入已建；14 费控政策配置、15 查询与门户预留）。
 
 ### 5.4 变体组织原则
 
@@ -127,7 +127,7 @@
 | 阶段0 | 本 README（骨架与权威声明） | ✅ 已建 |
 | 阶段1 | [glossary.md](glossary.md) 规范化术语表 | ✅ 已建 |
 | 阶段2 | 顶层用例框架已确认（§五）；module-01 / 02 / 11 / 12 / 13 / 16 骨架已建，其余模块待落 | 🔄 进行中 |
-| 阶段3 | 逐模块用例移植（[UC-01-01～03](modules/module-01-expense-authorization/README.md)、[UC-02-01～02](modules/module-02-reimbursement/README.md)、module-11 的 UC-11-01/02/04 已退出本期、UC-12-01～03、[UC-13-01～02](modules/module-13-fund-execution/README.md)、[UC-16-01](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) 已落盘；其余待建） | 🔄 进行中 |
+| 阶段3 | 逐模块用例移植（[UC-01-01～03](modules/module-01-expense-authorization/README.md)、[UC-02-01～02](modules/module-02-reimbursement/README.md)、module-11 的 UC-11-01/02 已恢复、UC-11-04 不恢复、UC-12-01～03、[UC-13-01～02](modules/module-13-fund-execution/README.md)、[UC-16-01](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) 已落盘；其余待建） | 🔄 进行中 |
 | 阶段4 | 旅程（备用金 / 直接报销两条 E2E） | ⬜ 待建 |
 | 阶段5 | 横切（[密码策略](cross-cutting/password-policy.md)、[币种规则](cross-cutting/currency-policy.md) 已落；[流程引擎公共衔接](cross-cutting/workflow-integration.md)已建；外部集成 / 风控 / 任务管理细则 / 移动端待建） | 🔄 进行中 |
 | 阶段6 | 一致性检查（覆盖闭环 / 术语 / 权威方向 / 异常 TODO） | ⬜ 待建 |

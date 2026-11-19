@@ -21,7 +21,7 @@ import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountService;
 
-// 账号管理接口验收（UC-12-02 流程 B/C/D 与 V3、V4、V7）：
+// 账号管理接口验收（UC-12-02 流程 B/C/D 与 V3、V4、V7、V10）：
 // 经真实拦截器与权限门禁走 MockMvc，验证开通、重置、停用/启用的可观察结果。
 // 内存库必须 DB_CLOSE_DELAY=-1（DriverManagerDataSource 每次连接开关库，
 // 否则建表连接关闭即销毁，upgrade 查不到记账表）。
@@ -217,6 +217,61 @@ class AccountAdminControllerTest {
         mockMvc.perform(get("/api/accessctl/accounts"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+    }
+
+    // 终止账号是终态（REV-AC-09）：列表回显终止，启用 / 重置 / 停用 / 绑定一律拒绝，登录即时拒绝。
+    @Test
+    void terminatedAccountRejectsAllManagementActions() throws Exception {
+            // 1. 准备：管理员会话与正常账号；员工离职联动把账号终止（无管理入口）
+            MockHttpSession adminSession = sessionOf(newActiveAdmin("step2-admin-e"));
+            Account account = newActiveAccount("step2-staff-e");
+            accountService.terminate(account);
+
+            // 2. 列表回显终止状态
+            mockMvc.perform(get("/api/accessctl/accounts")
+                            .param("accountId", "step2-staff-e")
+                            .session(adminSession))
+                            .andExpect(status().isOk())
+                            .andExpect(jsonPath("$.items[0].status").value("terminated"));
+
+            // 3. 尝试启用 → 应被拒绝，仍为终止（V10）
+            mockMvc.perform(post("/api/accessctl/accounts/step2-staff-e/enable")
+                            .session(adminSession)
+                            .header(CSRF_HEADER, "XMLHttpRequest"))
+                            .andExpect(status().isBadRequest())
+                            .andExpect(jsonPath("$.code").value("ACCOUNT_TERMINATED"));
+
+            // 4. 尝试重置临时密码 → 应被拒绝
+            mockMvc.perform(post("/api/accessctl/accounts/step2-staff-e/reset-password")
+                            .session(adminSession)
+                            .header(CSRF_HEADER, "XMLHttpRequest")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"temporaryPassword\":\"" + TEMP_PASSWORD + "\"}"))
+                            .andExpect(status().isBadRequest())
+                            .andExpect(jsonPath("$.code").value("ACCOUNT_TERMINATED"));
+
+            // 5. 尝试停用与绑定流程身份 → 应被拒绝，状态与绑定不变
+            mockMvc.perform(post("/api/accessctl/accounts/step2-staff-e/disable")
+                            .session(adminSession)
+                            .header(CSRF_HEADER, "XMLHttpRequest"))
+                            .andExpect(status().isBadRequest())
+                            .andExpect(jsonPath("$.code").value("ACCOUNT_TERMINATED"));
+            mockMvc.perform(post("/api/accessctl/accounts/step2-staff-e/bind-employee")
+                            .session(adminSession)
+                            .header(CSRF_HEADER, "XMLHttpRequest")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"employeeId\":\"E-ANY\"}"))
+                            .andExpect(status().isBadRequest())
+                            .andExpect(jsonPath("$.code").value("ACCOUNT_TERMINATED"));
+            org.junit.jupiter.api.Assertions.assertTrue(
+                            Boolean.TRUE.equals(accountService.findByAccountId("step2-staff-e").isTerminated()));
+
+            // 6. 原密码登录即时拒绝
+            mockMvc.perform(post("/api/auth/login")
+                            .header(CSRF_HEADER, "XMLHttpRequest")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(loginBody("step2-staff-e", FINAL_PASSWORD)))
+                            .andExpect(status().isUnauthorized());
     }
 
     // 建一个已完成首改并绑定权限管理员角色的账号（isAllowed 只对正常账号放行）

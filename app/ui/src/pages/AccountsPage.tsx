@@ -15,13 +15,16 @@ const STATUS_TAGS: Record<AccountStatus, { color: string; text: string }> = {
   passwordChangeRequired: { color: 'orange', text: '待首改' },
   active: { color: 'green', text: '正常' },
   inactive: { color: 'default', text: '停用' },
+  terminated: { color: 'default', text: '终止' },
 };
 
 function errorText(error: unknown): string {
   return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
 }
 
-// 账号管理（UC-12-02 流程 B/C/D）：列表、开通、重置临时密码、停用与启用。
+// 账号管理（UC-12-02 流程 B/C/D/E）：列表、开通、重置临时密码、停用与启用、绑定流程身份。
+// 流程 E 只面向手工开通与存量账号（建档自动开通的账号已随建档绑定，REV-ORG-07）。
+// 终止是员工离职产生的终态（REV-AC-09），页面对终止账号只读展示。
 // 页面入口由 RequirePermission 守卫拦截；页面内动作以 Access 声明权限点，
 // 为后续更细粒度授权预留接入点。
 export default function AccountsPage() {
@@ -31,8 +34,10 @@ export default function AccountsPage() {
   const [keyword, setKeyword] = useState('');
   const [provisionOpen, setProvisionOpen] = useState(false);
   const [resetTarget, setResetTarget] = useState<AccountItem | null>(null);
+  const [bindTarget, setBindTarget] = useState<AccountItem | null>(null);
   const [provisionForm] = Form.useForm<{ accountId: string }>();
   const [resetForm] = Form.useForm<{ temporaryPassword: string; confirm: string }>();
+  const [bindForm] = Form.useForm<{ employeeId: string }>();
 
   const accountsQuery = useQuery({
     queryKey: ['accounts', page, size, keyword],
@@ -86,6 +91,19 @@ export default function AccountsPage() {
     onError: (error) => message.error(errorText(error)),
   });
 
+  // 流程 E：绑定员工流程身份（手工开通与存量账号）。只影响流程参与，不改账号状态与授权（REV-AC-07、REV-ORG-07）
+  const bindMutation = useMutation({
+    mutationFn: ({ accountId, employeeId }: { accountId: string; employeeId: string }) =>
+      accountsApi.bindEmployee(accountId, employeeId),
+    onSuccess: async (_data, vars) => {
+      setBindTarget(null);
+      bindForm.resetFields();
+      await invalidate();
+      message.success(`已绑定流程身份 ${vars.employeeId}`);
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
   const submitProvision = async () => {
     const values = await provisionForm.validateFields();
     provisionMutation.mutate(values.accountId.trim());
@@ -97,6 +115,14 @@ export default function AccountsPage() {
     }
     const values = await resetForm.validateFields();
     resetMutation.mutate({ accountId: resetTarget.accountId, password: values.temporaryPassword });
+  };
+
+  const submitBind = async () => {
+    if (!bindTarget) {
+      return;
+    }
+    const values = await bindForm.validateFields();
+    bindMutation.mutate({ accountId: bindTarget.accountId, employeeId: values.employeeId.trim() });
   };
 
   return (
@@ -172,37 +198,57 @@ export default function AccountsPage() {
               ),
             },
             {
+              title: '流程身份',
+              dataIndex: 'employeeId',
+              width: 120,
+              render: (employeeId: string | null) => employeeId ?? <Tag>未绑定</Tag>,
+            },
+            {
               title: '操作',
-              width: 220,
-              render: (_value, record) => (
-                <Space size={16}>
-                  {/* 流程 B 步骤 1：停用账号须先启用，不提供注定被拒的操作入口 */}
-                  {record.status !== 'inactive' && (
-                    <a
-                      onClick={() => {
-                        resetForm.resetFields();
-                        setResetTarget(record);
-                      }}
-                    >
-                      重置临时密码
-                    </a>
-                  )}
-                  {record.status === 'inactive' ? (
-                    <a onClick={() => statusMutation.mutate({ accountId: record.accountId, action: 'enable' })}>
-                      启用
-                    </a>
-                  ) : (
-                    <Popconfirm
-                      title="停用后该账号立即失去访问能力"
-                      okText="停用"
-                      okButtonProps={{ danger: true }}
-                      onConfirm={() => statusMutation.mutate({ accountId: record.accountId, action: 'disable' })}
-                    >
-                      <a>停用</a>
-                    </Popconfirm>
-                  )}
-                </Space>
-              ),
+              width: 300,
+              render: (_value, record) =>
+                // 终止是终态（REV-AC-09）：无管理入口，只读展示，不给注定被拒的按钮
+                record.status === 'terminated' ? (
+                  <span>已终止</span>
+                ) : (
+                  <Space size={16}>
+                    {/* 流程 B 步骤 1：停用账号须先启用，不提供注定被拒的操作入口 */}
+                    {record.status !== 'inactive' && (
+                      <a
+                        onClick={() => {
+                          resetForm.resetFields();
+                          setResetTarget(record);
+                        }}
+                      >
+                        重置临时密码
+                      </a>
+                    )}
+                    {record.status !== 'inactive' && !record.employeeId && (
+                      <a
+                        onClick={() => {
+                          bindForm.resetFields();
+                          setBindTarget(record);
+                        }}
+                      >
+                        绑定流程身份
+                      </a>
+                    )}
+                    {record.status === 'inactive' ? (
+                      <a onClick={() => statusMutation.mutate({ accountId: record.accountId, action: 'enable' })}>
+                        启用
+                      </a>
+                    ) : (
+                      <Popconfirm
+                        title="停用后该账号立即失去访问能力"
+                        okText="停用"
+                        okButtonProps={{ danger: true }}
+                        onConfirm={() => statusMutation.mutate({ accountId: record.accountId, action: 'disable' })}
+                      >
+                        <a>停用</a>
+                      </Popconfirm>
+                    )}
+                  </Space>
+                ),
             },
           ]}
         />
@@ -271,6 +317,30 @@ export default function AccountsPage() {
             ]}
           >
             <Input.Password />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Modal
+        title={bindTarget ? `为 ${bindTarget.accountId} 绑定流程身份` : '绑定流程身份'}
+        open={bindTarget !== null}
+        okText="绑定"
+        confirmLoading={bindMutation.isPending}
+        destroyOnHidden
+        onOk={submitBind}
+        onCancel={() => {
+          setBindTarget(null);
+          bindForm.resetFields();
+        }}
+      >
+        <Form form={bindForm} layout="vertical" preserve={false}>
+          <Form.Item
+            name="employeeId"
+            label="工号"
+            extra="一个员工只能绑定一个账号；员工建档自动开通的账号已绑定，无需在此操作；离职员工的流程身份不可再绑定"
+            rules={[{ required: true, message: '请输入工号' }]}
+          >
+            <Input autoFocus maxLength={64} />
           </Form.Item>
         </Form>
       </Modal>

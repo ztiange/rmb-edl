@@ -8,6 +8,8 @@ export interface Permission {
 export const PERM = {
   manageAccount: { resource: 'accessctl', action: 'manageAccount' },
   configureAccess: { resource: 'accessctl', action: 'configure' },
+  bindIdentity: { resource: 'accessctl', action: 'bindIdentity' },
+  manageEmployee: { resource: 'organization', action: 'manageEmployee' },
 } as const satisfies Record<string, Permission>;
 
 // 与后端 RbacService.isAllowed(resource, action) 的入参一致，权限码只在前端拼接。
@@ -24,6 +26,7 @@ export interface NavRoute {
 
 export const NAV_ROUTES: readonly NavRoute[] = [
   { path: '/', name: '首页', permission: null },
+  { path: '/organization/employees', name: '员工管理', permission: PERM.manageEmployee },
   { path: '/accessctl/roles', name: '角色与授权', permission: PERM.configureAccess },
   { path: '/accessctl/accounts', name: '账号管理', permission: PERM.manageAccount },
 ];

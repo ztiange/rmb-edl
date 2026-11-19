@@ -11,25 +11,17 @@ package rmb.domain.external {
     import rmb.domain.authorder.port.BudgetPort
     import rmb.domain.authorder.port.OutstandingLoanPort
     import rmb.domain.authorder.port.OutstandingUsage
+    import rmb.domain.organization.CostCenter
+    import rmb.domain.organization.ICostCenterCatalog
     import rmb.domain.evidence.port.TaxVerifyPort
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
+    import rmb.domain.organization.EmployeeDAO
     import static com.uniquesoft.uidl.validation.Validates.*
 
-    // 外部系统桩：组织主数据、费控政策、预算系统本期都以端口接入，桩只是端口的一个实现。
+    // 外部系统桩：费控政策、预算系统本期以端口接入，桩只是端口的一个实现。
     // 桩数据落在实体里（service 是无状态单例），测试通过 DAO 播种后即可验证门禁与失败分支。
     // 正式集成时替换实现，本文件的实体与 DAO 随之退役。
-
-    entity EmployeeProfileFixture {
-        readonly required employeeId : String
-        readonly required accountNo : String
-        readonly required accountName : String
-    }
-
-    // 本人可选的费用归属候选：一个工号多行，员工在申请材料中选定其一。
-    entity EmployeeCostCenterFixture {
-        readonly required employeeId : String
-        readonly required costCenter : String
-    }
+    // 人员资料（收款账户、费用归属）自 REV-ORG-03 起由员工档案提供，不再设外部夹具。
 
     entity QuotaRuleFixture {
         readonly required employeeId : String
@@ -62,39 +54,22 @@ package rmb.domain.external {
         readonly required amount : Money
     }
 
+    // 成本中心目录桩（REV-ORG-05）：编码与名称代表外部系统的只读目录。
+    entity CostCenterFixture {
+        readonly required code : String
+        readonly required name : String
+    }
+
+    // 员工可选归属桩（REV-ORG-05）：代表外部系统中“某员工可选哪些成本中心”的授权关系。
+    entity EmployeeCostCenterAssignmentFixture {
+        readonly required employeeId : String
+        readonly required costCenterCode : String
+    }
+
     // 税务验真桩夹具：按发票号码预置查验结论，测试据此播种通过/失败分支。
     entity TaxVerifyFixture {
         readonly required invoiceNo : String
         required valid : Boolean
-    }
-
-    entity-dao EmployeeProfileFixtureDAO for EmployeeProfileFixture {
-        op ^create(employeeId : String, accountNo : String, accountName : String) : EmployeeProfileFixture {
-            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
-            Assert(accountNo !== null && accountNo.trim.length > 0, '收款账号不能为空')
-            Assert(accountName !== null && accountName.trim.length > 0, '收款户名不能为空')
-            create EmployeeProfileFixture(employeeId, accountNo, accountName)
-        }
-
-        op findByEmployeeId(employeeId : String) : EmployeeProfileFixture {
-            #[from EmployeeProfileFixture as p where p.employeeId = {employeeId}].uniqueResult
-        }
-    }
-
-    entity-dao EmployeeCostCenterFixtureDAO for EmployeeCostCenterFixture {
-        op ^create(employeeId : String, costCenter : String) : EmployeeCostCenterFixture {
-            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
-            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
-            create EmployeeCostCenterFixture(employeeId, costCenter)
-        }
-
-        op costCentersOf(employeeId : String) : Collection<String> {
-            val result = new java.util.ArrayList<String>()
-            for (c : #[from EmployeeCostCenterFixture as c where c.employeeId = {employeeId}].list) {
-                result.add(c.costCenter)
-            }
-            result
-        }
     }
 
     entity-dao QuotaRuleFixtureDAO for QuotaRuleFixture {
@@ -149,6 +124,44 @@ package rmb.domain.external {
         }
     }
 
+    entity-dao CostCenterFixtureDAO for CostCenterFixture {
+        op ^create(code : String, name : String) : CostCenterFixture {
+            Assert(code !== null && code.trim.length > 0, '成本中心编码不能为空')
+            Assert(name !== null && name.trim.length > 0, '成本中心名称不能为空')
+            Assert(findByCode(code) === null, '成本中心编码已存在')
+            create CostCenterFixture(code, name)
+        }
+
+        op findByCode(code : String) : CostCenterFixture {
+            #[from CostCenterFixture as c where c.code = {code}].uniqueResult
+        }
+    }
+
+    entity-dao EmployeeCostCenterAssignmentFixtureDAO for EmployeeCostCenterAssignmentFixture {
+        inject costCenterDAO : CostCenterFixtureDAO
+
+        // 授权员工使用某个成本中心；目录项缺失时按编码补登名称，便于测试只关心编码。
+        op grant(employeeId : String, costCenterCode : String) : void {
+            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
+            Assert(costCenterCode !== null && costCenterCode.trim.length > 0, '成本中心编码不能为空')
+            if (costCenterDAO.findByCode(costCenterCode) === null) {
+                costCenterDAO.^create(costCenterCode, costCenterCode)
+            }
+            if (findAssignment(employeeId, costCenterCode) === null) {
+                create EmployeeCostCenterAssignmentFixture(employeeId, costCenterCode)
+            }
+        }
+
+        op findAssignment(employeeId : String, costCenterCode : String) : EmployeeCostCenterAssignmentFixture {
+            #[from EmployeeCostCenterAssignmentFixture as a
+                where a.employeeId = {employeeId} and a.costCenterCode = {costCenterCode}].uniqueResult
+        }
+
+        op assignmentsOf(employeeId : String) : Iterable<EmployeeCostCenterAssignmentFixture> {
+            #[from EmployeeCostCenterAssignmentFixture as a where a.employeeId = {employeeId}].list
+        }
+    }
+
     entity-dao TaxVerifyFixtureDAO for TaxVerifyFixture {
         op ^create(invoiceNo : String, valid : Boolean) : TaxVerifyFixture {
             Assert(invoiceNo !== null && invoiceNo.trim.length > 0, '发票号码不能为空')
@@ -161,20 +174,53 @@ package rmb.domain.external {
         }
     }
 
+    // 人员资料端口实现（REV-ORG-03）：收款账户自员工档案读取，
+    // 取不到时返回 null，由费用申请用例决定阻断口径。
+    // 费用归属候选已改由外部成本中心系统提供（REV-ORG-05），不在本端口。
     service StubEmployeeProfile implements EmployeeProfilePort {
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
-
-        op costCentersOf(employeeId : String) : Collection<String> {
-            costCenterDAO.costCentersOf(employeeId)
-        }
+        inject employeeDAO : EmployeeDAO
 
         op receivingAccountOf(employeeId : String) : EmployeeReceivingAccount {
-            val fixture := profileDAO.findByEmployeeId(employeeId)
-            if (fixture === null) {
+            val employee := employeeDAO.findByEmployeeId(employeeId)
+            if (employee === null || !employee.hasReceivingAccount) {
                 return null
             }
-            new EmployeeReceivingAccount(fixture.accountNo, fixture.accountName)
+            new EmployeeReceivingAccount(employee.accountNo, employee.accountName)
+        }
+    }
+
+    // 外部成本中心系统桩（REV-ORG-05）：目录与员工可选关系都按夹具预置，正式接入时整体替换。
+    service StubCostCenterCatalog implements ICostCenterCatalog {
+        inject costCenterDAO : CostCenterFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
+
+        op costCentersOf(employeeId : String) : Collection<CostCenter> {
+            val result = new java.util.ArrayList<CostCenter>()
+            if (employeeId === null || employeeId.trim.length == 0) return result
+            for (assignment : assignmentDAO.assignmentsOf(employeeId)) {
+                val fixture := costCenterDAO.findByCode(assignment.costCenterCode)
+                if (fixture !== null) {
+                    val value := new CostCenter
+                    value.code := fixture.code
+                    value.name := fixture.name
+                    result.add(value)
+                }
+            }
+            result
+        }
+
+        op findByCode(code : String) : CostCenter {
+            val fixture := costCenterDAO.findByCode(code)
+            if (fixture === null) return null
+            val value := new CostCenter
+            value.code := fixture.code
+            value.name := fixture.name
+            value
+        }
+
+        // EDL interface 生成的代理入口对远程系统无意义；外部端口不参与 GWT 代理。
+        op toProxy() : Object {
+            null
         }
     }
 

@@ -46,6 +46,7 @@ class AppPermissionCatalogTest {
         assertNotNull(rbacService.findAction(Permissions.ACCESSCTL, Permissions.CONFIGURE));
         assertNotNull(rbacService.findAction(Permissions.ACCESSCTL, Permissions.MANAGE_ACCOUNT));
         assertNotNull(rbacService.findAction(Permissions.ACCESSCTL, Permissions.BIND_IDENTITY));
+        assertNotNull(rbacService.findAction(Permissions.ORGANIZATION, Permissions.MANAGE_EMPLOYEE));
 
         // 2. 动作码与库内码完全一致
         assertEquals(Permissions.CONFIGURE,
@@ -66,6 +67,8 @@ class AppPermissionCatalogTest {
         assertTrue(Boolean.TRUE.equals(catalogService.bootstrapAdmin(adminId)));
         assertTrue(Boolean.TRUE.equals(
                 accountService.isAllowed(admin, Permissions.ACCESSCTL, Permissions.CONFIGURE)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(admin, Permissions.ACCESSCTL, Permissions.BIND_IDENTITY)));
 
         // 3. 重复绑定不产生第二条角色分配
         assertTrue(Boolean.TRUE.equals(catalogService.bootstrapAdmin(adminId)));
@@ -78,6 +81,26 @@ class AppPermissionCatalogTest {
         assertFalse(Boolean.TRUE.equals(
                 accountService.isAllowed(staff, Permissions.ACCESSCTL, Permissions.CONFIGURE)));
         assertEquals(0, countRoles("catalog-staff-test"));
+    }
+
+    @Test
+    void organizationAdminRoleCoversEmployeeManagementOnly() {
+        // 1. 准备：一个正常账号
+        String accountId = "catalog-org-admin-test";
+        Account account = accountService.provisionAccount(accountId);
+        accountService.resetPassword(account, "TempPass#123");
+        accountService.changePassword(account, "TempPass#123", "AdminPass#123");
+
+        // 2. 绑定组织管理员角色 → 获得员工档案管理能力（REV-ORG-03）
+        assertTrue(Boolean.TRUE.equals(catalogService.bootstrapOrganizationAdmin(accountId)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(account, Permissions.ORGANIZATION, Permissions.MANAGE_EMPLOYEE)));
+
+        // 3. 不连带获得访问控制或账号管理能力（职责不混装）
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(account, Permissions.ACCESSCTL, Permissions.CONFIGURE)));
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(account, Permissions.ACCESSCTL, Permissions.MANAGE_ACCOUNT)));
     }
 
     private long countRoles(String accountId) {

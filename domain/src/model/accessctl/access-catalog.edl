@@ -30,7 +30,35 @@ package rmb.domain.accessctl {
             if (manageAccountAction !== null) {
                 rbacService.grantPermission(role, manageAccountAction)
             }
+            // 流程身份绑定归访问控制（UC-12-02 流程 E）；旧库由 V_0_2 升级补授
+            val bindIdentityAction := rbacService.findAction('accessctl', 'bindIdentity')
+            if (bindIdentityAction !== null) {
+                rbacService.grantPermission(role, bindIdentityAction)
+            }
             role
+        }
+
+        // 幂等建立「组织管理员」角色并授予员工档案管理能力（REV-ORG-03）。
+        op ensureOrganizationAdminRole() : Role {
+            val existingRole := rbacService.findRole('organization-admin')
+            val role := if (existingRole !== null) existingRole
+                else rbacService.createRole('organization-admin', '组织管理员')
+            val manageEmployeeAction := rbacService.findAction('organization', 'manageEmployee')
+            if (manageEmployeeAction !== null) {
+                rbacService.grantPermission(role, manageEmployeeAction)
+            }
+            role
+        }
+
+        // 把组织管理员角色绑定到指定账号；账号尚不存在时不做任何事（REV-ORG-03）。
+        op bootstrapOrganizationAdmin(accountId : String) : Boolean {
+            val account := rbacService.findAccount(accountId)
+            if (account === null) {
+                return false
+            }
+            val role := ensureOrganizationAdminRole()
+            rbacService.assignRole(account, role)
+            true
         }
 
         // 把权限管理员角色绑定到指定账号；账号尚不存在时不做任何事。
@@ -62,6 +90,25 @@ package rmb.domain.accessctl {
         }
 
         update seedPermissionAdminRole {
+            catalog.ensurePermissionAdminRole()
+        }
+    }
+
+    // 组织与员工权限点（REV-ORG-03）：单独升级，已升级到 V_0_1 的库可补跑。
+    upgrade SeedOrganizationCatalog from V_0_1 to V_0_2 {
+
+        inject catalog : AccessCatalogService
+
+        update registerOrganizationCatalog {
+            catalog.ensureAction('organization', '组织与员工', 'manageEmployee', '管理员工档案')
+        }
+
+        update seedOrganizationAdminRole {
+            catalog.ensureOrganizationAdminRole()
+        }
+
+        // 补授权限管理员的流程身份绑定能力（UC-12-02 流程 E）：重复执行幂等
+        update extendPermissionAdminWithIdentityBinding {
             catalog.ensurePermissionAdminRole()
         }
     }

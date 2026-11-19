@@ -1,10 +1,12 @@
 import { api } from './client';
 
-export type AccountStatus = 'passwordChangeRequired' | 'active' | 'inactive';
+// 终止为终态（REV-AC-09）：只由员工离职联动进入，页面不提供任何管理入口
+export type AccountStatus = 'passwordChangeRequired' | 'active' | 'inactive' | 'terminated';
 
 export interface AccountItem {
   accountId: string;
   status: AccountStatus;
+  employeeId: string | null;
 }
 
 export interface AccountPage {
@@ -42,6 +44,12 @@ export const accountsApi = {
   enable: (accountId: string) =>
     api.post<{ ok: boolean; status: AccountStatus }>(
       `/api/accessctl/accounts/${encodeURIComponent(accountId)}/enable`,
+    ),
+  // 流程 E：绑定员工流程身份，不改账号状态与授权判定（REV-AC-07）
+  bindEmployee: (accountId: string, employeeId: string) =>
+    api.post<{ ok: boolean; employeeId: string }>(
+      `/api/accessctl/accounts/${encodeURIComponent(accountId)}/bind-employee`,
+      { employeeId },
     ),
 };
 

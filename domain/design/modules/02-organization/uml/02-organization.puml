@@ -1,0 +1,44 @@
+@startuml
+!include style.puml
+title 02 · 组织与员工 — 员工档案、收款账户与外部成本中心
+allowmixing
+
+package "组织与员工" as Organization {
+  class "员工" as Employee {
+    工号 : 文本 {全局唯一，创建后不可修改}
+    姓名 : 文本
+    状态 : 在职 / 离职
+    -- 收款账户（值对象） --
+    收款账号 : 文本 [0..1]
+    收款户名 : 文本 [0..1] {须等于姓名}
+  }
+
+  class "员工平台身份" as EmployeeUser {
+    平台用户标识 : 文本 {全局唯一}
+  }
+}
+
+package "外部成本中心系统" as ExternalCostCenter {
+  interface "成本中心目录" as CostCenterCatalog <<契约>> {
+    查询员工可选成本中心(工号)
+    按编码查询成本中心(编码)
+  }
+
+  class "成本中心" as CostCenter <<值对象>> {
+    编码 : 文本 {跨系统稳定标识}
+    名称 : 文本 {仅用于展示}
+  }
+}
+
+class "登录账号" as Account <<引用>> {
+  账号标识 : 文本 {员工建档路径等于工号}
+  状态 : 待首改 / 正常 / 停用 / 终止
+}
+
+CostCenterCatalog ..> CostCenter : 返回
+Employee ..> CostCenterCatalog : 查询可选范围
+
+Account "0..1" -- "0..1" EmployeeUser : 可选绑定
+Employee "1" -- "0..1" EmployeeUser : 流程身份
+
+@enduml

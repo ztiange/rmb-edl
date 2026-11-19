@@ -1,6 +1,6 @@
 # 流程引擎公共衔接说明
 
-> 现行依据：[REV-ORG-01D](../../doc/decisions/2026-11-15-workflow-owned-assignee-query.md)。module-11 暂退出本期，各业务流程提供自己的责任人查询接口。
+> 现行依据：[REV-ORG-01D](../../doc/decisions/2026-11-15-workflow-owned-assignee-query.md) 与 [REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md)。员工建档与离职联动已恢复（UC-11-01/02），但 UC-11-04 责任人与职责查询仍不恢复：各业务流程提供自己的责任人查询接口。
 > 本文是查询约定的唯一正文；流程和职责清单见[流程与责任人索引](process-responsibilities.md)。
 
 ## 1. 职责划分
@@ -33,7 +33,7 @@
 
 ## 4. 本期范围与后续事项
 
-本期保留 RBAC 及其现有账号、凭证和登录支持，暂不建设员工管理、组织树、入离职和员工状态到账号的联动。人员如何按部门、成本中心等客户规则选出，不在本轮展开；已有费用和预算约束不因此删除。
+本期保留 RBAC 及其现有账号、凭证和登录支持；员工建档（含自动开通登录账号）、档案维护与离职终止绑定账号已按 [REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md) 恢复，并按 [REV-ORG-04](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md) 改为建档联动自动开通，现行范围见 [UC-11-01](../../modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md) 与 [UC-11-02](../../modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md)。组织树、汇报关系与按部门 / 成本中心选人的客户规则不在本轮展开，责任人查询仍由各业务流程提供；已有费用和预算约束不因此删除。
 
 - [ ] 外部查询来源不可用时的异常与重试约定，按实际接入需要另行评审；不预设默认责任人或降级放行。
 - [ ] 各流程后续设计、模型和验收须验证其查询入口、唯一结果及 WF-R3～WF-R6 的可观察行为；本文尚不是实现或验收通过声明。

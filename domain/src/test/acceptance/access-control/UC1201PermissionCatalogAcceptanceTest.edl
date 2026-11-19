@@ -21,15 +21,16 @@ package rmb.domain.accessctl {
             assertEquals(1, rbacService.findResource(resourceCode).actions.size)
             assertEquals('configure', rbacService.findResource(resourceCode).actions.get(0).code)
 
-            // 3. 权限管理员角色登记两次：角色可定位且只有两项授权，不重复累积
+            // 3. 权限管理员角色登记两次：角色可定位且只有三项授权（目录、账号、流程身份绑定），不重复累积
             catalogService.ensureAction('accessctl', '访问控制', 'configure', '配置角色与授权')
             catalogService.ensureAction('accessctl', '访问控制', 'manageAccount', '管理账号')
+            catalogService.ensureAction('accessctl', '访问控制', 'bindIdentity', '绑定流程身份')
             val role := catalogService.ensurePermissionAdminRole()
             val roleAgain := catalogService.ensurePermissionAdminRole()
             assertEquals('permission-admin', role.code)
             assertEquals('permission-admin', roleAgain.code)
             assertTrue(rbacService.findRole('permission-admin') !== null)
-            assertEquals(2, rbacService.getCapabilitiesForRole('permission-admin').size)
+            assertEquals(3, rbacService.getCapabilitiesForRole('permission-admin').size)
         }
 
         // 只有绑定权限管理员角色的账号获得受保护能力，其他账号与不存在的账号均不获得（UC-12-01 §7 判定条件）。

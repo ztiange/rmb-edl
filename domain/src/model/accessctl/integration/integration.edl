@@ -1,0 +1,25 @@
+package rmb.domain.accessctl.integration {
+
+    import rmb.domain.accessctl.AccountService
+    import rmb.domain.organization.Employee
+
+    // 员工建档联动开通账号（UC-11-01 步骤 3、UC-12-02 流程 G；REV-ORG-04）。
+    // 监听员工创建完成事件，在触发方同一事务内以工号为标识开通待首改账号；
+    // 工号已被既有账号占用时向触发方抛出，建档整体回滚（UC-11-01 V7）。
+    // 开通后同事务绑定该员工的流程身份（REV-ORG-07）：该员工已由其他账号代表时
+    // 跳过绑定、建档照常，绑定结果由应用层按账号状态判定并提示（UC-11-01 V8）。
+    // 一次性临时密码不在此生成：监听器无法把明文交回调用方，由应用层随后调用
+    // AccountService.issueOneTimeTemporaryPassword 交付（UC-12-02 流程 G 步骤 4）。
+    entity-events-listener EmployeeAccountProvisioningEvents for Employee {
+        inject accountService : AccountService
+
+        on entityStarted() {
+            val employee := ^entity
+            val account := accountService.provisionAccount(employee.employeeId)
+            accountService.tryBindEmployeeUser(account, employee)
+        }
+
+        // 生成的事件接口要求每个状态机信号都有实现；离职终止仍由应用层按 UC-11-02 编排。
+        on resign() {}
+    }
+}

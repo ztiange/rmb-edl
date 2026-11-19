@@ -26,10 +26,9 @@ package rmb.domain.authorder {
     import rmb.domain.reimbursement.RecognitionTransaction
     import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
-    import rmb.domain.external.EmployeeProfileFixtureDAO
-    import rmb.domain.external.EmployeeCostCenterFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.external.TaxVerifyFixtureDAO
 
     test-case UC0103AdvanceSettlementAcceptanceTest {
@@ -47,10 +46,9 @@ package rmb.domain.authorder {
         inject refundFundService : CashAdvanceFundService
         inject refundDAO : RefundTransactionDAO
         inject supplementDAO : SupplementTransactionDAO
-        inject profileDAO : EmployeeProfileFixtureDAO
-        inject costCenterDAO : EmployeeCostCenterFixtureDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject entryDAO : ExpenseEntryDAO
         inject invoiceDAO : InvoiceDAO
         inject admissionService : InvoiceAdmissionService
@@ -65,8 +63,8 @@ package rmb.domain.authorder {
             // 1. 准备申请人、审批人与可放款、可退款的账户主数据
             val applicant := employeeDAO.^create('UC0103-MAIN', '结清申请人')
             val approver := employeeDAO.^create('UC0103-APPROVER', '结清审批人')
-            profileDAO.^create(applicant.employeeId, '6222-UC0103', applicant.name)
-            costCenterDAO.^create(applicant.employeeId, 'CC-UC0103')
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-UC0103', applicant.name)
+            assignmentDAO.grant(applicant.employeeId, 'CC-UC0103')
             quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-UC0103', 'CNY', money(new BigDecimal('10000')))
             approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
@@ -113,8 +111,8 @@ package rmb.domain.authorder {
             // 1. 完成 1000 元备用金申请、审批、放款声明与匹配 → 往来账户余额 1000
             val applicant := employeeDAO.^create('UC0103-SUPPLEMENT', '补付申请人')
             val approver := employeeDAO.^create('UC0103-SUPPLEMENT-A', '补付审批人')
-            profileDAO.^create(applicant.employeeId, '6222-UC0103S', applicant.name)
-            costCenterDAO.^create(applicant.employeeId, 'CC-UC0103S')
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-UC0103S', applicant.name)
+            assignmentDAO.grant(applicant.employeeId, 'CC-UC0103S')
             quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-UC0103S', 'CNY', money(new BigDecimal('10000')))
             approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
