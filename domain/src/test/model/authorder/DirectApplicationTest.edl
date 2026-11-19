@@ -1,0 +1,58 @@
+package rmb.domain.authorder {
+
+    import java.util.Date
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+
+    // 直报事由登记的模型行为（UC-01-02）：草稿作废仅限本人，作废后不可再提交。
+    test-case DirectApplicationTest {
+
+        inject employeeDAO : EmployeeDAO
+        inject applicationService : ExpenseApplicationService
+
+        // 他人代办作废 → 拒绝，草稿状态与作废留痕均不变（UC-01-02 V2、V10，REV-EXP-13）。
+        test-op rejectsAbandonByAnotherEmployee() : void {
+            // 1. 申请人员工登记收款账户并保存直报草稿，另有一名代办人
+            val applicant := employeeDAO.^create('DIRECT-SELF', '直报本人')
+            val other := employeeDAO.^create('DIRECT-OTHER', '直报代办人')
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222 0202 0102 0001', applicant.name)
+            val application := applicationService.createDirectApplication(applicant, applicant, '差旅直报', 'CC-DIRECT')
+
+            // 2. 尝试由他人作废 → 应被拒绝；若未被拒绝，下步断言会失败
+            try {
+                applicationService.abandonDirectDraft(other, application, '越权作废')
+                fail('another employee must not abandon a direct draft')
+            } catch (e : Exception) {
+            }
+
+            // 3. 拒绝后检查：仍是草稿，未写入作废人与作废时间
+            assertTrue(application.currentProposal.directForm.isDraft)
+            assertNull(application.abandonedBy)
+            assertNull(application.abandonedAt)
+            assertNull(application.abandonReason)
+        }
+
+        // 本人作废草稿 → 留痕进入作废终态，且不可再提交生效（UC-01-02 V2）。
+        test-op abandonsOwnDraftAndBlocksLaterSubmit() : void {
+            // 1. 申请人员工登记收款账户并保存直报草稿
+            val applicant := employeeDAO.^create('DIRECT-OWN', '自办作废人')
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222 0202 0102 0002', applicant.name)
+            val application := applicationService.createDirectApplication(applicant, applicant, '办公用品直报', 'CC-DIRECT2')
+
+            // 2. 本人作废 → 直报形式进入作废终态，申请单留痕作废人、时间与原因
+            applicationService.abandonDirectDraft(applicant, application, '不再报销')
+            assertTrue(application.currentProposal.directForm.isAbandoned)
+            assertEquals(applicant.name, application.abandonedBy)
+            assertNotNull(application.abandonedAt)
+            assertEquals('不再报销', application.abandonReason)
+
+            // 3. 尝试再提交 → 应被拒绝，申请仍不生效
+            try {
+                applicationService.submit(applicant, application, new Date())
+                fail('abandoned direct draft must not be submitted')
+            } catch (e : Exception) {
+            }
+            assertNull(application.effectiveProposal)
+        }
+    }
+}

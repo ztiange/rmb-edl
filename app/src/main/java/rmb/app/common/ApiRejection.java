@@ -21,6 +21,10 @@ public class ApiRejection extends RuntimeException {
         return new ApiRejection(404, code, message);
     }
 
+    public static ApiRejection forbidden(String code, String message) {
+        return new ApiRejection(403, code, message);
+    }
+
     public int getStatus() {
         return status;
     }

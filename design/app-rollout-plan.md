@@ -129,6 +129,8 @@
 - **不在范围**：报销引用（步骤 10）；预算与收款账户以外的结算动作。
 - **验收**：登记结果可观察（申请单生效、事由与归属定格、零余额往来账户开立）、重复登记与本人办理约束按用例拒绝。
 - **前确认项**：Q4（已裁决：开发种子播种员工、收款账户与费用归属）；身份来源（开发种子绑定 admin 流程身份）；新增权限点 `authorder:registerDirect`；新增 `ExpenseApplicationCriteria`（2026-11-19 裁决）。
+- **状态**：2026-11-19 实现完成，待验收确认。domain：新增 `ExpenseApplicationCriteria`（按申请人 ref 身份 id 筛选；`source` 是 ref 契约保留名，不入查询条件）、`ExpenseApplicationService.abandonDirectDraft`（本人办理守卫在服务层）、`SeedAuthorderCatalog` 升级登记 `authorder:registerDirect` 与「报销经办」角色；模型测试 123 项通过（新增 `DirectApplicationTest` 2 项）。app：`DirectApplicationController` 7 个端点（列表 / 建档 / 详情 / 修改 / 提交 / 作废 / 表单前置信息，均需 `authorder:registerDirect`），非本人申请按不存在处理，未绑定员工流程身份的账号 403 `EMPLOYEE_IDENTITY_REQUIRED`；开发种子把 E1001 绑定报销经办角色。前端：直报事由登记页（列表、保存 / 整体修改草稿、提交登记、作废，展开行展示收款账户与留痕），菜单与路由守卫共用 `authorder:registerDirect`。
+- **遗留**：升级链单次遍历受 Spring bean 顺序影响，版本链后段在「同进程内的全新库」可能轮不到执行且无第二次机会；本步以 app 层 `UpgradeChainConvergence` 重复遍历至版本收敛（不改运行时与生成物），运行时/生成物侧是否需要根治待裁决。
 
 ### 步骤 5：备用金申请（至放款安排形成）
 

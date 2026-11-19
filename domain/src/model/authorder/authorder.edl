@@ -418,6 +418,14 @@ package rmb.domain.authorder {
         }
     }
 
+    // 申请单列表（UC-01-02 步骤 2/3 前的草稿与在办查询）：按申请人筛选。
+    // 申请人只有员工一个来源（唯一 ApplicantRef 绑定），按 ref 身份 id 足以定位；
+    // source 是契约保留名，不能作 criteria 条件，尚未入来源分派。
+    criteria ExpenseApplicationCriteria for ExpenseApplication {
+        applicantId : Long
+        condition self.applicant.id = :applicantId
+    }
+
     // 图 05 的四类具体往来交易中，费用授权拥有备用金发放、员工退款与企业补付三类。
     // 三者继承往来结算的共同交易抽象，并直接关联费用申请单。
     entity DisbursementTransaction extends CurrentAccountTransaction {

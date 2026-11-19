@@ -80,6 +80,9 @@ public class DevSeed implements CommandLineRunner {
         if (Boolean.TRUE.equals(catalogService.bootstrapOrganizationAdmin("admin"))) {
             log.info("dev 种子：admin 已绑定组织管理员角色");
         }
+        if (Boolean.TRUE.equals(catalogService.bootstrapExpenseClaimant(SEED_EMPLOYEE_ID))) {
+            log.info("dev 种子：员工 {} 已绑定报销经办角色", SEED_EMPLOYEE_ID);
+        }
     }
 
     // 开发桩员工档案：工号已存在则跳过；收款户名须等于姓名（UC-11-01 V3）。

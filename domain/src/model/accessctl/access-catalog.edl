@@ -72,6 +72,29 @@ package rmb.domain.accessctl {
             true
         }
 
+        // 幂等建立「报销经办」角色并授予登记直报事由能力（UC-01-02）；成员由权限管理员分配。
+        op ensureExpenseClaimantRole() : Role {
+            val existingRole := rbacService.findRole('expense-claimant')
+            val role := if (existingRole !== null) existingRole
+                else rbacService.createRole('expense-claimant', '报销经办')
+            val registerDirectAction := rbacService.findAction('authorder', 'registerDirect')
+            if (registerDirectAction !== null) {
+                rbacService.grantPermission(role, registerDirectAction)
+            }
+            role
+        }
+
+        // 把报销经办角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
+        op bootstrapExpenseClaimant(accountId : String) : Boolean {
+            val account := rbacService.findAccount(accountId)
+            if (account === null) {
+                return false
+            }
+            val role := ensureExpenseClaimantRole()
+            rbacService.assignRole(account, role)
+            true
+        }
+
         op getResources() : Iterable<Resource> {
             #[from Resource as r].list
         }
@@ -110,6 +133,20 @@ package rmb.domain.accessctl {
         // 补授权限管理员的流程身份绑定能力（UC-12-02 流程 E）：重复执行幂等
         update extendPermissionAdminWithIdentityBinding {
             catalog.ensurePermissionAdminRole()
+        }
+    }
+
+    // 费用申请权限点（UC-01-02）：员工自助登记直报事由，不涉审批与放款。
+    upgrade SeedAuthorderCatalog from V_0_2 to V_0_3 {
+
+        inject catalog : AccessCatalogService
+
+        update registerAuthorderCatalog {
+            catalog.ensureAction('authorder', '费用申请', 'registerDirect', '登记直报事由')
+        }
+
+        update seedExpenseClaimantRole {
+            catalog.ensureExpenseClaimantRole()
         }
     }
 }

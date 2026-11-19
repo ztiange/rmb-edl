@@ -120,6 +120,15 @@ package rmb.domain.authorder.integration {
             application.submit(submittedAt)
         }
 
+        // V2：作废直报草稿；仅本人可作废，作废后不可再修改或提交（UC-01-02 V2、V10）。
+        // 作废人取申请人姓名，与申请单留痕字段同源。
+        op abandonDirectDraft(operator : Employee, application : ExpenseApplication, reason : String) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.directForm !== null, '只有直报申请可作废直报草稿')
+            assertSelfService(operator, application)
+            application.abandon(operator.name, new Date(), reason)
+        }
+
         // V3：复制被驳回方案的业务内容，建立新方案及同类型的新形式对象。
         op reviseAdvance(operator : Employee, application : ExpenseApplication, purpose : String, costCenter : String, amount : Money) : void {
             Assert(application !== null && application.currentProposal !== null

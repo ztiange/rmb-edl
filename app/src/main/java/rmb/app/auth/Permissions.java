@@ -24,4 +24,7 @@ public final class Permissions {
 
     // 组织与员工（模块 11，REV-ORG-03）
     public static final String MANAGE_EMPLOYEE = "manageEmployee";
+
+    // 费用申请（模块 01，UC-01-02）
+    public static final String REGISTER_DIRECT = "registerDirect";
 }

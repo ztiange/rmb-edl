@@ -1,4 +1,4 @@
-import { LogoutOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
+import { FileTextOutlined, LogoutOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from '@ant-design/icons';
 import { ProLayout } from '@ant-design/pro-components';
 import { Button, Dropdown, Result, Space, Spin } from 'antd';
 import type { ReactNode } from 'react';
@@ -8,6 +8,7 @@ import { NAV_ROUTES } from '../auth/permissions';
 
 // 菜单图标按路由声明：侧栏折叠时只显示图标，缺图标会退化成名称首字
 const MENU_ICONS: Record<string, ReactNode> = {
+  '/authorder/direct-applications': <FileTextOutlined />,
   '/organization/employees': <TeamOutlined />,
   '/accessctl/roles': <SafetyCertificateOutlined />,
   '/accessctl/accounts': <UserOutlined />,
