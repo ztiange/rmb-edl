@@ -7,3 +7,6 @@
 
 # 本地架构 scratch（pom/XML 已吸收进 app/，目录可安全删除）
 spike-boot/
+
+# Git worktrees
+.worktrees/
