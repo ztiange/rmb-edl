@@ -1,0 +1,41 @@
+package rmb.app.common;
+
+import java.util.Map;
+import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+import com.uniquesoft.gwt.shared.validation.ValidationException;
+import com.uniquesoft.gwt.shared.validation.ValidationErrorItem;
+
+// 领域 Assert（Validates.Assert → ValidationException）统一映射 400，
+// 文案直接透传领域消息，不另造（架构文档 §4）。
+@RestControllerAdvice
+public class ApiExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
+
+    @ExceptionHandler(ValidationException.class)
+    public ResponseEntity<Map<String, String>> onValidation(ValidationException e) {
+        String message = e.getErrors() == null ? e.getMessage()
+                : e.getErrors().stream().map(ValidationErrorItem::getMessage)
+                        .collect(Collectors.joining("；"));
+        return ResponseEntity.badRequest().body(Map.of("code", "BUSINESS_REJECTED", "message", message));
+    }
+
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<Map<String, String>> onBadBody(HttpMessageNotReadableException e) {
+        return ResponseEntity.badRequest().body(Map.of("code", "BAD_REQUEST", "message", "请求体缺失或格式错误"));
+    }
+
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<Map<String, String>> onUnexpected(Exception e) {
+        log.error("未处理异常", e);
+        return ResponseEntity.status(500).body(Map.of("code", "INTERNAL", "message", "系统内部错误"));
+    }
+}
