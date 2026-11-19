@@ -54,8 +54,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           throw e;
         }
       }
-      queryClient.clear();
-      await queryClient.invalidateQueries({ queryKey: ['me'] });
+      // 必须显式把 ['me'] 置为 null：clear() 删除缓存后 invalidate 匹配为空，不会重取，
+      // 旧 session 会留在内存里，LoginPage 守卫随即把 /login 弹回首页（退出看似无效）。
+      // 置空后由 BasicLayout 的 !session 守卫统一跳转登录页，调用方无需再 navigate。
+      queryClient.removeQueries({ queryKey: ['permissions'] });
+      queryClient.setQueryData(['me'], null);
     },
     refresh: async () => {
       await queryClient.invalidateQueries({ queryKey: ['me'] });

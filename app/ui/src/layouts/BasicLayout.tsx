@@ -48,11 +48,8 @@ export default function BasicLayout() {
                 icon: <LogoutOutlined />,
                 label: '退出登录',
                 onClick: async () => {
-                  try {
-                    await logout();
-                  } finally {
-                    navigate('/login', { replace: true });
-                  }
+                  // 登出后 session 置空，由本组件的 !session 守卫统一跳转登录页
+                  await logout();
                 },
               },
             ],
