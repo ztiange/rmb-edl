@@ -161,9 +161,12 @@ export default function RolesPage() {
     detail?.grants.find((g) => g.resourceCode === resourceCode && g.actionCode === actionCode)?.status;
 
   // 角色停用期间授权矩阵整体不可改：撤销与授予/停用授权保持一致，启用后再清理。
+  // antd 的 Typography.Link 不输出 aria-disabled，这里显式补齐并移出 Tab 序。
   const revokeControl = (resourceCode: string, actionCode: string) =>
     roleDisabled ? (
-      <Typography.Link disabled>撤销</Typography.Link>
+      <Typography.Link disabled aria-disabled="true" tabIndex={-1} style={{ pointerEvents: 'none' }}>
+        撤销
+      </Typography.Link>
     ) : (
       <Popconfirm
         title="撤销后该授权记录被删除"
