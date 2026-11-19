@@ -1,0 +1,53 @@
+@startuml
+!include style.puml
+title 07 · 访问控制 — 账号、角色、资源与授权
+allowmixing
+
+package "访问控制" as AccessControl {
+  class "登录账号" as Account {
+    账号标识 : 文本 {全局唯一，停用不释放}
+    状态 : 待首改 / 正常 / 停用
+    停用前状态 : 待首改 / 正常 [0..1]
+    流程身份 : 员工平台身份 [0..1]
+    -- 凭证（值对象） --
+    密码校验材料
+  }
+
+  class "授权角色" as Role {
+    角色码 : 文本 {全局唯一}
+    角色名称
+    状态 : 启用 / 停用
+  }
+
+  class "资源" as Resource {
+    资源码 : 文本 {全局唯一}
+    资源名称
+  }
+
+  class "动作" as Action {
+    动作码 : 文本 {资源内唯一且不可变}
+    动作名称
+  }
+
+  class "账号角色分配" as RoleAssignment
+
+  class "授权" as Grant {
+    状态 : 启用 / 停用
+  }
+
+  class "访问权限判定" as Decision {
+    判定账号状态、角色状态、授权状态及资源动作匹配
+  }
+}
+
+Account "1" -- "0..*" RoleAssignment : 分配
+Role "1" -- "0..*" RoleAssignment : 授予
+Role "1" -- "0..*" Grant : 持有
+Action "1" -- "0..*" Grant : 被授予
+Resource "1" *-- "0..*" Action : 登记
+Decision ..> Account
+Decision ..> Role
+Decision ..> Grant
+Decision ..> Action
+
+@enduml

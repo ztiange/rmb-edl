@@ -1,0 +1,336 @@
+package rmb.domain.accessctl {
+
+    import static com.uniquesoft.uidl.validation.Validates.*
+    import rmb.domain.accessctl.PasswordPolicy
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeUser
+
+    enum AccountResumeState {
+        passwordChangeRequired : "待首改"
+        active : "正常"
+    }
+
+    entity Account {
+        readonly required accountId : String
+        readonly required passwordHash : String
+        readonly resumeState : AccountResumeState
+        // 可选流程身份桥（REV-AC-07）：授权判定不读；同一 EmployeeUser 至多绑定一个账号
+        user : EmployeeUser
+
+        domain-behavior Status {
+            state passwordChangeRequired "待首改"
+            state active "正常"
+            state inactive "停用"
+
+            signal changePassword
+            signal resetPassword
+            signal activate
+            signal deactivate
+
+            start() {
+                next state passwordChangeRequired
+            }
+
+            on passwordChangeRequired, active {
+                input changePassword(newPasswordHash : String) {
+                    passwordHash := newPasswordHash
+                    next state active
+                }
+
+                input resetPassword(temporaryPasswordHash : String) {
+                    passwordHash := temporaryPasswordHash
+                    next state passwordChangeRequired
+                }
+
+                input deactivate() {
+                    if (this.isPasswordChangeRequired) {
+                        resumeState := AccountResumeState.passwordChangeRequired
+                    } else {
+                        resumeState := AccountResumeState.active
+                    }
+                    next state inactive
+                }
+            }
+
+            on inactive {
+                input activate() {
+                    Assert(resumeState !== null, 'Account resume state is missing')
+                    if (resumeState == AccountResumeState.passwordChangeRequired) {
+                        next state passwordChangeRequired
+                    } else {
+                        next state active
+                    }
+                    resumeState := null
+                }
+            }
+        }
+    }
+
+    entity Role {
+        readonly required code : String
+        name : String
+        part grants : Grant[*] opposite role
+
+        domain-behavior Status {
+            state active "启用"
+            state disabled "停用"
+
+            signal enable
+            signal disable
+
+            start() {
+                next state active
+            }
+
+            on active {
+                input disable() {
+                    next state disabled
+                }
+            }
+
+            on disabled {
+                input enable() {
+                    next state active
+                }
+            }
+        }
+    }
+
+    entity Resource {
+        readonly required code : String
+        name : String
+        part actions : Action[*] opposite resource
+
+        op createAction(code : String, name : String) : Action {
+            Assert(code !== null && code.trim.length > 0, 'Action code must not be blank')
+            Assert(!actions.exists[it.code == code], 'Action code already exists in this resource')
+            createAndAddtoActions(code)=>[
+                it.name := name
+            ]
+        }
+
+        op updateAction(selectedAction : Action, name : String) : Action {
+            Assert(selectedAction !== null, 'Action must not be null')
+            Assert(selectedAction.resource == this, 'Action does not belong to this resource')
+            selectedAction.name := name
+            selectedAction
+        }
+    }
+
+    entity Action {
+        belongs to resource : Resource
+        readonly required code : String
+        name : String
+    }
+
+    entity RoleAssignment {
+        belongs to account : Account
+        readonly required role : Role
+    }
+
+    entity Grant {
+        belongs to role : Role
+        readonly required ^action : Action
+
+        domain-behavior Status {
+            state active "启用"
+            state disabled "停用"
+
+            signal enable
+            signal disable
+
+            start() {
+                next state active
+            }
+
+            on active {
+                input disable() {
+                    next state disabled
+                }
+            }
+
+            on disabled {
+                input enable() {
+                    next state active
+                }
+            }
+        }
+    }
+
+    criteria AccountCriteria for Account {
+        accountId : String
+        condition self.accountId = :accountId
+    }
+
+    service RbacService {
+        op findAccount(accountId : String) : Account {
+            #[from Account as a where a.accountId = {accountId}].uniqueResult
+        }
+
+        op findRole(code : String) : Role {
+            #[from Role as r where r.code = {code}].uniqueResult
+        }
+
+        op findResource(code : String) : Resource {
+            #[from Resource as r where r.code = {code}].uniqueResult
+        }
+
+        op findAction(resourceCode : String, actionCode : String) : Action {
+            #[from Action as a where a.resource.code = {resourceCode} and a.code = {actionCode}].uniqueResult
+        }
+
+        op getRolesForAccount(accountId : String) : Iterable<Role> {
+            #[from RoleAssignment as ra where ra.account.accountId = {accountId}].list.^map[role]
+        }
+
+        op getCapabilitiesForRole(roleCode : String) : Iterable<Grant> {
+            #[from Grant as g where g.role.code = {roleCode}].list
+        }
+
+        op createRole(code : String, name : String) : Role {
+            Assert(code !== null && code.trim.length > 0, 'Role code must not be blank')
+            Assert(findRole(code) === null, 'Role code already exists')
+            create Role(code)=>[
+                it.name := name
+            ]
+        }
+
+        op createResource(code : String, name : String) : Resource {
+            Assert(code !== null && code.trim.length > 0, 'Resource code must not be blank')
+            Assert(findResource(code) === null, 'Resource code already exists')
+            create Resource(code)=>[
+                it.name := name
+            ]
+        }
+
+        op assignRole(account : Account, role : Role) : RoleAssignment {
+            val existing := #[from RoleAssignment as ra where ra.account = {account} and ra.role = {role}].uniqueResult
+            if (existing !== null) existing else create RoleAssignment(role, account)
+        }
+
+        op revokeRole(account : Account, role : Role) : void {
+            val assignment := #[from RoleAssignment as ra where ra.account = {account} and ra.role = {role}].uniqueResult
+            if (assignment !== null) delete assignment
+        }
+
+        op grantPermission(role : Role, selectedAction : Action) : Grant {
+            val existing := #[from Grant as g where g.role = {role} and g.^action = {selectedAction}].uniqueResult
+            if (existing !== null) {
+                if (existing.isDisabled) {
+                    existing.enable
+                }
+                existing
+            } else create Grant(selectedAction, role)
+        }
+
+        op disablePermission(role : Role, selectedAction : Action) : void {
+            val grant := #[from Grant as g where g.role = {role} and g.^action = {selectedAction}].uniqueResult
+            if (grant !== null && grant.isActive) {
+                grant.disable
+            }
+        }
+
+        op revokePermission(role : Role, selectedAction : Action) : void {
+            val grant := #[from Grant as g where g.role = {role} and g.^action = {selectedAction}].uniqueResult
+            if (grant !== null) delete grant
+        }
+
+        op isAllowed(accountId : String, resourceCode : String, actionCode : String) : Boolean {
+            val account := findAccount(accountId)
+            if (account === null || !account.isActive) {
+                return false
+            }
+            val assignments := #[from RoleAssignment as ra where ra.account = {account}].list
+            for (assignment : assignments) {
+                if (assignment.role.isActive) {
+                    val grants := #[from Grant as g where g.role = {assignment.role} and g.^action.resource.code = {resourceCode} and g.^action.code = {actionCode}].list
+                    for (grant : grants) {
+                        if (grant.isActive) {
+                            return true
+                        }
+                    }
+                }
+            }
+            false
+        }
+    }
+
+    service AccountService {
+        inject rbacService : RbacService
+
+        op provisionAccount(accountId : String) : Account {
+            Assert(accountId !== null && accountId.trim.length > 0, 'Account ID must not be blank')
+            val c := findby AccountCriteria()
+            c.accountId := accountId
+            Assert(c.list.size == 0, 'Account ID already exists')
+            create Account(accountId, PasswordPolicy.hash(PasswordPolicy.randomInitialPassword()))
+        }
+
+        op findByAccountId(accountId : String) : Account {
+            #[from Account as a where a.accountId = {accountId}].uniqueResult
+        }
+
+        op authenticate(accountId : String, password : String) : Account {
+            val account := findByAccountId(accountId)
+            if (account === null || account.isInactive) {
+                return null
+            }
+            if (!PasswordPolicy.matches(password, account.passwordHash)) {
+                return null
+            }
+            account
+        }
+
+        op changePassword(account : Account, oldPassword : String, newPassword : String) : void {
+            Assert(PasswordPolicy.matches(oldPassword, account.passwordHash), 'Old password does not match')
+            Assert(PasswordPolicy.isStrong(newPassword), 'Password must be 8-64 chars with letters and digits')
+            account.changePassword(PasswordPolicy.hash(newPassword))
+        }
+
+        op resetPassword(account : Account, temporaryPassword : String) : void {
+            Assert(PasswordPolicy.isStrong(temporaryPassword), 'Password must be 8-64 chars with letters and digits')
+            account.resetPassword(PasswordPolicy.hash(temporaryPassword))
+        }
+
+        op enable(account : Account) : void {
+            if (account.isInactive) {
+                account.activate
+            }
+        }
+
+        op disable(account : Account) : void {
+            if (!account.isInactive) {
+                account.deactivate
+            }
+        }
+
+        op assignRole(account : Account, role : Role) : RoleAssignment {
+            rbacService.assignRole(account, role)
+        }
+
+        op revokeRole(account : Account, role : Role) : void {
+            rbacService.revokeRole(account, role)
+        }
+
+        op getRoles(account : Account) : Iterable<Role> {
+            rbacService.getRolesForAccount(account.accountId)
+        }
+
+        op isAllowed(account : Account, resourceCode : String, actionCode : String) : Boolean {
+            rbacService.isAllowed(account.accountId, resourceCode, actionCode)
+        }
+
+        // 可选绑定流程身份（UC-12-02 流程 E）：不影响开通、登录与授权判定
+        op bindEmployeeUser(account : Account, employee : Employee) : void {
+            Assert(account !== null, '账号不能为空')
+            Assert(employee !== null, '员工档案不能为空')
+            Assert(account.user === null, '账号已绑定流程身份')
+            val existingUser := employee.asUser
+            if (existingUser !== null) {
+                Assert(#[from Account as a where a.user = {existingUser}].uniqueResult === null,
+                    '该员工的流程身份已绑定其他账号')
+            }
+            account.user := employee.ensureUser
+        }
+    }
+}

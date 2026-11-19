@@ -1,0 +1,75 @@
+package  rmb.domain.organization{
+
+    import static com.uniquesoft.uidl.validation.Validates.*
+    import edu.fudan.langlab.domain.workflow.BaseUser
+
+    
+    entity Employee{
+
+        employeeId : String
+        name : String
+
+        // 平台流程身份反查（REV-AC-07）：每员工至多一个 EmployeeUser
+        op asUser() : EmployeeUser {
+            #[from EmployeeUser as e where e.employee = {this}].uniqueResult
+        }
+
+        // 按需建立平台流程身份：首次流程参与或账号绑定时调用；userid 取工号，
+        // 不设平台密码——认证归 accessctl 本地账号（REV-AC-07）
+        op ensureUser() : EmployeeUser {
+            val existing := asUser
+            if (existing !== null) return existing
+            val emp := this
+            val eid := employeeId
+            val ename := name
+            create EmployeeUser(eid, emp)=>[
+                it.name := ename
+            ]
+        }
+
+        // 在职 → 离职；离职是终态，不支持复职；本期不引入注销概念；工号终身占用，不可复用
+        domain-behavior Status{
+            state onjob "在职"
+            state resigned "离职"
+
+            signal resign
+
+            start() {
+                next state onjob
+            }
+
+            on onjob {
+                input resign() {
+                    next state resigned
+                }
+            }
+        }
+    }
+
+    // 统一创建入口；员工与本地账号的联动已退出本期。
+    entity-dao EmployeeDAO for Employee {
+
+        op ^create(newEmployeeId : String, newName : String) : Employee {
+            Assert(newEmployeeId !== null && newEmployeeId.trim.length > 0, 'Employee ID must not be blank')
+            Assert(newName !== null && newName.trim.length > 0, 'Employee name must not be blank')
+            Assert(findByEmployeeId(newEmployeeId) === null, 'Employee ID already exists')
+            create Employee()[
+                employeeId := newEmployeeId
+                name := newName
+            ]
+        }
+
+        op findByEmployeeId(employeeId : String) : Employee {
+            #[from Employee as e where e.employeeId = {employeeId}].uniqueResult
+        }
+    }
+
+    // 员工的平台流程身份（REV-AC-07）：运行时 BaseUser 子类，供 UserActor 与待办归属使用
+    entity EmployeeUser extends BaseUser {
+        required employee : Employee
+
+        op getEntityName() : String {
+            employee.name
+        }
+    }
+}

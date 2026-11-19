@@ -1,0 +1,13 @@
+# Maven 构建产物
+target/
+
+# EDL 生成物（若落在源码树内）
+src/main/edl-gen/
+
+# EDL 测试库（HSQLDB 文件库）
+testdb.log
+testdb.properties
+testdb.script
+testdb.tmp/
+
+.DS_Store
