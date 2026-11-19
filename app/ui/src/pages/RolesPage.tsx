@@ -160,6 +160,21 @@ export default function RolesPage() {
   const grantStatus = (resourceCode: string, actionCode: string): GrantStatus | undefined =>
     detail?.grants.find((g) => g.resourceCode === resourceCode && g.actionCode === actionCode)?.status;
 
+  // 角色停用期间授权矩阵整体不可改：撤销与授予/停用授权保持一致，启用后再清理。
+  const revokeControl = (resourceCode: string, actionCode: string) =>
+    roleDisabled ? (
+      <Typography.Link disabled>撤销</Typography.Link>
+    ) : (
+      <Popconfirm
+        title="撤销后该授权记录被删除"
+        okText="撤销"
+        okButtonProps={{ danger: true }}
+        onConfirm={() => revokeGrantMutation.mutate({ resourceCode, actionCode })}
+      >
+        <a>撤销</a>
+      </Popconfirm>
+    );
+
   const renderGrantControl = (resourceCode: string, actionCode: string) => {
     const status = grantStatus(resourceCode, actionCode);
     if (status === 'active') {
@@ -171,14 +186,7 @@ export default function RolesPage() {
             disabled={roleDisabled}
             onChange={() => disableGrantMutation.mutate({ resourceCode, actionCode })}
           />
-          <Popconfirm
-            title="撤销后该授权记录被删除"
-            okText="撤销"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => revokeGrantMutation.mutate({ resourceCode, actionCode })}
-          >
-            <a>撤销</a>
-          </Popconfirm>
+          {revokeControl(resourceCode, actionCode)}
         </Space>
       );
     }
@@ -192,14 +200,7 @@ export default function RolesPage() {
             onChange={() => grantMutation.mutate({ resourceCode, actionCode })}
           />
           <Typography.Text type="secondary">已停用</Typography.Text>
-          <Popconfirm
-            title="撤销后该授权记录被删除"
-            okText="撤销"
-            okButtonProps={{ danger: true }}
-            onConfirm={() => revokeGrantMutation.mutate({ resourceCode, actionCode })}
-          >
-            <a>撤销</a>
-          </Popconfirm>
+          {revokeControl(resourceCode, actionCode)}
         </Space>
       );
     }
