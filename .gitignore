@@ -1,7 +1,9 @@
-/target/
-/src/main/edl-gen/
-/.metadata/
+# 系统 / IDE（.vscode 只保留共享的项目设置）
 .DS_Store
-/testdb.log
-/testdb.properties
-/testdb.script
+.metadata/
+.metals/
+.vscode/*
+!.vscode/settings.json
+
+# 本地架构 scratch（pom/XML 已吸收进 app/，目录可安全删除）
+spike-boot/

@@ -1,37 +1,45 @@
 # RMB EDL 项目
 
-这是一个独立的人民币领域 EDL 工程，包含基础金额值对象、账户实体、员工引用和访问控制（本地账号 + RBAC）模型。
+报销领域的产品工程。仓库布局：
+
+- `domain/`：EDL 领域工程——以用例确认需求，以 UML 领域模型形成设计，再用可执行的 EDL 沉淀模型并验证行为；包含基础金额值对象、账户实体、员工引用和访问控制（本地账号 + RBAC）模型
+- `app/`：应用层工程——Spring 应用层 + `app/ui/` React 前端子工程，唯一部署单元（单 jar 含静态资源）；已落地登录鉴权链路
+- `design/`：产品级工程架构（[应用工程架构](design/application-architecture.md)：app / ui / deploy 形态与纪律）
+
+AI 代理与开发者的工作约定见 [AGENTS.md](AGENTS.md)。
 
 ## 目录
 
-- `spec/`：业务用例需求；具体用例位于 `spec/modules/module-*/use-cases/`
-- `doc/`：业务理解与已确认决策
-- `doc/materials/`：用例评审所用原始资料与样例
-- `design/`：模块设计书与 UML 领域模型；按模块组织在 `design/modules/NN-模块名/`（设计书 + `uml/` 源码与渲染图），总览与共享渲染工具在 `design/uml/`
-- `src/model/`：EDL 模型源文件，按模块组织子目录（目录名 = EDL 包末段名）；跨边界契约绑定在各模块 `integration/` 子目录
-- `src/test/model/`：EDL 模型单元测试，目录与模型模块镜像
-- `src/test/acceptance/`：针对用例的验收测试，按 spec 模块组织
-- `src/model/shared/`：共享内核——`Money`、`RefundMethod` 与 `ApplicantRef` 引用契约
-- `src/model/accessctl/`：访问控制模型——登录账号、角色、资源、动作与授权服务
-- `src/model/organization/`：组织与员工（`Employee`）及其 DAO；`integration/` 为员工到 `ApplicantRef` 的契约绑定，员工与登录账号生命周期不联动
-- `src/model/expenseaccount/`：费用往来账户 BC（账户／往来变动／抽象往来交易／资金来源坐标）
-- `src/model/authorder/integration/loan-integration.edl`、`src/model/reimbursement/integration/reimbursement-integration.edl`：跨模块记账编排；四类具体交易继承往来结算的抽象交易
-- `src/test/model/accessctl/RbacQueryTest.edl`：RBAC 查询与授权行为测试
-- `src/test/model/accessctl/AccountLifecycleTest.edl`：本地账号开通、凭证生命周期与 RBAC 对接测试
-- `src/test/model/expenseaccount/ExpenseAccountTest.edl`：费用账户记账、余额派生、关账与查询测试
-- `PORTING-expense-account.md`：`expense-account.ddd` → EDL 的映射与语言缺口说明
-- `DESIGN-employee-loan-account.md`：参考 `test/` 账户模型的员工借款账户设计方案（草案）
-- `edlconfig.json`：EDL 持久化配置
-- `pom.xml`：生成 Java 代码的运行时依赖与编译配置
-- `build.sh`：生成 EDL Java 源码并编译
+- `domain/spec/`：业务用例需求；具体用例位于 `domain/spec/modules/module-*/use-cases/`
+- `domain/doc/`：业务理解与已确认决策
+- `domain/doc/materials/`：用例评审所用原始资料与样例
+- `domain/design/`：模块设计书与 UML 领域模型；按模块组织在 `design/modules/NN-模块名/`（设计书 + `uml/` 源码与渲染图），总览与共享渲染工具在 `design/uml/`
+- `domain/src/model/`：EDL 模型源文件，按模块组织子目录（目录名 = EDL 包末段名）；跨边界契约绑定在各模块 `integration/` 子目录
+- `domain/src/test/model/`：EDL 模型单元测试，目录与模型模块镜像
+- `domain/src/test/acceptance/`：针对用例的验收测试，按 spec 模块组织
+- `domain/src/model/shared/`：共享内核——`Money`、`RefundMethod` 与 `ApplicantRef` 引用契约
+- `domain/src/model/accessctl/`：访问控制模型——登录账号、角色、资源、动作与授权服务
+- `domain/src/model/organization/`：组织与员工（`Employee`）及其 DAO；`integration/` 为员工到 `ApplicantRef` 的契约绑定，员工与登录账号生命周期不联动
+- `domain/src/model/expenseaccount/`：费用往来账户 BC（账户／往来变动／抽象往来交易／资金来源坐标）
+- `domain/src/model/authorder/integration/loan-integration.edl`、`domain/src/model/reimbursement/integration/reimbursement-integration.edl`：跨模块记账编排；四类具体交易继承往来结算的抽象交易
+- `domain/src/test/model/accessctl/RbacQueryTest.edl`：RBAC 查询与授权行为测试
+- `domain/src/test/model/accessctl/AccountLifecycleTest.edl`：本地账号开通、凭证生命周期与 RBAC 对接测试
+- `domain/src/test/model/expenseaccount/ExpenseAccountTest.edl`：费用账户记账、余额派生、关账与查询测试
+- `domain/PORTING-expense-account.md`：`expense-account.ddd` → EDL 的映射与语言缺口说明
+- `domain/DESIGN-employee-loan-account.md`：参考 `test/` 账户模型的员工借款账户设计方案（草案）
+- `domain/edlconfig.json`：EDL 持久化配置
+- `domain/pom.xml`：生成 Java 代码的运行时依赖与编译配置
+- `domain/build.sh`：生成 EDL Java 源码并编译
+- `app/`：Spring 应用层——入口、登录鉴权（`AuthController`/`AuthInterceptor`/`RequiresPermission`）、装配配置（`app-context.xml`、`application*.properties`）
+- `app/ui/`：React 前端源码（Vite + antd），构建产物拷入 `app/src/main/resources/static/` 随 jar 发布
 
 ## 构建
 
 需要 JDK 21、Maven 3.9+，以及一份 EDL 编译器 jar（`edl-compiler.jar`，兼作语言服务的那个包）。
-在仓库里时先在仓库根目录运行一次 `./build.sh`；单独使用本工程时，装好 EDL VS Code 扩展即可，
-扩展包里自带编译器。然后在本目录运行：
+装好 EDL VS Code 扩展即可（扩展包里自带编译器）。然后在 `domain/` 目录运行：
 
 ```bash
+cd domain
 ./build.sh
 ```
 
@@ -39,21 +47,34 @@
 
 1. 环境变量 `COMPILER` 指定的路径；
 2. 工程内的 `tools/edl-compiler.jar`——把 jar 放进这里可以锁定版本，适合 CI 或独立分发；
-3. 上层仓库的 `lang-edl/cli/target/edl-compiler.jar`（本工程还在仓库里时用本地最新构建）；
+3. 上层目录的 `lang-edl/cli/target/edl-compiler.jar`（本工程还在编译器仓库里时用本地最新构建）；
 4. 已安装的 EDL VS Code 扩展里的 `/resources/edl-compiler.jar`（取版本号最大的扩展）。
 
 模型中的 `ApprovalActor` 等实体继承运行时 `Party`，构建脚本会自动查找相邻编译器仓库的
 `edl-runtime` 模型目录；不在默认位置时可用 `EDL_RUNTIME_DIR` 指向 `edl-runtime` 根目录。
 
-生成的 Java 源码位于 `target/edl-gen/`，EDL 模型单元测试与验收测试源码位于 `target/test-edl-gen/`。
+生成的 Java 源码位于 `domain/target/edl-gen/`，EDL 模型单元测试与验收测试源码位于 `domain/target/test-edl-gen/`。
 构建脚本会生成主模型和测试源码、编译并运行测试；修改模型或测试后重新运行即可。
 
 > 用扩展内置的编译器时要注意版本漂移：内置的是扩展安装那一刻的快照。工程要长期复现构建，
-> 建议把对应版本的 jar 放进 `tools/`（或在 CI 里显式设置 `COMPILER`）。
+> 建议把对应版本的 jar 放进 `domain/tools/`（或在 CI 里显式设置 `COMPILER`）。
+
+## 运行应用
+
+构建应用层后启动（开发环境，端口 8081）：
+
+```bash
+cd app && mvn package
+java -jar target/rmb-app.jar
+```
+
+首次启动时开发种子会创建 `admin` 账号，随机初始密码只在控制台打印一次；登录后必须立即修改。开发库为 `app/data/devdb`（HSQLDB 文件库，不入版本库）。
+
+前端开发热更新：`cd app/ui && npm run dev`（5173，代理 `/api` 到 8081）。
 
 ## 访问控制模型
 
-访问控制模型全部位于 `rmb.domain.accessctl` 包（`src/model/accessctl/`）。
+访问控制模型全部位于 `rmb.domain.accessctl` 包（`domain/src/model/accessctl/`）。
 登录账号与 RBAC 主体合并在同一个包内，不依赖员工管理模块。
 
 角色与权限：
@@ -73,7 +94,7 @@
 - `AccountService` 提供独立开通、账号查找、登录认证、改密、重置及启停，并委托 `RbacService`
   处理角色分配与访问判定。开通时由系统随机生成初始密码，只保存哈希且不返回明文。
 
-`AccountLifecycleTest`、`RbacQueryTest` 验证模型内部行为；`src/test/acceptance/access-control/`
+`AccountLifecycleTest`、`RbacQueryTest` 验证模型内部行为；`domain/src/test/acceptance/access-control/`
 下的 UC-12-01～03 验收测试覆盖主流程及已确认变体。
 
 待首改账号可登录但只能改密，不能获得业务动作通行权；停用账号拒绝登录与访问。
@@ -85,11 +106,11 @@
 
 ## 在 VS Code 里编辑
 
-本工程可以单独用 VS Code 打开（工作区根目录就是本目录）。装了 EDL 扩展后，打开任一 `.edl`
-文件即可获得语法高亮、大纲、跳转定义、补全与编译诊断：
+编辑 EDL 模型时建议以 `domain/` 为工作区根目录打开（编译器靠其根目录的 `edlconfig.json`
+决定持久化 API 等生成选项）。装了 EDL 扩展后，打开任一 `.edl` 文件即可获得语法高亮、大纲、
+跳转定义、补全与编译诊断：
 
 - 扩展包里自带编译器 jar；如果本工程仍位于编译器仓库内，扩展还会优先用仓库里
   `lang-edl/cli/target/edl-compiler.jar` 的最新构建。
-- JVM 类型来自 `target/gen-cp.txt`（`./build.sh` 生成），没有它时模型里引用的 Java 类型会解析失败，
+- JVM 类型来自 `domain/target/gen-cp.txt`（`domain/build.sh` 生成），没有它时模型里引用的 Java 类型会解析失败，
   表现为大量 “undefined for the type …” 诊断；先构建一次即可。
-- `edlconfig.json` 需要留在工程根目录，编译器靠它决定持久化 API 等生成选项。
