@@ -97,6 +97,15 @@
     <finalName>rmb-app</finalName>
     <plugins>
       <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-compiler-plugin</artifactId>
+        <configuration>
+          <!-- 本工程无 Boot parent，须显式打开：@RequestParam/@PathVariable 省略 name 时
+               靠参数名解析（否则运行期报 Name for argument not specified） -->
+          <parameters>true</parameters>
+        </configuration>
+      </plugin>
+      <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
         <version>${boot.version}</version>

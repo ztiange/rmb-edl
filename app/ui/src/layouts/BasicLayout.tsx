@@ -4,10 +4,10 @@ import { Button, Dropdown, Spin, Typography } from 'antd';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 
-// 主布局：登录守卫 + 待首改分流；菜单本期仅首页，
-// 业务模块菜单随用例落地按权限点（hasPermission）逐项加入。
+// 主布局：登录守卫 + 待首改分流；菜单按权限点（hasPermission）逐项加入，
+// 页面内仍以后端授权为准，菜单隐藏不作为安全边界。
 export default function BasicLayout() {
-  const { session, isLoading, logout } = useAuth();
+  const { session, isLoading, logout, hasPermission } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -25,6 +25,11 @@ export default function BasicLayout() {
     return <Navigate to="/change-password" replace />;
   }
 
+  const routes = [{ path: '/', name: '首页' }];
+  if (hasPermission('accessctl:manageAccount')) {
+    routes.push({ path: '/accessctl/accounts', name: '账号管理' });
+  }
+
   return (
     <ProLayout
       title="报销管理"
@@ -33,7 +38,7 @@ export default function BasicLayout() {
       location={{ pathname: location.pathname }}
       route={{
         path: '/',
-        routes: [{ path: '/', name: '首页' }],
+        routes,
       }}
       menuItemRender={(item, dom) => (
         <a onClick={() => navigate(item.path ?? '/')}>{dom}</a>

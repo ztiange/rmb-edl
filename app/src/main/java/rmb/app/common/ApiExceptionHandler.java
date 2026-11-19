@@ -20,6 +20,12 @@ public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
+    // 应用层前置校验拒绝：错误码稳定、文案已面向用户
+    @ExceptionHandler(ApiRejection.class)
+    public ResponseEntity<Map<String, String>> onRejection(ApiRejection e) {
+        return ResponseEntity.status(e.getStatus()).body(Map.of("code", e.getCode(), "message", e.getMessage()));
+    }
+
     @ExceptionHandler(ValidationException.class)
     public ResponseEntity<Map<String, String>> onValidation(ValidationException e) {
         String message = e.getErrors() == null ? e.getMessage()

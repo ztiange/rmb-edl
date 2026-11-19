@@ -15,9 +15,11 @@ import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
+import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountService;
 import rmb.domain.accessctl.Grant;
+import rmb.domain.accessctl.PasswordPolicy;
 import rmb.domain.accessctl.RbacService;
 import rmb.domain.accessctl.Role;
 
@@ -83,7 +85,13 @@ public class AuthController {
         // 拦截器事务已提交，传入实体已 detached；生成服务直接修改传入实体，
         // 写操作须在本事务内重新加载为 managed 实体才能持久化
         Account account = accountService.findByAccountId(sessionAccount.getAccountId());
-        // 旧密码错误/新密码不合策略/与旧相同 → ValidationException → 400（全局处理器）
+        // 前置校验给中文错误（V1 旧密码错误 / V2 强度不足）；领域 Assert 仍作为兜底
+        if (req.oldPassword() == null || !PasswordPolicy.matches(req.oldPassword(), account.getPasswordHash())) {
+            throw ApiRejection.badRequest("OLD_PASSWORD_MISMATCH", "当前密码不正确");
+        }
+        if (req.newPassword() == null || !PasswordPolicy.isStrong(req.newPassword())) {
+            throw ApiRejection.badRequest("WEAK_PASSWORD", "8-64 位，须同时包含字母和数字");
+        }
         accountService.changePassword(account, req.oldPassword(), req.newPassword());
         return Map.of("ok", true, "passwordChangeRequired", false);
     }
