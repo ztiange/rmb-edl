@@ -8,8 +8,10 @@ MVN="${MVN:-mvn}"
 MVN_OPTS="${MVN_OPTS:-}"
 
 # 编译器 jar 查找顺序：显式 COMPILER → 工程内置 tools/edl-compiler.jar（便于锁定版本）
-# → 上层仓库的本地构建 → 已安装的 EDL VS Code 扩展（扩展包里内置了编译器）
+# → 上层仓库的本地构建 → 与本地运行时模型同源的编译器 → 已安装的 EDL VS Code 扩展
 # 这样本工程放在仓库里、单独拷出去、或者在没有编译器的机器上都还能构建。
+# 注意：扩展内置编译器可能与本地 edl-runtime 版本不匹配（如缺少 IUpgrader.getSteps），
+# 优先使用与 RUNTIME_MODEL_DIRS 同源的那份。
 find_compiler() {
   if [[ -n "${COMPILER:-}" ]]; then
     echo "$COMPILER"
@@ -18,7 +20,8 @@ find_compiler() {
   local candidate
   for candidate in \
     "$PROJECT_DIR/tools/edl-compiler.jar" \
-    "$REPO_DIR/lang-edl/cli/target/edl-compiler.jar"; do
+    "$REPO_DIR/lang-edl/cli/target/edl-compiler.jar" \
+    "$HOME/Projects/lang-edl-v5/lang-edl/cli/target/edl-compiler.jar"; do
     if [[ -f "$candidate" ]]; then
       echo "$candidate"
       return
@@ -47,8 +50,8 @@ fi
 }
 echo "==> 使用编译器：$COMPILER"
 
-# 模型中的 ApprovalActor 等实体继承运行时 Party，编译器需要在 source 中看到
-# 运行时 EDL 模型；--ignore-classpath-models 仍用于排除 jar 内嵌的旧模型。
+# 模型中继承运行时概念的实体（如 ProcessActor extends UserActor）需要编译器在 source 中
+# 看到运行时 EDL 模型；--ignore-classpath-models 仍用于排除 jar 内嵌的旧模型。
 RUNTIME_MODEL_DIRS=()
 find_runtime_models() {
   local root

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -36,7 +37,11 @@ class UpgradeChainIntegrationTest {
     private static final List<String> UPGRADERS = List.of(
             "rmb.domain.accessctl.SeedAccessControl",
             "rmb.domain.accessctl.SeedOrganizationCatalog",
-            "rmb.domain.accessctl.SeedAuthorderCatalog");
+            "rmb.domain.accessctl.SeedAuthorderCatalog",
+            "rmb.domain.accessctl.SeedAdvanceCatalog");
+
+    private static final String TARGET_VERSION = "V_0_4";
+    private static final int TARGET_STEPS = 9;
 
     @Test
     void freshDatabaseReachesTargetAndRepeatedRefreshDoesNotReplay() {
@@ -44,16 +49,15 @@ class UpgradeChainIntegrationTest {
         try (var context = openContext(url, true, false)) {
             JdbcTemplate jdbc = jdbc(url);
             assertCatalog(context);
-            assertEquals("V_0_3", version(jdbc));
-            assertEquals(7, historyIds(jdbc).size());
-            assertTrue(context.getBeansOfType(UpgradeApplicationListener.class).isEmpty());
-            assertEquals(1, context.getBeansOfType(UpgradeChainConvergence.class).size());
+            assertEquals(TARGET_VERSION, version(jdbc));
+            assertEquals(TARGET_STEPS, historyIds(jdbc).size());
+            assertEquals(1, context.getBeansOfType(UpgradeApplicationListener.class).size());
             List<String> history = historyIds(jdbc);
 
             context.publishEvent(new ContextRefreshedEvent(context));
 
             assertEquals(history, historyIds(jdbc));
-            assertEquals("V_0_3", version(jdbc));
+            assertEquals(TARGET_VERSION, version(jdbc));
             assertCatalog(context);
         }
     }
@@ -66,8 +70,8 @@ class UpgradeChainIntegrationTest {
         List<String> previousHistory = historyIds(jdbc(url));
 
         try (var context = openContext(url, false, false)) {
-            assertEquals("V_0_3", version(jdbc(url)));
-            assertEquals(7, historyIds(jdbc(url)).size());
+            assertEquals(TARGET_VERSION, version(jdbc(url)));
+            assertEquals(TARGET_STEPS, historyIds(jdbc(url)).size());
             assertTrue(historyIds(jdbc(url)).containsAll(previousHistory));
             assertCatalog(context);
         }
@@ -78,143 +82,78 @@ class UpgradeChainIntegrationTest {
         String url = databaseUrl();
         try (var context = openContext(url, true, true)) {
             assertTrue(context.getBeansOfType(UpgradeApplicationListener.class).isEmpty());
-            assertTrue(context.getBeansOfType(UpgradeChainConvergence.class).isEmpty());
             assertEquals(0, jdbc(url).queryForObject("select count(*) from upsystemupdatestatus", Integer.class));
             assertTrue(historyIds(jdbc(url)).isEmpty());
             assertNull(context.getBean(RbacService.class).findAction("accessctl", "configure"));
+            assertNull(context.getBean(RbacService.class).findAction("duty", "configureDuty"));
         }
     }
 
     @Test
     void failureRollsBackEntireAttemptAndRestartCanRecover() {
         String url = databaseUrl();
-        preparePrefix(url, 1);
+        preparePrefix(url, 3);
         List<String> previousHistory = historyIds(jdbc(url));
-        try (var context = configuredContext(url, false, false)) {
-            context.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
-                @Override
-                public Object postProcessAfterInitialization(Object bean, String name) {
-                    if (UPGRADERS.get(2).equals(name)) {
-                        return (IUpgrader) () -> {
-                            ((IUpgrader) bean).doUpgrade();
-                            throw new IllegalStateException("injected upgrade failure");
-                        };
+        try (var context = configuredContext(url, false, false, UPGRADERS.get(3),
+                upgrader -> new Delegating(upgrader) {
+                    @Override
+                    public void doUpgrade() {
+                        super.doUpgrade();
+                        throw new IllegalStateException("injected upgrade failure");
                     }
-                    return bean;
-                }
-            });
+                })) {
             RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
             assertTrue(hasMessage(failure, "injected upgrade failure"));
         }
 
-        assertEquals("V_0_1", version(jdbc(url)));
+        assertEquals("V_0_3", version(jdbc(url)));
         assertEquals(previousHistory, historyIds(jdbc(url)));
         try (var inspection = openContext(url, false, true)) {
             RbacService rbac = inspection.getBean(RbacService.class);
-            assertNotNull(rbac.findAction("accessctl", "configure"));
-            assertNull(rbac.findAction("organization", "manageEmployee"));
-            assertNull(rbac.findAction("authorder", "registerDirect"));
+            assertNotNull(rbac.findAction("authorder", "registerDirect"));
+            assertNull(rbac.findAction("authorder", "applyAdvance"));
+            assertNull(rbac.findAction("duty", "configureDuty"));
         }
         try (var restarted = openContext(url, false, false)) {
-            assertEquals("V_0_3", version(jdbc(url)));
-            assertEquals(7, historyIds(jdbc(url)).size());
+            assertEquals(TARGET_VERSION, version(jdbc(url)));
+            assertEquals(TARGET_STEPS, historyIds(jdbc(url)).size());
             assertTrue(historyIds(jdbc(url)).containsAll(previousHistory));
             assertCatalog(restarted);
         }
     }
 
     @Test
-    void versionAdvanceWithoutStepRecordsFailsAndRollsBack() {
-        String url = databaseUrl();
-        preparePrefix(url, 1);
-        List<String> previousHistory = historyIds(jdbc(url));
-        try (var context = configuredContext(url, false, false)) {
-            context.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
-                @Override
-                public Object postProcessAfterInitialization(Object bean, String name) {
-                    if (UPGRADERS.get(2).equals(name)) {
-                        return (IUpgrader) () -> context.getBean(UpdateServie.class)
-                                .upgraderCommited("V_0_2", "V_0_3");
-                    }
-                    return bean;
-                }
-            });
-            RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
-            assertTrue(hasMessage(failure, "Inconsistent upgrade history"));
-        }
-        assertEquals("V_0_1", version(jdbc(url)));
-        assertEquals(previousHistory, historyIds(jdbc(url)));
-    }
-
-    @Test
-    void targetVersionWithMissingHistoryRefusesStartupWithoutRepairingRecords() {
+    void unknownVersionRefusesStartupWithoutRunningUpgrades() {
         String url = databaseUrl();
         preparePrefix(url, 3);
-        jdbc(url).update("delete from upupdatestaterecord where updaterTag = ?", "seedExpenseClaimantRole");
+        jdbc(url).update("update upsystemupdatestatus set curVersion = ?", "V_0_9");
         List<String> previousHistory = historyIds(jdbc(url));
-        assertEquals(6, previousHistory.size());
 
         try (var context = configuredContext(url, false, false)) {
             RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
-            assertTrue(hasMessage(failure, "SeedAuthorderCatalog.seedExpenseClaimantRole"));
+            assertTrue(hasMessage(failure, "Unsupported database upgrade version V_0_9"));
         }
-        assertEquals("V_0_3", version(jdbc(url)));
+
+        assertEquals("V_0_9", version(jdbc(url)));
         assertEquals(previousHistory, historyIds(jdbc(url)));
+        try (var inspection = openContext(url, false, true)) {
+            assertNull(inspection.getBean(RbacService.class).findAction("duty", "configureDuty"));
+        }
     }
 
     @Test
-    void duplicatedHistoryRefusesStartupBeforeNextUpgrade() {
+    void duplicatedChainRefusesStartupBeforeRunningUpgrades() {
         String url = databaseUrl();
-        preparePrefix(url, 1);
-        try (var fixture = openContext(url, false, true)) {
-            fixture.getBean(UpdateServie.class)
-                    .updaterCommited("SeedAccessControl", "V_0_0", "registerAccessControlCatalog");
-        }
-        List<String> previousHistory = historyIds(jdbc(url));
-        try (var context = configuredContext(url, false, false)) {
+        preparePrefix(url, 0);
+
+        try (var context = configuredContext(url, false, false, UPGRADERS.get(3),
+                upgrader -> new OverriddenFrom(upgrader, "V_0_2"))) {
             RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
-            assertTrue(hasMessage(failure, "expected one record, found 2"));
+            assertTrue(hasMessage(failure, "Duplicate upgrade from V_0_2"));
         }
-        assertEquals("V_0_1", version(jdbc(url)));
-        assertEquals(previousHistory, historyIds(jdbc(url)));
-    }
 
-    @ParameterizedTest
-    @ValueSource(ints = {1, 3})
-    void inactiveDuplicateDoesNotInvalidateActiveHistory(int completed) {
-        String url = databaseUrl();
-        preparePrefix(url, completed);
-        jdbc(url).update("update upupdatestaterecord set active = 0 where updaterTag = ?",
-                "registerAccessControlCatalog");
-        try (var fixture = openContext(url, false, true)) {
-            fixture.getBean(UpdateServie.class)
-                    .updaterCommited("SeedAccessControl", "V_0_0", "registerAccessControlCatalog");
-        }
-        List<String> previousHistory = historyIds(jdbc(url));
-
-        try (var context = openContext(url, false, false)) {
-            assertEquals("V_0_3", version(jdbc(url)));
-            assertEquals(8, historyIds(jdbc(url)).size());
-            assertTrue(historyIds(jdbc(url)).containsAll(previousHistory));
-            assertCatalog(context);
-        }
-    }
-
-    @ParameterizedTest
-    @ValueSource(ints = {1, 3})
-    void inactiveRecordCannotStandInForCompletedStep(int completed) {
-        String url = databaseUrl();
-        preparePrefix(url, completed);
-        jdbc(url).update("update upupdatestaterecord set active = 0 where updaterTag = ?",
-                "registerAccessControlCatalog");
-        List<String> previousHistory = historyIds(jdbc(url));
-
-        try (var context = configuredContext(url, false, false)) {
-            RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
-            assertTrue(hasMessage(failure, "expected one record, found 0"));
-        }
-        assertEquals("V_0_" + completed, version(jdbc(url)));
-        assertEquals(previousHistory, historyIds(jdbc(url)));
+        assertEquals("V_0_0", version(jdbc(url)));
+        assertTrue(historyIds(jdbc(url)).isEmpty());
     }
 
     private void preparePrefix(String url, int completed) {
@@ -234,9 +173,16 @@ class UpgradeChainIntegrationTest {
         assertNotNull(rbac.findAction("accessctl", "bindIdentity"));
         assertNotNull(rbac.findAction("organization", "manageEmployee"));
         assertNotNull(rbac.findAction("authorder", "registerDirect"));
+        assertNotNull(rbac.findAction("authorder", "applyAdvance"));
+        assertNotNull(rbac.findAction("authorder", "approveAdvance"));
+        assertNotNull(rbac.findAction("fundexecution", "handleArrangement"));
+        assertNotNull(rbac.findAction("duty", "configureDuty"));
         assertNotNull(rbac.findRole("permission-admin"));
         assertNotNull(rbac.findRole("organization-admin"));
         assertNotNull(rbac.findRole("expense-claimant"));
+        assertNotNull(rbac.findRole("expense-approver"));
+        assertNotNull(rbac.findRole("cashier"));
+        assertNotNull(rbac.findRole("duty-admin"));
     }
 
     private AnnotationConfigApplicationContext openContext(String url, boolean create, boolean disabled) {
@@ -251,6 +197,11 @@ class UpgradeChainIntegrationTest {
     }
 
     private AnnotationConfigApplicationContext configuredContext(String url, boolean create, boolean disabled) {
+        return configuredContext(url, create, disabled, null, null);
+    }
+
+    private AnnotationConfigApplicationContext configuredContext(String url, boolean create, boolean disabled,
+            String beanName, Function<IUpgrader, IUpgrader> replacement) {
         var context = new AnnotationConfigApplicationContext();
         if (disabled) {
             context.getEnvironment().setActiveProfiles("nodbupdate");
@@ -259,6 +210,17 @@ class UpgradeChainIntegrationTest {
                 "db.driver", "org.hsqldb.jdbcDriver", "db.url", url, "db.user", "sa", "db.password", "",
                 "db.ddl", create ? "create" : "validate")));
         context.register(TestContext.class);
+        if (beanName != null) {
+            context.getBeanFactory().addBeanPostProcessor(new BeanPostProcessor() {
+                @Override
+                public Object postProcessAfterInitialization(Object bean, String name) {
+                    if (beanName.equals(name) && bean instanceof IUpgrader upgrader) {
+                        return replacement.apply(upgrader);
+                    }
+                    return bean;
+                }
+            });
+        }
         return context;
     }
 
@@ -287,9 +249,53 @@ class UpgradeChainIntegrationTest {
         return false;
     }
 
+    private static class Delegating implements IUpgrader {
+
+        private final IUpgrader delegate;
+
+        Delegating(IUpgrader delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void doUpgrade() {
+            delegate.doUpgrade();
+        }
+
+        @Override
+        public String getFromVersion() {
+            return delegate.getFromVersion();
+        }
+
+        @Override
+        public String getToVersion() {
+            return delegate.getToVersion();
+        }
+
+        @Override
+        public List<String> getSteps() {
+            return delegate.getSteps();
+        }
+    }
+
+    private static final class OverriddenFrom extends Delegating {
+
+        private final String from;
+
+        OverriddenFrom(IUpgrader delegate, String from) {
+            super(delegate);
+            this.from = from;
+        }
+
+        @Override
+        public String getFromVersion() {
+            return from;
+        }
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     @ImportResource("classpath:app-context.xml")
-    @Import({UpgradeChainConvergence.class, SessionSystemUserService.class})
+    @Import(SessionSystemUserService.class)
     static class TestContext {
         @Bean
         static PropertySourcesPlaceholderConfigurer placeholders() {
