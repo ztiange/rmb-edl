@@ -150,13 +150,12 @@ package rmb.domain.authorder {
         }
 
         private op matchArrangement(arrangement : FundArrangement, bankRef : String) : void {
-            val signed := if (arrangement.fundDirection == rmb.domain.fundexecution.FundDirection.payment)
-                arrangement.amount.amount.negate() else arrangement.amount.amount
             val row := new BankStatementRow
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(arrangement.counterpartyAccount)
             row.setCounterpartyName('直报端到端员工')
-            row.setAmount(money(signed))
+            row.setFundDirection(arrangement.fundDirection)
+            row.setAmount(money(arrangement.amount.amount))
             row.setOccurredAt(new Date())
             row.setRawContent(bankRef)
             statementImportService.importRows('e2e-dir-' + bankRef + '.csv', 'COMPANY-E2E-DIR', '端到端出纳', new Date(), newArrayList(row))

@@ -28,7 +28,7 @@ package rmb.domain.fundexecution {
             // 3. 检查导入仅形成账户级证据，原始金额、方向和原始行内容均未改写，未产生匹配
             val stored := statementDAO.findByAccountAndBankRef('COMPANY-UC1301', 'UC1301-001')
             assertNotNull(stored)
-            assertEquals(0, stored.amount.amount.compareTo(new BigDecimal('-1200')))
+            assertEquals(0, stored.amount.amount.compareTo(new BigDecimal('1200')))
             assertEquals(FundDirection.payment, stored.fundDirection)
             assertEquals('raw-payment', stored.rawContent)
             assertEquals(2, importBatch.statements.size)
@@ -64,13 +64,39 @@ package rmb.domain.fundexecution {
             assertEquals(batchCountBefore + 1, batchDAO.totalCount())
         }
 
+        // 预览逐行分类且不落库：可入库、重复、异常三类在提交前都能看见（UC-13-01 步骤 2、V1、V3）。
+        test-op previewsRowsBeforeImportWithoutPersisting() : void {
+            // 1. 先导入一笔流水，形成库内已有的一行
+            val stored := row('UC1301-PREVIEW-001', '-100', 'CNY', 'raw-preview-001')
+            importService.importRows('preview-base.xls', 'COMPANY-UC1301P', '验收出纳', new Date(), newArrayList(stored))
+            val statementCountBefore := statementDAO.totalCount()
+            val batchCountBefore := batchDAO.totalCount()
+
+            // 2. 预览：库内重复、可入库、缺对方户名（异常）各一行
+            val fresh := row('UC1301-PREVIEW-002', '-200', 'CNY', 'raw-preview-002')
+            val broken := row('UC1301-PREVIEW-003', '-300', 'CNY', 'raw-preview-003')
+            broken.counterpartyName := '  '
+            val previews := importService.previewRows('COMPANY-UC1301P', newArrayList(stored, fresh, broken))
+
+            // 3. 分类正确，且预览不产生流水、不产生批次
+            assertEquals(3, previews.size)
+            assertEquals(BankStatementRowKind.duplicate, previews.get(0).kind)
+            assertEquals(BankStatementRowKind.newRow, previews.get(1).kind)
+            assertEquals(BankStatementRowKind.error, previews.get(2).kind)
+            assertNotNull(previews.get(2).reason)
+            assertEquals(statementCountBefore, statementDAO.totalCount())
+            assertEquals(batchCountBefore, batchDAO.totalCount())
+        }
+
         private op row(bankRef : String, signedAmount : String, currency : String, rawContent : String) : BankStatementRow {
             val result := new BankStatementRow
             result.bankRef := bankRef
             result.counterpartyAccount := '6222-UC1301'
             result.counterpartyName := '验收对方'
+            // 测试简写：负数代表付款、正数代表收款；模型按「正数金额 + 方向」存储（REV-EXP-43）。
+            result.fundDirection := if (new BigDecimal(signedAmount).signum() < 0) FundDirection.payment else FundDirection.refund
             val amount := new Money
-            amount.amount := new BigDecimal(signedAmount)
+            amount.amount := new BigDecimal(signedAmount).abs()
             amount.currency := currency
             result.amount := amount
             result.occurredAt := new Date()

@@ -23,6 +23,13 @@ package rmb.domain.fundexecution {
         rejected : "整批拒绝"
     }
 
+    // 预览分类：与批次结果同一套口径，预览不落库（UC-13-01 步骤 2）。
+    enum BankStatementRowKind {
+        newRow : "可入库"
+        duplicate : "重复"
+        error : "异常"
+    }
+
     enum BankStatementTransactionStatus {
         successful : "交易成功"
         failed : "办理失败"
@@ -92,8 +99,10 @@ package rmb.domain.fundexecution {
         belongs to statementBatch : BankStatementBatch
         readonly required bankRef : String
         readonly required accountNo : String
+        // 对方账号可空：银行文件存在无对手账号的柜台业务（REV-EXP-43）；required 只决定构造参数，不表达运行时非空。
         readonly required counterpartyAccount : String
         counterpartyName : String
+        // 金额取银行文件原值并记为正数，方向单列，不以正负号表达方向（REV-EXP-43）。
         readonly required amount : Money
         readonly required fundDirection : FundDirection
         readonly required occurredAt : Date
@@ -147,15 +156,31 @@ package rmb.domain.fundexecution {
         }
     }
 
-    // 导入文件的一行（解析结果）。文件格式与必填字段待确认，模型只承接已解析的行。
+    // 导入文件的一行（解析结果）。文件格式与必填字段见 REV-EXP-43：金额取正数、方向单列，
+    // 对方账号与对方户名按银行文件原样承接（对方账号可空）。解析层无法归一的行走 parseError，
+    // 模型据此整批拒绝并留痕，不把解析规则搬进模型。
     datatype BankStatementRow {
+        rowNo : Integer
         bankRef : String
         counterpartyAccount : String
         counterpartyName : String
         amount : Money
+        fundDirection : FundDirection
         occurredAt : Date
         rawContent : String
         transactionStatus : BankStatementTransactionStatus := BankStatementTransactionStatus.successful
+        parseError : String
+    }
+
+    // 预览行：只回答「可入库 / 重复 / 异常」，不回写任何状态。
+    datatype BankStatementPreviewRow {
+        rowNo : Integer
+        bankRef : String
+        occurredAt : Date
+        amount : Money
+        fundDirection : FundDirection
+        kind : BankStatementRowKind
+        reason : String
     }
 
     entity-dao FundArrangementDAO for FundArrangement {
@@ -208,6 +233,11 @@ package rmb.domain.fundexecution {
         op totalCount() : Integer {
             #[from BankStatementBatch as b].list.size
         }
+
+        // 批次历史：页面按导入时间倒序列出（UC-13-01 后置条件「批次结果可见」）。
+        op batches() : Iterable<BankStatementBatch> {
+            #[from BankStatementBatch as b].list
+        }
     }
 
     entity-dao BankStatementDAO for BankStatement {
@@ -236,49 +266,44 @@ package rmb.domain.fundexecution {
     }
 
     // 流水导入（UC-13-01）：账户级证据摄入，与单笔安排无关；不匹配、不到账、不记账。
+    // 文件解析在应用层完成（REV-EXP-43），本服务只承接已解析行；预览与导入共用同一套分类，
+    // 预览不落库，导入整批原子。
     service BankStatementImportService {
         inject batchDAO : BankStatementBatchDAO
         inject statementDAO : BankStatementDAO
 
+        // 预览（步骤 2）：逐行给出可入库 / 重复 / 异常，不回写任何状态。
+        op previewRows(accountNo : String, rows : java.util.List<BankStatementRow>) : java.util.List<BankStatementPreviewRow> {
+            classify(accountNo, rows)
+        }
+
+        // 导入（步骤 3–4）：任一行异常整批拒绝，重复只计数；全部正常时非重复行入库。
         op importRows(fileName : String, accountNo : String, importedBy : String, importedAt : Date, rows : java.util.List<BankStatementRow>) : BankStatementBatch {
             val importBatch := batchDAO.^create(fileName, accountNo, importedBy, importedAt)
             if (rows === null || rows.isEmpty) {
                 return reject(importBatch, 1, '导入文件没有流水行')
             }
-            val seenKeys := newArrayList()
-            for (row : rows) {
-                val validationError := validateRow(row)
-                if (validationError !== null) {
-                    return reject(importBatch, 1, validationError)
-                }
-                if (seenKeys.contains(row.bankRef)) {
-                    val firstRow := rows.findFirst[it.bankRef == row.bankRef]
-                    if (!sameContent(row, firstRow)) {
-                        return reject(importBatch, 1, '同一账户和流水号的内容不一致')
-                    }
-                    importBatch.duplicateCount := importBatch.duplicateCount + 1
-                } else {
-                    seenKeys.add(row.bankRef)
-                    val existing := statementDAO.findByAccountAndBankRef(accountNo, row.bankRef)
-                    if (existing !== null) {
-                        if (!sameContent(row, existing)) {
-                            return reject(importBatch, 1, '同一账户和流水号的内容不一致')
-                        }
-                        importBatch.duplicateCount := importBatch.duplicateCount + 1
-                    } else {
-                        importBatch.newCount := importBatch.newCount + 1
-                    }
+            val problems := new java.util.ArrayList<BankStatementPreviewRow>()
+            for (preview : classify(accountNo, rows)) {
+                if (preview.kind == BankStatementRowKind.error) {
+                    problems.add(preview)
                 }
             }
+            if (!problems.isEmpty) {
+                return reject(importBatch, problems.size, problems.get(0).reason)
+            }
 
-            val acceptedKeys := newArrayList()
+            val acceptedBankRefs := new java.util.ArrayList<String>()
             for (row : rows) {
-                if (!acceptedKeys.contains(row.bankRef) && statementDAO.findByAccountAndBankRef(accountNo, row.bankRef) === null) {
+                if (acceptedBankRefs.contains(row.bankRef) || statementDAO.findByAccountAndBankRef(accountNo, row.bankRef) !== null) {
+                    importBatch.duplicateCount := importBatch.duplicateCount + 1
+                } else {
+                    acceptedBankRefs.add(row.bankRef)
+                    importBatch.newCount := importBatch.newCount + 1
                     importBatch.createAndAddtoStatements(row.bankRef, accountNo, row.counterpartyAccount,
-                        copy(row.amount), directionOf(row.amount), row.occurredAt, row.rawContent)=>[
+                        copy(row.amount), row.fundDirection, row.occurredAt, row.rawContent)=>[
                         it.counterpartyName := row.counterpartyName
                     ]
-                    acceptedKeys.add(row.bankRef)
                 }
             }
             importBatch.result := BankStatementBatchResult.stored
@@ -294,41 +319,85 @@ package rmb.domain.fundexecution {
             importBatch
         }
 
+        // 逐行分类：字段口径与异常判定见 REV-EXP-43，重复与冲突判定见 REV-EXP-30。
+        private op classify(accountNo : String, rows : java.util.List<BankStatementRow>) : java.util.List<BankStatementPreviewRow> {
+            val result := new java.util.ArrayList<BankStatementPreviewRow>()
+            if (rows === null) return result
+            val processed := new java.util.ArrayList<BankStatementRow>()
+            for (row : rows) {
+                val reason := validateRow(row)
+                if (reason !== null) {
+                    result.add(preview(row, BankStatementRowKind.error, rowLabel(row, reason)))
+                } else {
+                    val existing := statementDAO.findByAccountAndBankRef(accountNo, row.bankRef)
+                    val earlier := processed.findFirst[it.bankRef == row.bankRef]
+                    if (existing !== null && !sameContent(row, existing)) {
+                        result.add(preview(row, BankStatementRowKind.error, rowLabel(row, '同一账户和流水号的内容不一致')))
+                    } else if (earlier !== null && !sameContent(row, earlier)) {
+                        result.add(preview(row, BankStatementRowKind.error, rowLabel(row, '同一账户和流水号的内容不一致')))
+                    } else if (existing !== null || earlier !== null) {
+                        result.add(preview(row, BankStatementRowKind.duplicate, rowLabel(row, '与已有流水重复，不新增入库')))
+                    } else {
+                        result.add(preview(row, BankStatementRowKind.newRow, null))
+                    }
+                }
+                processed.add(row)
+            }
+            result
+        }
+
+        private op preview(row : BankStatementRow, kind : BankStatementRowKind, reason : String) : BankStatementPreviewRow {
+            val result := new BankStatementPreviewRow
+            result.rowNo := row.rowNo
+            result.bankRef := row.bankRef
+            result.occurredAt := row.occurredAt
+            result.amount := row.amount
+            result.fundDirection := row.fundDirection
+            result.kind := kind
+            result.reason := reason
+            result
+        }
+
+        private op rowLabel(row : BankStatementRow, reason : String) : String {
+            val no := if (row.rowNo !== null) row.rowNo.toString else '?'
+            '第' + no + '行：' + reason
+        }
+
         private op validateRow(row : BankStatementRow) : String {
             if (row === null) return '流水行不能为空'
+            if (row.parseError !== null && row.parseError.trim.length > 0) return row.parseError
             if (row.bankRef === null || row.bankRef.trim.length == 0) return '银行流水号不能为空'
-            if (row.counterpartyAccount === null || row.counterpartyAccount.trim.length == 0) return '对方账号不能为空'
+            if (row.counterpartyName === null || row.counterpartyName.trim.length == 0) return '对方户名不能为空'
+            if (row.occurredAt === null) return '交易日期不能为空'
             if (row.amount === null || row.amount.amount === null) return '流水金额不能为空'
-            if (row.amount.amount.signum() == 0) return '流水金额不能为零'
+            if (row.amount.amount.signum() <= 0) return '流水金额必须为正数，方向单独记录'
             if (row.amount.currency != 'CNY') return '只允许导入人民币流水'
-            if (row.occurredAt === null) return '流水发生时间不能为空'
-            if (row.rawContent === null || row.rawContent.trim.length == 0) return '原始行内容不能为空'
+            if (row.fundDirection === null) return '收付方向不能为空'
             if (row.transactionStatus === null || row.transactionStatus != BankStatementTransactionStatus.successful) return '银行交易状态不允许入库'
+            if (row.rawContent === null || row.rawContent.trim.length == 0) return '原始行内容不能为空'
             null
         }
 
         private op sameContent(row : BankStatementRow, other : BankStatementRow) : Boolean {
-            other !== null && row.counterpartyAccount == other.counterpartyAccount
+            other !== null && row.bankRef == other.bankRef
+                && row.counterpartyAccount == other.counterpartyAccount
                 && row.counterpartyName == other.counterpartyName
+                && row.fundDirection == other.fundDirection
                 && row.amount.amount.compareTo(other.amount.amount) == 0
                 && row.amount.currency == other.amount.currency
                 && row.occurredAt.time == other.occurredAt.time
-                && row.transactionStatus == other.transactionStatus
                 && row.rawContent == other.rawContent
         }
 
         private op sameContent(row : BankStatementRow, statement : BankStatement) : Boolean {
-            statement !== null && row.counterpartyAccount == statement.counterpartyAccount
+            statement !== null
+                && row.counterpartyAccount == statement.counterpartyAccount
                 && row.counterpartyName == statement.counterpartyName
+                && row.fundDirection == statement.fundDirection
                 && row.amount.amount.compareTo(statement.amount.amount) == 0
                 && row.amount.currency == statement.amount.currency
                 && row.occurredAt.time == statement.occurredAt.time
-                && row.transactionStatus == BankStatementTransactionStatus.successful
                 && row.rawContent == statement.rawContent
-        }
-
-        private op directionOf(amount : Money) : FundDirection {
-            if (amount.amount.signum() < 0) FundDirection.payment else FundDirection.refund
         }
 
         private op copy(amount : Money) : Money {

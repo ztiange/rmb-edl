@@ -483,7 +483,8 @@ package rmb.domain.reimbursement {
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(form.receivingAccount.accountNo)
             row.setCounterpartyName('员工')
-            row.setAmount(money(form.amount.amount.negate()))
+            row.setFundDirection(arrangement.fundDirection)
+            row.setAmount(money(form.amount.amount))
             row.setOccurredAt(new Date())
             row.setRawContent(bankRef)
             statementImportService.importRows('cmb-loan.csv', companyAccount, '出纳A', new Date(), newArrayList(row))
@@ -495,12 +496,12 @@ package rmb.domain.reimbursement {
         // 差额收付匹配：出纳声明已办理 → 按方向导入流水（付款出账/退款入账）→ 执行确认已匹配。
         private op matchArrangement(arrangement : FundArrangement, bankRef : String, companyAccount : String) : void {
             arrangement.declare('出纳A', new Date(), 'V-' + bankRef)
-            val signed := if (arrangement.fundDirection == FundDirection.payment) arrangement.amount.amount.negate() else arrangement.amount.amount
             val row := new BankStatementRow
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(arrangement.counterpartyAccount)
             row.setCounterpartyName('对方')
-            row.setAmount(money(signed))
+            row.setFundDirection(arrangement.fundDirection)
+            row.setAmount(money(arrangement.amount.amount))
             row.setOccurredAt(new Date())
             row.setRawContent(bankRef)
             statementImportService.importRows('cmb-reimb.csv', companyAccount, '出纳A', new Date(), newArrayList(row))

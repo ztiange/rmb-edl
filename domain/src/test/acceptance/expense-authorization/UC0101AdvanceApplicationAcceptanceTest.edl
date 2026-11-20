@@ -17,6 +17,7 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundConfirmationService
+    import rmb.domain.fundexecution.FundDirection
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.BudgetOccupancyFixtureDAO
@@ -349,7 +350,8 @@ package rmb.domain.authorder {
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(arrangement.counterpartyAccount)
             row.setCounterpartyName('验收申请人')
-            row.setAmount(money(arrangement.amount.amount.negate()))
+            row.setFundDirection(arrangement.fundDirection)
+            row.setAmount(money(arrangement.amount.amount))
             row.setOccurredAt(new Date())
             row.setRawContent(bankRef)
             statementImportService.importRows('uc-01-01.csv', companyAccount, '验收出纳', new Date(), newArrayList(row))
@@ -362,7 +364,9 @@ package rmb.domain.authorder {
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(counterpartyAccount)
             row.setCounterpartyName('验收申请人')
-            row.setAmount(money(amount))
+            // 测试简写：负数代表付款、正数代表收款；模型按「正数金额 + 方向」存储（REV-EXP-43）。
+            row.setFundDirection(if (amount.signum() < 0) FundDirection.payment else FundDirection.refund)
+            row.setAmount(money(amount.abs()))
             row.setOccurredAt(new Date())
             row.setRawContent(bankRef)
             statementImportService.importRows('uc-01-01-resume.csv', companyAccount, '验收出纳', new Date(), newArrayList(row))

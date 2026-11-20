@@ -64,7 +64,7 @@ package rmb.domain.fundexecution {
             assertTrue(arrangement.isMatched)
             assertEquals(matchedGroup, arrangement.matchGroup)
             assertFalse(arrangementDAO.declaredArrangements.exists[it == arrangement])
-            assertEquals(0, payment.amount.amount.compareTo(new BigDecimal('-1200')))
+            assertEquals(0, payment.amount.amount.compareTo(new BigDecimal('1200')))
             assertEquals(0, returned.amount.amount.compareTo(new BigDecimal('200')))
         }
 
@@ -134,7 +134,10 @@ package rmb.domain.fundexecution {
             row.bankRef := bankRef
             row.counterpartyAccount := '6222-UC1302'
             row.counterpartyName := '验收申请人'
-            row.amount := money(signedAmount)
+            // 测试简写：负数代表付款、正数代表收款；模型按「正数金额 + 方向」存储（REV-EXP-43）。
+            val value := new BigDecimal(signedAmount)
+            row.fundDirection := if (value.signum() < 0) FundDirection.payment else FundDirection.refund
+            row.amount := money(value.abs().toPlainString())
             row.occurredAt := new Date()
             row.rawContent := bankRef
             importService.importRows('uc-13-02.xls', 'COMPANY-UC1302', '验收出纳', new Date(), newArrayList(row))

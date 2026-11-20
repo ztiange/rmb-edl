@@ -50,6 +50,7 @@
 视图取舍：
 
 - 待匹配资金安排列表是「已声明且未匹配」条件下的集合视图，不建独立实体；进入、移出、重试与解除恢复规则以 [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) 为权威；
+- 流水金额按正数存储、方向单列，原始行内容完整保留；不以金额正负号表达方向（[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)）；
 - 待办理安排列表是「尚未登记办理声明」条件下的集合视图（[UC-01-01 步骤 7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)），同样不建独立实体；办理人标识按「出纳」职责由应用编排读取（[UC-11-05](../../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)），不进入本模块结构；
 - 匹配组不设「已使用」状态：是否已用于收付登记是消费方的登记事实，本模块不持有使用标记，解除边界以守卫表达（图 06a）；
 - 匹配明细不建独立对象：匹配组—流水关联承载全额分配，匹配净额为派生属性；
@@ -60,7 +61,7 @@
 仅列 UML 语法无法表达的约束；匹配与解除规则以 [UC-13-02 §7](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) 为权威。
 
 1. **流水业务键与原始行不改写**：去重键＝公司账户＋银行流水号，库内与批内重复均不新增；同号内容冲突按异常处理；任何动作不改写原始金额、方向与原始行内容（UC-13-01 §7、[REV-EXP-30](../../../doc/decisions/2026-11-15-fund-execution-review.md)）。
-2. **导入整批原子性**：任一行字段缺失、格式错误、异币（CUR-P3）或特殊交易状态则整批拒绝，不允许只导入正常行；重复按重复计数，不触发整批拒绝（UC-13-01 V1/V3/V4/V5）。
+2. **导入整批原子性**：任一行字段缺失、格式错误、异币（CUR-P3）或特殊交易状态则整批拒绝，不允许只导入正常行；同行借贷两列同时有值或同时为空按异常行处理；重复按重复计数，不触发整批拒绝（UC-13-01 V1/V3/V4/V5、[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)）。
 3. **匹配净额勾稽与全额分配**：匹配净额＝同方向流水金额合计－反方向流水金额合计，且必须等于安排金额；每笔流水按原金额全额计入，整组共同成立或共同不成立，不产生部分匹配（[UC-13-02 §7.2](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md)、[REV-EXP-11](../../../doc/decisions/2026-11-14-directional-net-matching.md)）。
 4. **有效匹配主体唯一**：任一流水、任一安排至多属于一个有效匹配组；图 06 多重性含解除历史，排他性不能由多重性表达（UC-13-02 §7）。
 5. **解除与收付登记互斥**：已用于放款、退款或补付登记的匹配禁止直接解除；登记收付时所依据的匹配须仍然有效；并发时同样满足（[UC-13-02 §7.3](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md)、[REV-EXP-16](../../../doc/decisions/2026-11-14-match-revocation-boundary.md)）。
@@ -82,7 +83,7 @@
 
 | 接口 | 调用方 | 输入（业务事实） | 结果 | 用例锚点 |
 | --- | --- | --- | --- | --- |
-| 批量导入流水 | 出纳 | 流水文件（账户、流水号、方向、金额、日期、原始行） | 整批入库或整批拒绝，批次留痕 | [UC-13-01 步骤 1–4](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、V1/V3/V4/V5 |
+| 批量导入流水 | 出纳 | 已解析的流水行（账户、流水号、方向、金额、日期、原始行），文件解析在应用层（[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)） | 整批入库或整批拒绝，批次留痕 | [UC-13-01 步骤 1–4](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、V1/V3/V4/V5 |
 | 形成资金安排 | 来源业务（经编排） | `FundSourceRef` 绑定、收付方向、金额、对方账号、匹配基准日期 | 安排成立并定格来源，待办理 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
 | 查询待办理安排 | 出纳、应用编排 | — | 尚未登记办理声明的安排（含来源与方向） | [UC-01-01 步骤 7–8](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md) |
 | 登记办理声明 | 所属业务用例（经编排） | 安排标识、声明人、时间、可选凭证号 | 已办理，进入待匹配列表 | [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
@@ -97,7 +98,7 @@
 - **独立发起**：列表有数据即可发起匹配，导入与声明的先后顺序不影响发起资格；没有可用流水按未成立保留，待流水补齐后重试，无需重新导入（REV-EXP-10、UC-13-02 §7.1）。
 - **匹配粒度**：仅 1 安排↔1..* 流水，组内可含不同方向流水；一笔流水拆分给多笔安排、任意 N:M 拒绝；反向流水不要求另行确认退款关系（UC-13-02 §7、REV-EXP-30）。
 - **解除边界**：具有权限也须满足尚未用于收付登记；拒绝时原匹配、安排状态、流水占用及既有收付事实、往来余额和结清结果不变（REV-EXP-16）。
-- **导入语义**：导入完成不代表匹配、不到账、不记账；特殊状态（办理失败、退汇）整批拒绝，其业务恢复按 [REV-EXP-17](../../../doc/decisions/2026-11-14-bank-return-deferred.md) 延期。
+- **导入语义**：导入完成不代表匹配、不到账、不记账；特殊状态（办理失败、退汇）整批拒绝，其业务恢复按 [REV-EXP-17](../../../doc/decisions/2026-11-14-bank-return-deferred.md) 延期；字段与方向口径见 [UC-13-01 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md#71-导入文件与字段口径)。
 - **本期渠道**：办理方式仅网银手工（[收付办理渠道](../../../spec/cross-cutting/fund-handling-policy.md)）。
 
 ### 3.3 调用方责任（应用编排）
@@ -111,7 +112,7 @@
 | 访问控制 | 受保护动作权限判定 | 导入、匹配、解除动作门禁；解除权限按应用动作判定（[00-architecture §3](../00-architecture/00-architecture.md)、REV-EXP-30） |
 | 流程引擎 | 匹配待办建立与销办、责任人查询 | 待匹配列表的待办衔接（[流程引擎公共衔接](../../../spec/cross-cutting/workflow-integration.md)） |
 | 组织与员工（流程职责，经应用编排） | 按「出纳」职责读取办理人 | 待办理安排的办理人标识与后续办理声明（[UC-11-05](../../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)） |
-| 公司账户登记（前置配置） | 流水所属公司账户已登记 | 导入前置条件（UC-13-01 §3） |
+| 公司账户登记（前置配置） | 流水所属公司账户已登记，且与文件抬头账号一致 | 导入前置条件（UC-13-01 §3、[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)） |
 
 ### 3.5 消息接口
 
@@ -129,6 +130,7 @@
 | 设计点 | 需求依据 |
 | --- | --- |
 | 流水证据地位、去重键与整批原子性 | [UC-13-01 §4–§7](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、[REV-EXP-30](../../../doc/decisions/2026-11-15-fund-execution-review.md) |
+| 导入文件形态、必填字段、方向与账户口径 | [UC-13-01 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md) |
 | 安排来源、生命周期与引用链 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
 | 独立发起、自动优先人工兜底 | [REV-EXP-10](../../../doc/decisions/2026-11-14-independent-matching.md)、[UC-13-02 §5–§7](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
 | 方向净额、全额分配与整组成立 | [REV-EXP-11](../../../doc/decisions/2026-11-14-directional-net-matching.md)、[UC-13-02 §7.2](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
@@ -141,7 +143,7 @@
 
 | 问题 | 现状 | 裁决方向 |
 | --- | --- | --- |
-| 导入文件格式 | 格式与必填字段待评审，解析失败（V2）未确认 | 随 UC-13-01 §3、§6 评审，样例仅供形态参考 |
+| 导入文件格式 | 已确认（REV-EXP-43）：单 sheet Excel、字段口径、方向与账户一致性 | 关闭；文件解析失败处置（V2）仍属用例级待评审 |
 | 未匹配流水归属 | 只入库留档，不定性、不设认领池 | 处置归账户 / 账务侧，归属待确认（UC-13-01 §7） |
 
 用例级待评审事项不在此重复：持续不成立处置、失败/退汇恢复、已登记收付后的错配纠正、解除权限角色分配、证据闭环归属见 [UC-13-02 §8](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md)。

@@ -52,7 +52,7 @@ package rmb.domain.fundexecution {
 
             // 3. 检查流水保留原始金额、方向、账户及原始行内容
             val statement := statementDAO.findByAccountAndBankRef('COMPANY-A', 'B-001')
-            assertEquals(0, statement.amount.amount.compareTo(new BigDecimal('-1000')))
+            assertEquals(0, statement.amount.amount.compareTo(new BigDecimal('1000')))
             assertEquals(FundDirection.payment, statement.fundDirection)
             assertEquals('raw-001', statement.rawContent)
             assertEquals('COMPANY-A', statement.accountNo)
@@ -82,7 +82,7 @@ package rmb.domain.fundexecution {
             assertRejected(rejectedConflict)
             assertEquals(countBefore, statementDAO.totalCount())
             assertEquals(batchCountBefore + 1, batchDAO.totalCount())
-            assertEquals(0, statementDAO.findByAccountAndBankRef('COMPANY-REJECT', 'B-CONFLICT').amount.amount.compareTo(new BigDecimal('-100')))
+            assertEquals(0, statementDAO.findByAccountAndBankRef('COMPANY-REJECT', 'B-CONFLICT').amount.amount.compareTo(new BigDecimal('100')))
 
             // 3. 尝试一笔正常流水加一笔美元流水 → 整批拒绝，正常行也不入库
             val rejectedCurrency := statementImportService.importRows('currency.xls', 'COMPANY-REJECT', '出纳A', new Date(),
@@ -121,7 +121,7 @@ package rmb.domain.fundexecution {
             assertTrue(arrangement.isMatched)
             assertEquals(matchedGroup, arrangement.matchGroup)
             assertFalse(fundArrangementDAO.declaredArrangements.exists[it == arrangement])
-            assertEquals(0, payment.amount.amount.compareTo(new BigDecimal('-1200')))
+            assertEquals(0, payment.amount.amount.compareTo(new BigDecimal('1200')))
             assertEquals(0, returned.amount.amount.compareTo(new BigDecimal('200')))
         }
 
@@ -303,7 +303,9 @@ package rmb.domain.fundexecution {
             result.bankRef := bankRef
             result.counterpartyAccount := counterpartyAccount
             result.counterpartyName := '测试对方'
-            result.amount := money(new BigDecimal(amount), currency)
+            // 测试简写：负数代表付款、正数代表收款；模型按「正数金额 + 方向」存储（REV-EXP-43）。
+            result.fundDirection := if (new BigDecimal(amount).signum() < 0) FundDirection.payment else FundDirection.refund
+            result.amount := money(new BigDecimal(amount).abs(), currency)
             result.occurredAt := new Date()
             result.rawContent := rawContent
             result
