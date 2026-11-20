@@ -100,7 +100,7 @@ package rmb.domain.accessctl {
             role
         }
 
-        // 幂等建立「出纳」角色并授予资金安排办理能力（UC-01-01 步骤 7–8）。
+        // 幂等建立「出纳」角色并授予资金安排办理与流水导入能力（UC-01-01 步骤 7–8、UC-13-01）。
         op ensureCashierRole() : Role {
             val existingRole := rbacService.findRole('cashier')
             val role := if (existingRole !== null) existingRole
@@ -108,6 +108,10 @@ package rmb.domain.accessctl {
             val handleAction := rbacService.findAction('fundexecution', 'handleArrangement')
             if (handleAction !== null) {
                 rbacService.grantPermission(role, handleAction)
+            }
+            val importAction := rbacService.findAction('fundexecution', 'importStatements')
+            if (importAction !== null) {
+                rbacService.grantPermission(role, importAction)
             }
             role
         }
@@ -242,6 +246,21 @@ package rmb.domain.accessctl {
             catalog.ensureExpenseApproverRole()
             catalog.ensureCashierRole()
             catalog.ensureDutyAdminRole()
+        }
+    }
+
+    // 银行流水导入权限点（UC-13-01、REV-EXP-43）：导入流水是出纳的独立动作，
+    // 与办理安排分开授权；已有出纳角色随升级补授导入能力。
+    upgrade SeedFundImportCatalog from V_0_4 to V_0_5 {
+
+        inject catalog : AccessCatalogService
+
+        update registerStatementImportCatalog {
+            catalog.ensureAction('fundexecution', '资金执行', 'importStatements', '导入银行流水')
+        }
+
+        update seedCashierImportPermission {
+            catalog.ensureCashierRole()
         }
     }
 }

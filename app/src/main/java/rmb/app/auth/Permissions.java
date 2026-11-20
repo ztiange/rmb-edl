@@ -37,6 +37,9 @@ public final class Permissions {
     // 资金办理（模块 13，UC-01-01 步骤 7–8）：出纳承接待办理安排
     public static final String HANDLE_ARRANGEMENT = "handleArrangement";
 
+    // 银行流水导入（模块 13，UC-13-01、REV-EXP-43）：与办理安排分开授权
+    public static final String IMPORT_STATEMENTS = "importStatements";
+
     // 流程职责配置（模块 11，UC-11-05、REV-ORG-08）
     public static final String CONFIGURE_DUTY = "configureDuty";
 }

@@ -14,6 +14,7 @@ import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import PendingArrangementsPage from './pages/PendingArrangementsPage';
 import RolesPage from './pages/RolesPage';
+import StatementImportPage from './pages/StatementImportPage';
 
 // 路由表由 NAV_ROUTES 派生：菜单与守卫共用同一份路径与权限声明。
 const PAGES: Record<string, ReactNode> = {
@@ -22,6 +23,7 @@ const PAGES: Record<string, ReactNode> = {
   '/authorder/advance-applications': <AdvanceApplicationsPage />,
   '/authorder/approvals': <ApprovalsPage />,
   '/fundexecution/arrangements': <PendingArrangementsPage />,
+  '/fundexecution/statement-import': <StatementImportPage />,
   '/organization/employees': <EmployeesPage />,
   '/organization/duties': <DutiesPage />,
   '/accessctl/roles': <RolesPage />,

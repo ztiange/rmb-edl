@@ -10,6 +10,15 @@ export class ApiError extends Error {
   }
 }
 
+async function readResponse<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  const data = text ? JSON.parse(text) : null;
+  if (!res.ok) {
+    throw new ApiError(res.status, data?.code ?? 'UNKNOWN', data?.message ?? `请求失败（${res.status}）`);
+  }
+  return data as T;
+}
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   const headers: Record<string, string> = {};
   if (method !== 'GET') {
@@ -24,12 +33,18 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     credentials: 'same-origin',
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    throw new ApiError(res.status, data?.code ?? 'UNKNOWN', data?.message ?? `请求失败（${res.status}）`);
-  }
-  return data as T;
+  return readResponse<T>(res);
+}
+
+// 文件上传同理走同一份错误契约，但不设 Content-Type：边界由浏览器生成
+export async function postForm<T>(path: string, form: FormData): Promise<T> {
+  const res = await fetch(path, {
+    method: 'POST',
+    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    credentials: 'same-origin',
+    body: form,
+  });
+  return readResponse<T>(res);
 }
 
 export const api = {
@@ -37,4 +52,5 @@ export const api = {
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   del: <T>(path: string) => request<T>('DELETE', path),
+  postForm,
 };

@@ -38,10 +38,11 @@ class UpgradeChainIntegrationTest {
             "rmb.domain.accessctl.SeedAccessControl",
             "rmb.domain.accessctl.SeedOrganizationCatalog",
             "rmb.domain.accessctl.SeedAuthorderCatalog",
-            "rmb.domain.accessctl.SeedAdvanceCatalog");
+            "rmb.domain.accessctl.SeedAdvanceCatalog",
+            "rmb.domain.accessctl.SeedFundImportCatalog");
 
-    private static final String TARGET_VERSION = "V_0_4";
-    private static final int TARGET_STEPS = 9;
+    private static final String TARGET_VERSION = "V_0_5";
+    private static final int TARGET_STEPS = 11;
 
     @Test
     void freshDatabaseReachesTargetAndRepeatedRefreshDoesNotReplay() {
@@ -63,7 +64,7 @@ class UpgradeChainIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2, 3})
+    @ValueSource(ints = {0, 1, 2, 3, 4})
     void restartUpgradesOnlyMissingSuffix(int completed) {
         String url = databaseUrl();
         preparePrefix(url, completed);
@@ -176,6 +177,7 @@ class UpgradeChainIntegrationTest {
         assertNotNull(rbac.findAction("authorder", "applyAdvance"));
         assertNotNull(rbac.findAction("authorder", "approveAdvance"));
         assertNotNull(rbac.findAction("fundexecution", "handleArrangement"));
+        assertNotNull(rbac.findAction("fundexecution", "importStatements"));
         assertNotNull(rbac.findAction("duty", "configureDuty"));
         assertNotNull(rbac.findRole("permission-admin"));
         assertNotNull(rbac.findRole("organization-admin"));

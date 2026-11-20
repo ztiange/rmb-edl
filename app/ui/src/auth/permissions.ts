@@ -17,6 +17,8 @@ export const PERM = {
   applyAdvance: { resource: 'authorder', action: 'applyAdvance' },
   approveAdvance: { resource: 'authorder', action: 'approveAdvance' },
   handleArrangement: { resource: 'fundexecution', action: 'handleArrangement' },
+  // 银行流水导入（UC-13-01）：与办理安排分开授权（REV-EXP-43）
+  importStatements: { resource: 'fundexecution', action: 'importStatements' },
   configureDuty: { resource: 'duty', action: 'configureDuty' },
 } as const satisfies Record<string, Permission>;
 
@@ -38,6 +40,7 @@ export const NAV_ROUTES: readonly NavRoute[] = [
   { path: '/authorder/advance-applications', name: '备用金申请', permission: PERM.applyAdvance },
   { path: '/authorder/approvals', name: '审批工作台', permission: PERM.approveAdvance },
   { path: '/fundexecution/arrangements', name: '待办理安排', permission: PERM.handleArrangement },
+  { path: '/fundexecution/statement-import', name: '流水导入', permission: PERM.importStatements },
   { path: '/organization/employees', name: '员工管理', permission: PERM.manageEmployee },
   { path: '/organization/duties', name: '流程职责配置', permission: PERM.configureDuty },
   { path: '/accessctl/roles', name: '角色与授权', permission: PERM.configureAccess },
