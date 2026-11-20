@@ -8,7 +8,8 @@ package rmb.domain.authorder {
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.accessctl.AccountService
     import rmb.domain.accessctl.RbacService
-    import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
     import rmb.domain.evidence.Invoice
@@ -45,8 +46,7 @@ package rmb.domain.authorder {
         inject accountService : AccountService
         inject rbacService : RbacService
         inject applicationService : ExpenseApplicationService
-        inject approvalActorDAO : ApprovalActorDAO
-        inject approvalAssignmentDAO : ApprovalActorRoleAssignmentDAO
+        inject dutyService : DutyConfigurationService
         inject approvalService : ExpenseApplicationApprovalService
         inject accountDAO : ExpenseCurrentAccountDAO
         inject disbursementDAO : DisbursementTransactionDAO
@@ -105,7 +105,7 @@ package rmb.domain.authorder {
 
             // 5. 准备员工主数据与预算事实；审批责任人经流程职责分配，不混入授权角色（UC-01-01 §3、REV-ORG-01D）
             seedFixtures(employee, 'CC-E2E-ADV', '6222-E2E-ADV', new BigDecimal('10000'))
-            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
 
             // 6. 员工提交 1000 元备用金申请 → 方案冻结、预算占用（UC-01-01 步骤 1–2）
             val application := applicationService.createAdvanceApplication(employee, employee,
@@ -115,7 +115,7 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-E2E-ADV', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
 
             // 7. 审批人批准 → 申请生效，形成以申请为来源的付款安排，事由快照沿当前方案定格（UC-01-01 步骤 3、REV-EXP-37）
-            val approval := approvalService.startApproval(application.currentProposal.advanceForm, employee, 'ROLE_FINANCE')
+            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意备用金申请')
             assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')

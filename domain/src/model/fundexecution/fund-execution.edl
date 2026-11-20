@@ -189,6 +189,11 @@ package rmb.domain.fundexecution {
         op declaredArrangements() : Iterable<FundArrangement> {
             #[from FundArrangement as a].list.filter[it.isDeclared]
         }
+
+        // 待办理清单：尚未登记办理声明的安排（UC-01-01 步骤 7–8）。
+        op pendingArrangements() : Iterable<FundArrangement> {
+            #[from FundArrangement as a].list.filter[it.isPending]
+        }
     }
 
     entity-dao BankStatementBatchDAO for BankStatementBatch {

@@ -13,7 +13,8 @@ package rmb.domain.authorder {
     import rmb.domain.authorder.ExpenseApplication
     import rmb.domain.authorder.ExpenseApplicationDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
-    import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
@@ -41,8 +42,7 @@ package rmb.domain.authorder {
         inject employeeDAO : EmployeeDAO
         inject applicationDAO : ExpenseApplicationDAO
         inject applicationService : ExpenseApplicationService
-        inject approvalActorDAO : ApprovalActorDAO
-        inject approvalAssignmentDAO : ApprovalActorRoleAssignmentDAO
+        inject dutyService : DutyConfigurationService
         inject approvalService : ExpenseApplicationApprovalService
         inject entryDAO : ExpenseEntryDAO
         inject invoiceDAO : InvoiceDAO
@@ -145,7 +145,7 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('UC0202-ADVANCE', '备用金验收人')
             seedEmployee(employee, 'CC-UC0202A', '6222-UC0202A')
             val approver := employeeDAO.^create('UC0202-ADVANCE-A', '备用金审批人')
-            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
             val application := disbursedApplication(employee, approver, new BigDecimal('5000'), 'B-UC0202A-LOAN')
             val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('5000')))
@@ -317,7 +317,7 @@ package rmb.domain.authorder {
         private op disbursedApplication(employee : Employee, approver : Employee, amount : BigDecimal, bankRef : String) : ExpenseApplication {
             val application := applicationService.createAdvanceApplication(employee, employee, '备用金验收', 'CC-UC0202A', money(amount))
             applicationService.submit(employee, application, new Date())
-            val approval := approvalService.startApproval(application.currentProposal.advanceForm, employee, 'ROLE_FINANCE')
+            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意备用金申请')
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             arrangement.declare('验收出纳', new Date(), 'V-' + bankRef)

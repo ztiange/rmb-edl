@@ -1,13 +1,13 @@
 # 流程引擎公共衔接说明
 
-> 现行依据：[REV-ORG-01D](../../doc/decisions/2026-11-15-workflow-owned-assignee-query.md) 与 [REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md)。员工建档与离职联动已恢复（UC-11-01/02），但 UC-11-04 责任人与职责查询仍不恢复：各业务流程提供自己的责任人查询接口。
+> 现行依据：[REV-ORG-01D](../../doc/decisions/2026-11-15-workflow-owned-assignee-query.md) 与 [REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md)。员工建档与离职联动已恢复（UC-11-01/02），但 UC-11-04 责任人与职责查询仍不恢复：各业务流程提供自己的责任人查询接口。职责的配置与存储已按 [REV-ORG-08](../../doc/decisions/2026-11-20-process-duty-configuration.md) 归 [UC-11-05](../modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md) 统一承担。
 > 本文是查询约定的唯一正文；流程和职责清单见[流程与责任人索引](process-responsibilities.md)。
 
 ## 1. 职责划分
 
 - 各业务流程声明节点需要的流程职责，并提供责任人查询接口。
 - 费用申请审批由本系统流程实例承载；流程通过参与者解析接口取得节点责任人，接口不决定审批级数或策略。
-- 接口实现可从 RBAC 角色成员、额外配置或其他适配来源取得人员；不要求建设独立的员工管理或组织查询模块。
+- 接口实现可从 RBAC 角色成员、额外配置或其他适配来源取得人员；不要求建设独立的员工管理或组织查询模块。本系统当前按统一的流程职责配置取人（[UC-11-05](../modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)）：职责码由代码目录声明，一个职责至多指定一名员工，流程按职责码读取；指定只说明谁承担职责，不因此获得业务动作通行权。
 - 流程引擎调用所属流程的接口；任务系统负责指派与运行时重新指派。
 - [访问控制](../modules/module-12-access-control/README.md)管理账号及应用功能权限。取得责任人、指派或改派不自动改变授权配置。
 
@@ -16,7 +16,7 @@
 **流程 + 节点 + 业务上下文 → 唯一责任人身份。**
 
 - **WF-R1 输入**：调用方确定所属流程、目标节点及业务上下文。申请、报销可使用申请人及单据；批量流水可使用公司账户、批次或安排等上下文，不强制存在单一申请人。各流程的入口与上下文线索见索引。
-- **WF-R2 成功**：返回恰好一名可由任务系统识别的责任人。任务系统只接受 UserActor（平台身份 user 非空）作为待办归属；本系统的流程参与者适配为 ApprovalActor extends UserActor，其平台身份 EmployeeUser 在首次流程参与时按工号自动建立（[REV-AC-07](../../doc/decisions/2026-11-18-identity-bridge-useractor.md)）。申请人、借款员工、消费和票据归属人的必要身份引用继续保留；已有本人办理约束不因接口实现而放宽。
+- **WF-R2 成功**：返回恰好一名可由任务系统识别的责任人。任务系统只接受 UserActor（平台身份 user 非空）作为待办归属；本系统的流程参与者适配为 ProcessActor extends UserActor，其平台身份 EmployeeUser 在首次流程参与时按工号自动建立（[REV-AC-07](../../doc/decisions/2026-11-18-identity-bridge-useractor.md)、[REV-ORG-08](../../doc/decisions/2026-11-20-process-duty-configuration.md)）。申请人、借款员工、消费和票据归属人的必要身份引用继续保留；已有本人办理约束不因接口实现而放宽。
 - **WF-R3 无结果**：未配置主管、财务或出纳等导致查不到责任人时，直接抛出异常，不返回可供指派的结果；本期不设计补配、兜底或人工选择流程。
 - **WF-R4 多结果**：无法确定唯一责任人时抛出异常。RBAC 的角色成员集合只是候选来源，角色有多人时由上下文或额外配置确定唯一人员；不得任取第一个或直接返回候选列表。
 - **WF-R5 查询无副作用**：查询成功或失败均不自行创建、改派任务，不改变单据、身份资料或授权配置；失败不改变既有任务指派。
@@ -33,7 +33,7 @@
 
 ## 4. 本期范围与后续事项
 
-本期保留 RBAC 及其现有账号、凭证和登录支持；员工建档（含自动开通登录账号）、档案维护与离职终止绑定账号已按 [REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md) 恢复，并按 [REV-ORG-04](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md) 改为建档联动自动开通，现行范围见 [UC-11-01](../../modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md) 与 [UC-11-02](../../modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md)。组织树、汇报关系与按部门 / 成本中心选人的客户规则不在本轮展开，责任人查询仍由各业务流程提供；已有费用和预算约束不因此删除。
+本期保留 RBAC 及其现有账号、凭证和登录支持；员工建档（含自动开通登录账号）、档案维护与离职终止绑定账号已按 [REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md) 恢复，并按 [REV-ORG-04](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md) 改为建档联动自动开通，现行范围见 [UC-11-01](../../modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md) 与 [UC-11-02](../../modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md)。组织树、汇报关系与按部门 / 成本中心选人的客户规则不在本轮展开，责任人查询仍由各业务流程提供，职责配置归 [UC-11-05](../modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)；已有费用和预算约束不因此删除。
 
 - [ ] 外部查询来源不可用时的异常与重试约定，按实际接入需要另行评审；不预设默认责任人或降级放行。
 - [ ] 各流程后续设计、模型和验收须验证其查询入口、唯一结果及 WF-R3～WF-R6 的可观察行为；本文尚不是实现或验收通过声明。

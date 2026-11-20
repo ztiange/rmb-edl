@@ -73,3 +73,46 @@ export const employeesApi = {
   resign: (employeeId: string) =>
     api.post<{ ok: boolean; terminatedAccounts: number }>(`${employeePath(employeeId)}/resign`),
 };
+
+// 流程职责配置（UC-11-05、REV-ORG-08）：职责码随版本声明，不再运行期增删；
+// 指定只回答「谁来做」，不赋业务动作通行权。
+export interface DutyItem {
+  code: string;
+  label: string;
+  assigneeEmployeeId: string | null;
+  assigneeName: string | null;
+  assignedAt: string | null;
+}
+
+export interface DutyPage {
+  items: DutyItem[];
+  total: number;
+}
+
+export interface EmployeeCandidate {
+  employeeId: string;
+  name: string;
+}
+
+export interface EmployeeCandidatePage {
+  items: EmployeeCandidate[];
+  total: number;
+}
+
+export const dutiesApi = {
+  list: () => api.get<DutyPage>('/api/organization/duties'),
+  // 在职员工候选：按姓名模糊筛选，服务端限取前若干名
+  candidates: (name?: string) => {
+    const params = new URLSearchParams();
+    if (name) {
+      params.set('name', name);
+    }
+    const query = params.toString();
+    return api.get<EmployeeCandidatePage>(
+      `/api/organization/duties/employees${query ? `?${query}` : ''}`,
+    );
+  },
+  // 指定或换派：同一员工重复指定幂等，在办任务不改派（UC-11-05 V1–V3）
+  assign: (code: string, employeeId: string) =>
+    api.put<DutyItem>(`/api/organization/duties/${encodeURIComponent(code)}`, { employeeId }),
+};

@@ -17,6 +17,10 @@ import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountService;
 import rmb.domain.accessctl.RbacService;
+import rmb.domain.organization.DutyCode;
+import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.Employee;
+import rmb.domain.organization.EmployeeService;
 
 // 首启数据初始化守护（Q1 裁决：权限点目录与权限管理员角色由 SeedAccessControl upgrade 登记）：
 // 1) upgrade 在应用上下文刷新时真的执行并把码写进库；2) 代码常量与库存目录不漂移；
@@ -40,6 +44,12 @@ class AppPermissionCatalogTest {
     @Autowired
     private AccessCatalogService catalogService;
 
+    @Autowired
+    private EmployeeService employeeService;
+
+    @Autowired
+    private DutyConfigurationService dutyService;
+
     @Test
     void catalogCodesDeclaredInAppExistInDatabase() {
         // 1. upgrade 已把代码声明的每个权限点登记入库（无漂移）
@@ -48,6 +58,11 @@ class AppPermissionCatalogTest {
         assertNotNull(rbacService.findAction(Permissions.ACCESSCTL, Permissions.BIND_IDENTITY));
         assertNotNull(rbacService.findAction(Permissions.ORGANIZATION, Permissions.MANAGE_EMPLOYEE));
         assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.REGISTER_DIRECT));
+        // 步骤 5 新增：申请、审批、资金办理与职责配置各自独立（UC-01-01、UC-11-05）
+        assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.APPLY_ADVANCE));
+        assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE));
+        assertNotNull(rbacService.findAction(Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT));
+        assertNotNull(rbacService.findAction(Permissions.DUTY, Permissions.CONFIGURE_DUTY));
 
         // 2. 动作码与库内码完全一致
         assertEquals(Permissions.CONFIGURE,
@@ -127,6 +142,56 @@ class AppPermissionCatalogTest {
         // 4. 重复绑定不产生第二条角色分配
         assertTrue(Boolean.TRUE.equals(catalogService.bootstrapExpenseClaimant(accountId)));
         assertEquals(1, countRoles(accountId));
+    }
+
+    // 备用金相关角色各自只覆盖本职能力（UC-01-01、REV-ORG-08）：职责指定不代授权。
+    @Test
+    void advanceRolesAreScopedAndDutyAssignmentGrantsNoPermission() {
+        // 1. 费用审批人：只能审批，不能自己申请、不能办理资金安排
+        String approverId = "catalog-approver-test";
+        Account approver = normalAccount(approverId);
+        assertTrue(Boolean.TRUE.equals(catalogService.bootstrapExpenseApprover(approverId)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(approver, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)));
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(approver, Permissions.AUTHORDER, Permissions.APPLY_ADVANCE)));
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(approver, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT)));
+
+        // 2. 出纳：只能承接资金安排，不能审批或申请
+        String cashierId = "catalog-cashier-test";
+        Account cashier = normalAccount(cashierId);
+        assertTrue(Boolean.TRUE.equals(catalogService.bootstrapCashier(cashierId)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(cashier, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT)));
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(cashier, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)));
+
+        // 3. 流程职责管理员：只能配置职责，不获得任何业务办理权限
+        String dutyAdminId = "catalog-duty-admin-test";
+        Account dutyAdmin = normalAccount(dutyAdminId);
+        assertTrue(Boolean.TRUE.equals(catalogService.bootstrapDutyAdmin(dutyAdminId)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(dutyAdmin, Permissions.DUTY, Permissions.CONFIGURE_DUTY)));
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(dutyAdmin, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)));
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(dutyAdmin, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT)));
+
+        // 4. 被指定为财务审批人不等于获得审批权：权限仍只能由角色授予
+        Employee employee = employeeService.createEmployee("E-CATALOG-DUTY", "职责候选人", null, null);
+        dutyService.assign(DutyCode.financeApproval, employee.getEmployeeId());
+        assertEquals(employee.getId(), dutyService.assigneeOf(DutyCode.financeApproval).getId());
+        Account employeeAccount = accountService.findByAccountId("E-CATALOG-DUTY");
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(employeeAccount, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)));
+    }
+
+    private Account normalAccount(String accountId) {
+        Account account = accountService.provisionAccount(accountId);
+        accountService.resetPassword(account, "TempPass#123");
+        accountService.changePassword(account, "TempPass#123", "FinalPass#123");
+        return account;
     }
 
     private long countRoles(String accountId) {

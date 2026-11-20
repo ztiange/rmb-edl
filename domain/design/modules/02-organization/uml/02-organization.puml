@@ -1,6 +1,6 @@
 @startuml
 !include style.puml
-title 02 · 组织与员工 — 员工档案、收款账户与外部成本中心
+title 02 · 组织与员工 — 员工档案、流程职责与外部成本中心
 allowmixing
 
 package "组织与员工" as Organization {
@@ -15,6 +15,15 @@ package "组织与员工" as Organization {
 
   class "员工平台身份" as EmployeeUser {
     平台用户标识 : 文本 {全局唯一}
+  }
+
+  class "流程职责" as DutyCode <<代码声明>> {
+    职责码 : 财务审批 / 出纳 {随版本声明，界面只读}
+    名称 : 文本
+  }
+
+  class "职责指定" as DutyAssignment {
+    指定时间
   }
 }
 
@@ -40,5 +49,7 @@ Employee ..> CostCenterCatalog : 查询可选范围
 
 Account "0..1" -- "0..1" EmployeeUser : 可选绑定
 Employee "1" -- "0..1" EmployeeUser : 流程身份
+DutyCode "1" -- "0..1" DutyAssignment : 当前指定\n{一个职责至多一名员工}
+Employee "1" -- "0..*" DutyAssignment : 担任\n{同一员工可兼任多个职责}
 
 @enduml

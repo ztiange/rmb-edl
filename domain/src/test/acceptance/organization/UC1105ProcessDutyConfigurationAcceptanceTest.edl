@@ -1,0 +1,186 @@
+package rmb.domain.organization {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import java.util.UUID
+    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.workflow.ProcessManager
+    import rmb.domain.Money
+    import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.ExpenseApplicationApproval
+    import rmb.domain.authorder.ExpenseApplicationApprovalService
+    import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.external.BudgetFixtureDAO
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
+    import rmb.domain.external.QuotaRuleFixtureDAO
+    import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.EmployeeUser
+    import rmb.domain.organization.ProcessActor
+
+    test-case UC1105ProcessDutyConfigurationAcceptanceTest {
+        inject employeeDAO : EmployeeDAO
+        inject dutyDAO : DutyAssignmentDAO
+        inject dutyService : DutyConfigurationService
+        inject applicationService : ExpenseApplicationService
+        inject approvalService : ExpenseApplicationApprovalService
+        inject processManager : ProcessManager
+        inject quotaDAO : QuotaRuleFixtureDAO
+        inject budgetDAO : BudgetFixtureDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
+
+        // 流程职责管理员查看职责目录、为财务审批指定员工，之后的节点责任人查询得到唯一一名员工（UC-11-05 主流程 1–5）。
+        test-op configuresDutyAndResolvesUniqueAssignee() : void {
+            // 1. 初始查看：财务审批没有指定员工（未指定显示为空，无默认责任人）
+            assertNull(dutyDAO.findByCode(DutyCode.financeApproval))
+            assertEquals(0, dutyService.assignments.size)
+
+            // 2. 管理员为财务审批指定一名在册员工 → 保存成功
+            val approver := newEmployee('职责审批人')
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+
+            // 3. 再次查看：财务审批显示该员工，出纳仍未指定
+            val assignments := dutyService.assignments
+            assertEquals(1, assignments.size)
+            assertEquals(DutyCode.financeApproval, assignments.head.code)
+            assertEquals(approver, assignments.head.assignee)
+            assertNotNull(assignments.head.assignedAt)
+            assertNull(dutyDAO.findByCode(DutyCode.cashier))
+
+            // 4. 之后的节点责任人查询返回该员工，且解析成恰好一名流程参与者
+            assertEquals(approver, dutyService.assigneeOf(DutyCode.financeApproval))
+            val processActor := dutyService.actorFor(DutyCode.financeApproval) as ProcessActor
+            assertEquals(approver, processActor.employee)
+        }
+
+        // 更换职责指定的员工只影响之后的节点责任人查询，已在办的审批待办仍归原员工（UC-11-05 V1、WF-R6）。
+        test-op changesAssigneeWithoutReassigningInFlightTask() : void {
+            // 1. 指定审批甲并提交一笔 500 元备用金 → 审批待办归甲
+            val applicant := newEmployee('换派申请人')
+            val firstApprover := newEmployee('审批甲')
+            val secondApprover := newEmployee('审批乙')
+            seedFixtures(applicant, 'CC-UC1105-V1')
+            dutyService.assign(DutyCode.financeApproval, firstApprover.employeeId)
+            val firstApplication := submitAdvance(applicant, 'CC-UC1105-V1', new BigDecimal('500'))
+            val firstApproval := approvalService.approvalOf(firstApplication.currentProposal.advanceForm)
+            assertEquals(firstApprover.employeeId, ownerUserId(firstApproval))
+
+            // 2. 改派给审批乙 → 配置保存成功，责任人查询按新指定解析
+            dutyService.assign(DutyCode.financeApproval, secondApprover.employeeId)
+            assertEquals(secondApprover, dutyService.assigneeOf(DutyCode.financeApproval))
+            assertEquals(1, dutyService.assignments.size)
+
+            // 3. 已在办的审批待办不自动改派，仍归审批甲
+            assertEquals(firstApprover.employeeId, ownerUserId(firstApproval))
+            assertFalse(firstApproval.isFinished)
+
+            // 4. 改派后新提交的申请 → 审批待办归审批乙
+            val secondApplication := submitAdvance(applicant, 'CC-UC1105-V1', new BigDecimal('400'))
+            val secondApproval := approvalService.approvalOf(secondApplication.currentProposal.advanceForm)
+            assertEquals(secondApprover.employeeId, ownerUserId(secondApproval))
+        }
+
+        // 同一员工可兼任财务审批与出纳，两个职责各自保存指定（UC-11-05 V2）。
+        test-op allowsOneEmployeeToHoldMultipleDuties() : void {
+            // 1. 把财务审批与出纳都指定给同一名员工
+            val employee := newEmployee('兼任员工')
+            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
+            dutyService.assign(DutyCode.cashier, employee.employeeId)
+
+            // 2. 两个职责分别保存指定，均解析为该员工
+            assertEquals(2, dutyService.assignments.size)
+            assertEquals(employee, dutyService.assigneeOf(DutyCode.financeApproval))
+            assertEquals(employee, dutyService.assigneeOf(DutyCode.cashier))
+
+            // 3. 两个职责解析为同一名流程参与者
+            assertEquals(dutyService.actorFor(DutyCode.financeApproval), dutyService.actorFor(DutyCode.cashier))
+        }
+
+        // 财务审批未指定时提交备用金被拒绝：不出审批流程、不占预算、申请仍是草稿；指定后可正常提交（UC-11-05 V4、UC-01-01 §7）。
+        test-op blocksAdvanceSubmissionWhenApproverUnassigned() : void {
+            // 1. 准备可受理的收款、额度与预算事实，但财务审批职责未指定
+            val applicant := newEmployee('待指定审批的申请人')
+            val approver := newEmployee('后补审批人')
+            seedFixtures(applicant, 'CC-UC1105-V4')
+            assertNull(dutyDAO.findByCode(DutyCode.financeApproval))
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '出差调研', 'CC-UC1105-V4', money(new BigDecimal('1000')))
+
+            // 2. 尝试提交 → 应被拒绝
+            try {
+                applicationService.submit(applicant, application, new Date())
+                fail('submission without finance approver must be rejected')
+            } catch (e : Exception) {
+            }
+
+            // 3. 检查提交未生效：仍是草稿、无预算占用、无审批流程
+            assertTrue(application.currentProposal.isDraft)
+            assertTrue(application.currentProposal.advanceForm.isDraft)
+            assertNull(application.currentProposal.budgetOccupancyRef)
+            assertEquals(0, approvalService.approvalsOf(application).size)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC1105-V4', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+
+            // 4. 指定审批人后重新提交 → 占用预算并进入待审批
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            applicationService.submit(applicant, application, new Date())
+            assertTrue(application.currentProposal.advanceForm.isPending)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC1105-V4', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
+            assertEquals(1, approvalService.approvalsOf(application).size)
+        }
+
+        // 指定的员工档案不存在时拒绝保存，该职责既有指定保持不变（UC-11-05 V5、后置条件「保存被拒绝」）。
+        test-op rejectsAssignWhenEmployeeProfileMissing() : void {
+            // 1. 财务审批已指定给在册员工
+            val employee := newEmployee('在册职责员工')
+            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
+
+            // 2. 尝试指定不存在的员工档案 → 应被拒绝
+            try {
+                dutyService.assign(DutyCode.financeApproval, 'MISSING-' + UUID.randomUUID.toString)
+                fail('missing employee profile must be rejected')
+            } catch (e : Exception) {
+            }
+
+            // 3. 检查既有指定不变，也没有产生第二条指定
+            assertEquals(employee, dutyDAO.findByCode(DutyCode.financeApproval).assignee)
+            assertEquals(1, dutyService.assignments.size)
+        }
+
+        // 在册员工以 UUID 工号建档，避免与被回滚的其它用例数据冲突。
+        private op newEmployee(name : String) : Employee {
+            employeeDAO.^create('UC1105-' + UUID.randomUUID.toString, name)
+        }
+
+        // 准备可受理备用金的外部事实：收款账户、费用归属、额度与部门预算（Q5 桩：预算 10000）。
+        private op seedFixtures(employee : Employee, costCenter : String) : void {
+            employeeDAO.updateReceivingAccount(employee.employeeId, '6222-' + costCenter, employee.name)
+            assignmentDAO.grant(employee.employeeId, costCenter)
+            quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
+            budgetDAO.^create(costCenter, 'CNY', money(new BigDecimal('10000')))
+        }
+
+        private op submitAdvance(applicant : Employee, costCenter : String, amount : BigDecimal) : ExpenseApplication {
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '出差调研', costCenter, money(amount))
+            applicationService.submit(applicant, application, new Date())
+            application
+        }
+
+        // 审批待办归属的登录标识：从流程实例的待办取得唯一责任人（TSKUserOwner → 员工平台身份）。
+        private op ownerUserId(approval : ExpenseApplicationApproval) : String {
+            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKUserOwner
+            val user := owner.user as EmployeeUser
+            user.userid
+        }
+
+        private op money(amount : BigDecimal) : Money {
+            val result := new Money
+            result.setAmount(amount)
+            result.setCurrency('CNY')
+            result
+        }
+    }
+}

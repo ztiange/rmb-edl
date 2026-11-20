@@ -1,18 +1,26 @@
 package rmb.app.dev;
 
+import java.math.BigDecimal;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
+import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountService;
 import rmb.domain.accessctl.PasswordPolicy;
+import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
+import rmb.domain.external.QuotaRuleFixtureDAO;
+import rmb.domain.organization.DutyCode;
+import rmb.domain.organization.DutyConfigurationService;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeService;
 
@@ -20,9 +28,12 @@ import rmb.domain.organization.EmployeeService;
 // 密码一次性打印到控制台（模拟线下发放），不落任何硬编码凭据。
 // 权限点目录与「权限管理员」角色由 SeedAccessControl upgrade 登记，
 // 本类只做账号与角色的绑定（data 初始化归 upgrade，见 Q1 裁决）。
-// 员工档案与收款账户是 Q4 裁决的开发桩；费用归属来自外部成本中心系统桩（REV-ORG-05）。
+// 员工档案与收款账户是 Q4 裁决的开发桩；费用归属来自外部成本中心系统桩（REV-ORG-05）；
+// 额度、预算与流程职责是步骤 5 联调所需的开发桩（Q5 口径：单笔 1 万、部门预算 10 万）。
+// 需要独立数据的测试可用 app.dev.seed=false 关闭，避免种子职责/额度污染测试前提。
 @Component
 @Profile("!prod")
+@ConditionalOnProperty(name = "app.dev.seed", havingValue = "true", matchIfMissing = true)
 public class DevSeed implements CommandLineRunner {
 
     private static final Logger log = LoggerFactory.getLogger(DevSeed.class);
@@ -30,12 +41,24 @@ public class DevSeed implements CommandLineRunner {
     // 开发桩工号：报销申请需要业务身份与收款账户，prod 环境不播种
     private static final String SEED_EMPLOYEE_ID = "E1001";
 
+    // 开发桩审批人与出纳：备用金审批按「财务审批」职责取人，资金安排由「出纳」承接
+    private static final String SEED_APPROVER_ID = "E1002";
+
     // 开发桩员工登录密码：仅供联调首次登录，账号仍为待首改，登录后须改密（UC-11-01、REV-ORG-07）
     private static final String DEV_EMPLOYEE_PASSWORD = "E1001dev1";
+    private static final String DEV_APPROVER_PASSWORD = "E1002dev2";
 
     // 开发桩成本中心：与员工可选关系一样来自外部系统桩，本系统不维护主数据（REV-ORG-05）
     private static final String SEED_COST_CENTER = "CC-RD-PLATFORM";
     private static final String SEED_COST_CENTER_NAME = "研发中心-平台组";
+
+    // Q5 桩口径：单笔上限 1 万、未核销 3 笔且合计 3 万；部门可用预算 10 万
+    private static final BigDecimal SEED_SINGLE_LIMIT = new BigDecimal("10000");
+    private static final BigDecimal SEED_OUTSTANDING_LIMIT = new BigDecimal("30000");
+    private static final int SEED_OUTSTANDING_COUNT = 3;
+    private static final BigDecimal SEED_BUDGET = new BigDecimal("100000");
+
+    private static final String CURRENCY = "CNY";
 
     private final AccountService accountService;
 
@@ -49,15 +72,25 @@ public class DevSeed implements CommandLineRunner {
 
     private final EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO;
 
+    private final QuotaRuleFixtureDAO quotaDAO;
+
+    private final BudgetFixtureDAO budgetDAO;
+
+    private final DutyConfigurationService dutyService;
+
     public DevSeed(AccountService accountService, AccessCatalogService catalogService,
             EmployeeService employeeService, EmployeeDAO employeeDAO, CostCenterFixtureDAO costCenterDAO,
-            EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO) {
+            EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO, QuotaRuleFixtureDAO quotaDAO,
+            BudgetFixtureDAO budgetDAO, DutyConfigurationService dutyService) {
         this.accountService = accountService;
         this.catalogService = catalogService;
         this.employeeService = employeeService;
         this.employeeDAO = employeeDAO;
         this.costCenterDAO = costCenterDAO;
         this.costCenterAssignmentDAO = costCenterAssignmentDAO;
+        this.quotaDAO = quotaDAO;
+        this.budgetDAO = budgetDAO;
+        this.dutyService = dutyService;
     }
 
     @Override
@@ -76,13 +109,26 @@ public class DevSeed implements CommandLineRunner {
             log.info("dev 种子：admin 已绑定权限管理员角色");
         }
         seedEmployees();
-        seedEmployeeLogin();
+        seedEmployeeLogin(SEED_EMPLOYEE_ID, DEV_EMPLOYEE_PASSWORD);
+        seedEmployeeLogin(SEED_APPROVER_ID, DEV_APPROVER_PASSWORD);
         if (Boolean.TRUE.equals(catalogService.bootstrapOrganizationAdmin("admin"))) {
             log.info("dev 种子：admin 已绑定组织管理员角色");
         }
         if (Boolean.TRUE.equals(catalogService.bootstrapExpenseClaimant(SEED_EMPLOYEE_ID))) {
             log.info("dev 种子：员工 {} 已绑定报销经办角色", SEED_EMPLOYEE_ID);
         }
+        // 职责指定与业务权限分离（REV-ORG-08）：审批人/出纳角色授予办理权限，职责指定回答「谁来做」
+        if (Boolean.TRUE.equals(catalogService.bootstrapExpenseApprover(SEED_APPROVER_ID))) {
+            log.info("dev 种子：员工 {} 已绑定费用审批人角色", SEED_APPROVER_ID);
+        }
+        if (Boolean.TRUE.equals(catalogService.bootstrapCashier(SEED_APPROVER_ID))) {
+            log.info("dev 种子：员工 {} 已绑定出纳角色", SEED_APPROVER_ID);
+        }
+        if (Boolean.TRUE.equals(catalogService.bootstrapDutyAdmin("admin"))) {
+            log.info("dev 种子：admin 已绑定流程职责管理员角色");
+        }
+        seedDuties();
+        seedFundFixtures();
     }
 
     // 开发桩员工档案：工号已存在则跳过；收款户名须等于姓名（UC-11-01 V3）。
@@ -115,16 +161,46 @@ public class DevSeed implements CommandLineRunner {
     // 账号与流程身份分离（REV-AC-03/REV-AC-07）：员工流程身份已随建档自动绑定到同工号账号（REV-ORG-07），
     // admin 保持纯管理账号，不再占用员工流程身份。此处只把仍未首改的开发桩账号密码重置为约定值并打印一次，
     // 供联调以员工身份登录；档案不存在或尚未开通账号时跳过。绑定不改账号状态与授权判定。
-    private void seedEmployeeLogin() {
-        Account account = accountService.findByAccountId(SEED_EMPLOYEE_ID);
+    private void seedEmployeeLogin(String employeeId, String password) {
+        Account account = accountService.findByAccountId(employeeId);
         if (account == null || account.getUser() == null) {
             return;
         }
         if (!Boolean.TRUE.equals(account.isPasswordChangeRequired())) {
             return;
         }
-        accountService.resetPassword(account, DEV_EMPLOYEE_PASSWORD);
-        log.warn("dev 种子：员工 {} 的登录密码已重置为 {}（待首改，登录后须修改）", SEED_EMPLOYEE_ID,
-                DEV_EMPLOYEE_PASSWORD);
+        accountService.resetPassword(account, password);
+        log.warn("dev 种子：员工 {} 的登录密码已重置为 {}（待首改，登录后须修改）", employeeId, password);
+    }
+
+    // 流程职责指定（UC-11-05）：财务审批与出纳各自指定到开发桩审批人；重复执行幂等（V1–V3）。
+    private void seedDuties() {
+        dutyService.assign(DutyCode.financeApproval, SEED_APPROVER_ID);
+        dutyService.assign(DutyCode.cashier, SEED_APPROVER_ID);
+        log.info("dev 种子：财务审批与出纳职责已指定到员工 {}", SEED_APPROVER_ID);
+    }
+
+    // 额度与部门预算桩（Q5 口径）：额度规则归费控外部系统，预算余额归预算系统（REV-ORG-05）。
+    // 已存在即跳过，不在重启时重置联调中被消耗/占用的余额。
+    private void seedFundFixtures() {
+        for (String employeeId : new String[] {SEED_EMPLOYEE_ID, SEED_APPROVER_ID}) {
+            if (quotaDAO.ruleFor(employeeId, CURRENCY) == null) {
+                quotaDAO.create(employeeId, CURRENCY, money(SEED_SINGLE_LIMIT), SEED_OUTSTANDING_COUNT,
+                        money(SEED_OUTSTANDING_LIMIT));
+                log.info("dev 种子：员工 {} 的额度规则已登记（单笔 {}、未核销最多 {} 笔）", employeeId,
+                        SEED_SINGLE_LIMIT, SEED_OUTSTANDING_COUNT);
+            }
+        }
+        if (budgetDAO.budgetFor(SEED_COST_CENTER, CURRENCY) == null) {
+            budgetDAO.create(SEED_COST_CENTER, CURRENCY, money(SEED_BUDGET));
+            log.info("dev 种子：成本中心 {} 的可用预算已登记 {}", SEED_COST_CENTER, SEED_BUDGET);
+        }
+    }
+
+    private Money money(BigDecimal amount) {
+        Money money = new Money();
+        money.setAmount(amount);
+        money.setCurrency(CURRENCY);
+        return money;
     }
 }

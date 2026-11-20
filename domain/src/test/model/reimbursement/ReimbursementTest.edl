@@ -6,6 +6,8 @@ package rmb.domain.reimbursement {
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceForm
     import rmb.domain.evidence.InvoiceDAO
@@ -55,6 +57,7 @@ package rmb.domain.reimbursement {
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
+        inject dutyService : DutyConfigurationService
 
         // UC-02-01 主事件流：消费主张先记后组单——登记不关联报销单/借款单，不产生账户交易（消费主张≠资金事实）。
         test-op registersExpenseEntry() : void {
@@ -442,6 +445,16 @@ package rmb.domain.reimbursement {
             result
         }
 
+        // 指定财务审批职责人（UC-11-05）：备用金提交前必须已有审批人，助手内复用同一员工。
+        private op ensureFinanceApprover() : Employee {
+            var approver := employeeDAO.findByEmployeeId('E-APPROVER-RB')
+            if (approver === null) {
+                approver = employeeDAO.^create('E-APPROVER-RB', '报销测试审批人')
+            }
+            dutyService.assign(DutyCode.financeApproval, 'E-APPROVER-RB')
+            approver
+        }
+
         // 直报报销：先登记并提交直报费用申请，再以该申请创建报销单。
         private op directReimbursementOrder(employee : Employee, purpose : String, costCenter : String) : ReimbursementOrder {
             val application := applicationService.createDirectApplication(employee, employee, purpose, costCenter)
@@ -450,7 +463,9 @@ package rmb.domain.reimbursement {
         }
 
         // 成立并放款一笔备用金（UC-01-01 全流程）：申请→受理→批准→放款登记，返回已放款费用申请。
+        // 本测试只关心放款后的资金与报销事实，审批由职责指定的固定审批人承担（UC-11-05）。
         private op disbursedApplication(employee : Employee, amount : BigDecimal, costCenter : String, bankRef : String) : ExpenseApplication {
+            ensureFinanceApprover()
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, money(amount))
             applicationService.submit(employee, application, new Date())
             val form := application.currentProposal.advanceForm

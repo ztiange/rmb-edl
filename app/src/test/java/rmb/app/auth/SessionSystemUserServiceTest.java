@@ -17,14 +17,14 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import edu.fudan.langlab.domain.security.User;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountService;
-import rmb.domain.authorder.ApprovalActor;
-import rmb.domain.authorder.ApprovalActorDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeUser;
+import rmb.domain.organization.ProcessActor;
+import rmb.domain.organization.ProcessActorDAO;
 
 // 会话身份桥（REV-AC-07，UC-12-03 §7 投影）：会话 accountId → Account.user → EmployeeUser；
-// 流程参与者经 user.employee → ApprovalActor。未绑定 / 无会话 → 身份为空。
+// 流程参与者经 user.employee → ProcessActor（REV-ORG-08：参与者适配归属组织模块）。未绑定 / 无会话 → 身份为空。
 @SpringBootTest(properties = {
         "db.url=jdbc:hsqldb:mem:bridge-test",
         "db.ddl=create-drop"
@@ -38,7 +38,7 @@ class SessionSystemUserServiceTest {
     @Autowired
     private EmployeeDAO employeeDAO;
     @Autowired
-    private ApprovalActorDAO approvalActorDAO;
+    private ProcessActorDAO processActorDAO;
     @Autowired
     private PlatformTransactionManager transactionManager;
 
@@ -47,9 +47,9 @@ class SessionSystemUserServiceTest {
         RequestContextHolder.resetRequestAttributes();
     }
 
-    // 绑定账号的会话 → 平台 User 为员工的 EmployeeUser；参与者建立前 Party 为空，建立后取得 ApprovalActor。
+    // 绑定账号的会话 → 平台 User 为员工的 EmployeeUser；参与者建立前 Party 为空，建立后取得 ProcessActor。
     @Test
-    void bridgesSessionAccountToEmployeeUserAndApprovalActor() {
+    void bridgesSessionAccountToEmployeeUserAndProcessActor() {
         // 1. 准备：建档即自动开通同工号账号并绑定流程身份（UC-12-02 流程 G、REV-ORG-07）；同一事务内完成，与控制器事务边界一致
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         Employee employee = tx.execute(s -> employeeDAO.create("E-BRIDGE-1", "桥接员工"));
@@ -66,9 +66,9 @@ class SessionSystemUserServiceTest {
         // 3. 尚未成为流程参与者 → Party 为空
         assertNull(systemUserService.getCurrentUserAsParty());
 
-        // 4. 首次流程参与建立 ApprovalActor → Party 可取得，且与员工对应
-        ApprovalActor actor = tx.execute(s -> approvalActorDAO.create(employeeDAO.findByEmployeeId("E-BRIDGE-1")));
-        assertEquals(actor.getId(), ((ApprovalActor) systemUserService.getCurrentUserAsParty()).getId());
+        // 4. 首次流程参与建立 ProcessActor → Party 可取得，且与员工对应
+        ProcessActor actor = tx.execute(s -> processActorDAO.create(employeeDAO.findByEmployeeId("E-BRIDGE-1")));
+        assertEquals(actor.getId(), ((ProcessActor) systemUserService.getCurrentUserAsParty()).getId());
     }
 
     // 未绑定账号可登录但流程身份为空（REV-AC-07：纯管理账号不能成为流程参与者）。

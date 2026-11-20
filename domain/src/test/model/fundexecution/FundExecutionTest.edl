@@ -12,6 +12,8 @@ package rmb.domain.fundexecution {
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
 
     test-case FundExecutionTest {
 
@@ -31,6 +33,7 @@ package rmb.domain.fundexecution {
         inject registrationService : FundMatchRegistrationService
         inject rbacService : RbacService
         inject accountService : AccountService
+        inject dutyService : DutyConfigurationService
 
         // 公司账户加流水号去重，批内重复只计重复且保留原始行内容（UC-13-01 主流程 4、V1、V3）。
         test-op importsAndDeduplicatesByAccountAndBankRef() : void {
@@ -312,6 +315,7 @@ package rmb.domain.fundexecution {
         }
 
         private op newPaymentArrangement(suffix : String, payeeAccount : String, amount : String) : FundArrangement {
+            ensureFinanceApprover()
             val applicant := new ApplicantRef
             applicant.setId(1000L)
             applicant.setSource('employee-' + suffix)
@@ -329,6 +333,14 @@ package rmb.domain.fundexecution {
             val arrangement := fundArrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(arrangement)
             arrangement
+        }
+
+        // 指定财务审批职责人（UC-11-05）：备用金提交前必须已有审批人，助手内复用同一员工。
+        private op ensureFinanceApprover() : void {
+            if (employeeDAO.findByEmployeeId('E-APPROVER-FX') === null) {
+                employeeDAO.^create('E-APPROVER-FX', '资金执行测试审批人')
+            }
+            dutyService.assign(DutyCode.financeApproval, 'E-APPROVER-FX')
         }
 
         private op grantReleasePermission(accountId : String) : void {

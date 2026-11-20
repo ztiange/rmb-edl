@@ -14,11 +14,15 @@
   <util:constant id="currentLoginUserService"
                  static-field="edu.fudan.langlab.domain.security.ICurrentLoginUserService.NULLIMPL" />
 
-  <bean id="dataSource" class="org.springframework.jdbc.datasource.DriverManagerDataSource">
+  <!-- 连接池而非直连：文件库 HSQLDB 在最后一条连接关闭时会关库，直连方式在首屏并发请求下
+       会撞上「attempt to connect while db opening /closing」；池在启动时建连并保持常驻连接。 -->
+  <bean id="dataSource" class="com.zaxxer.hikari.HikariDataSource" destroy-method="close">
     <property name="driverClassName" value="${db.driver}" />
-    <property name="url" value="${db.url}" />
+    <property name="jdbcUrl" value="${db.url}" />
     <property name="username" value="${db.user}" />
     <property name="password" value="${db.password}" />
+    <property name="minimumIdle" value="1" />
+    <property name="maximumPoolSize" value="10" />
   </bean>
 
   <bean id="entityManagerFactory"

@@ -12,7 +12,7 @@ state "已作废" as Abandoned
 
 [*] --> Draft : 创建申请及首份形式
 Draft --> Draft : 本人修改并保存 [材料齐全]\n/ 更新当前方案，替换草稿形式对象
-Draft --> Pending : 本人提交 [门禁通过且预算占用成功]\n/ 冻结方案与本形式，建立审批流程实例
+Draft --> Pending : 本人提交 [门禁通过、预算占用成功且审批流程建立成功]\n/ 冻结方案与本形式，建立审批流程实例
 Draft --> Abandoned : 作废 / 留痕且不可再提交
 Pending --> Rejected : 登记驳回 / 完成审批流程，释放本轮预算
 Pending --> AwaitingFund : 登记原样全额批准 / 完成审批流程\n确定生效方案，形成放款安排

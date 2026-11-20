@@ -25,14 +25,19 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
 
+import rmb.domain.Money;
 import rmb.app.auth.AuthInterceptor;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountService;
+import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.integration.ExpenseApplicationService;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
+import rmb.domain.organization.Employee;
+import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeService;
 
 // 直报事由登记接口验收（UC-01-02）：经真实拦截器与权限门禁走 MockMvc，
@@ -74,6 +79,12 @@ class DirectApplicationControllerTest {
 
     @Autowired
     private EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO;
+
+    @Autowired
+    private EmployeeDAO employeeDAO;
+
+    @Autowired
+    private ExpenseApplicationService applicationService;
 
     @BeforeEach
     void setUpMockMvc() {
@@ -237,6 +248,40 @@ class DirectApplicationControllerTest {
                 .andExpect(jsonPath("$.code").value("BUSINESS_REJECTED"));
         mockMvc.perform(get(BASE).session(withoutAccount))
                 .andExpect(jsonPath("$.total").value(0));
+    }
+
+    // 类别隔离：同一员工同时持有直报与备用金单据时，直报列表与直报入口只认直报（UC-01-02 范围、REV-EXP-13）。
+    @Test
+    void excludesAdvanceApplicationsFromDirectRegistration() throws Exception {
+        // 1. 准备：同一员工各建一份直报草稿与备用金草稿
+        MockHttpSession session = sessionOf(newClaimant("D1007", "钱十二", "6222 0202 0000 7777"));
+        costCenterDAO.create("CC-ISOLATE", "类别隔离测试中心");
+        costCenterAssignmentDAO.grant("D1007", "CC-ISOLATE");
+        long directId = createDraft(session, "直报差旅", "CC-ISOLATE");
+        Employee employee = employeeDAO.findByEmployeeId("D1007");
+        Money amount = new Money();
+        amount.setAmount(new BigDecimal("500"));
+        amount.setCurrency("CNY");
+        ExpenseApplication advance = applicationService.createAdvanceApplication(
+                employee, employee, "出差备用金", "CC-ISOLATE", amount);
+
+        // 2. 列表只含直报单据，备用金单据不出现
+        mockMvc.perform(get(BASE).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].id").value(directId));
+
+        // 3. 以直报入口访问备用金单据 → 按不存在处理，且单据状态不变
+        mockMvc.perform(get(BASE + "/" + advance.getId()).session(session))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("APPLICATION_NOT_FOUND"));
+        mockMvc.perform(post(BASE + "/" + advance.getId() + "/submit")
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("APPLICATION_NOT_FOUND"));
+        assertTrue(Boolean.TRUE.equals(advance.getCurrentProposal().getAdvanceForm().isDraft()));
+        assertTrue(advance.getEffectiveAt() == null);
     }
 
     // 未绑定员工流程身份的纯管理账号：可登录，但不能登记直报事由（REV-AC-07）。

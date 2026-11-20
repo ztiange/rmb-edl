@@ -24,7 +24,7 @@
 | [01 费用申请](../modules/01-application/uml/01-application.svg) | 费用申请 | 单据共同事实、申请方案、申请形式与备用金审批流程的静态结构 | 当前方案始终存在；申请单只保存共同事实；形式类型服从申请分类；只有备用金形式关联审批流程 |
 | [01a 备用金形式生命周期](../modules/01-application/uml/01a-advance-form-lifecycle.svg) | 费用申请 / 状态 | 备用金形式从草稿、审批、放款到经济结清或作废 | 状态主体为具体形式子类，不是申请单 |
 | [01b 直报形式生命周期](../modules/01-application/uml/01b-direct-form-lifecycle.svg) | 费用申请 / 状态 | 直报形式从草稿到登记生效或作废 | 直报不进入备用金审批与放款状态 |
-| [02 组织与员工](../modules/02-organization/uml/02-organization.svg) | 组织与员工 | 员工档案、收款账户、员工平台身份，以及外部成本中心契约与值类型 | 不建组织树与汇报关系；人员资料归档案，成本中心目录与可选关系归外部系统，跨边界经申请人引用契约 |
+| [02 组织与员工](../modules/02-organization/uml/02-organization.svg) | 组织与员工 | 员工档案、收款账户、员工平台身份、流程职责与职责指定，以及外部成本中心契约与值类型 | 不建组织树与汇报关系；人员资料归档案，成本中心目录与可选关系归外部系统，职责码随版本声明、一个职责至多一名员工且可兼任，跨边界经申请人引用契约 |
 | [02a 员工生命周期](../modules/02-organization/uml/02a-employee-lifecycle.svg) | 组织与员工 / 状态 | 在职、维护与离职终态 | 建档联动开通账号（标识取工号）；离职终止其登录账号（绑定账号与同工号未绑定账号）且档案只读，不可复职 |
 | [02i 申请人引用集成](../modules/02-organization/uml/02i-applicant-integration.svg) | 组织与员工 / integration | `ApplicantRef` 契约与员工绑定 | 契约由费用申请定义，绑定由组织与员工声明 |
 | [03 消费凭证](../modules/03-evidence/uml/03-evidence.svg) | 票据归集与准入 | 消费凭证、票面、归属、校验记录、准入 | 消费凭证可以先于报销存在，准入不等于公司认账；归属人使用统一的员工身份引用，消费凭证使用关系由报销管理 |
@@ -43,7 +43,7 @@
 | [07a 登录账号生命周期](../modules/07-access-control/uml/07a-account-lifecycle.svg) | 访问控制 / 状态 | 两条开通入口、待首改 / 正常 / 停用之间的迁移、启用后的状态恢复与离职终止（含同工号未绑定账号，终止范围见设计书 §2.2） | 账号状态决定登录门禁与业务动作通行权 |
 | [07b 角色与授权生命周期](../modules/07-access-control/uml/07b-role-authorization-lifecycle.svg) | 访问控制 / 状态 | 角色启停、授权启停及撤销 | 停用保留记录，撤销删除记录，两者后果不同 |
 
-组织与员工恢复为业务模块（[REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md)）：员工档案承载业务身份引用与收款账户，建档成功联动开通登录账号（[REV-ORG-04](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)）；费用归属的目录与员工可选关系归外部成本中心系统，本视图只表达只读契约（[REV-ORG-05](../../doc/decisions/2026-11-19-cost-center-external-catalog.md)）；不建组织树与汇报关系。访问控制作为支持模块在本轮展开为账号与 RBAC 领域模型，授权判定不读员工档案。预算属于外部权威；费用申请审批由本系统流程实例承载，审批参与者的角色或用户来源经接口适配。费用标准来源、核算与归档尚有待决事项，暂不设计内部类。模块边界是可评审的设计提案，不宣称已成为业务裁决或限界上下文。
+组织与员工恢复为业务模块（[REV-ORG-03](../../doc/decisions/2026-11-19-restore-employee-management.md)）：员工档案承载业务身份引用与收款账户，建档成功联动开通登录账号（[REV-ORG-04](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)）；费用归属的目录与员工可选关系归外部成本中心系统，本视图只表达只读契约（[REV-ORG-05](../../doc/decisions/2026-11-19-cost-center-external-catalog.md)）；不建组织树与汇报关系。流程职责与职责指定也归本模块，职责码随版本声明、界面只读，一个职责至多指定一名员工且允许兼任，指定不进入授权判定（[UC-11-05](../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)、[REV-ORG-08](../../doc/decisions/2026-11-20-process-duty-configuration.md)）。访问控制作为支持模块在本轮展开为账号与 RBAC 领域模型，授权判定不读员工档案。预算属于外部权威；费用申请审批由本系统流程实例承载，审批参与者经接口适配。费用标准来源、核算与归档尚有待决事项，暂不设计内部类。模块边界是可评审的设计提案，不宣称已成为业务裁决或限界上下文。
 
 ## UML 约定
 
@@ -166,6 +166,7 @@ EDL/JPA 不允许 `@MappedSuperclass` 抽象实体直接作为关联目标。EDL
 | 00 | [spec 总览](../../spec/README.md) | [业务学习 §1、§7](../../doc/learning.md) |
 | 01 | [备用金申请 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[直报登记 §4–§7](../../spec/modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md) | [统一费用申请 UC1-N1](../../doc/decisions/2026-11-14-import.md#uc1-n1)、[借款时点与直报开户](../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[审批流程归备用金形式](../../doc/decisions/2026-11-15-approval-record-on-advance-form.md)、[形式行为归属](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md)、[账户与借款事实归属](../../doc/decisions/2026-11-15-settlement-account-model.md)、[资金安排来源与引用链](../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
 | 01a、01b | 同上 | [形式子类承载状态机](../../doc/decisions/2026-11-15-form-owned-state-machines.md)、[形式行为归属](../../doc/decisions/2026-11-15-form-polymorphic-behavior.md) |
+| 02、02a、02i | [员工入职与账号开通 §4–§7](../../spec/modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md)、[员工离职 §4–§7](../../spec/modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md)、[流程职责配置 §4–§7](../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md) | [恢复员工管理](../../doc/decisions/2026-11-19-restore-employee-management.md)、[建档自动开通](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[成本中心外部化](../../doc/decisions/2026-11-19-cost-center-external-catalog.md)、[流程职责配置归统一能力](../../doc/decisions/2026-11-20-process-duty-configuration.md) |
 | 04、04a | [消费登记 §4–§7](../../spec/modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md) | [消费与资金事实](../../doc/decisions/2026-11-14-expense-terminology.md)、[消费修改与作废](../../doc/decisions/2026-11-15-expense-entry-review.md) |
 | 03、03a | [收票准入 §4–§7.1](../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) | [主体校验](../../doc/decisions/2026-11-14-invoice-buyer-validation.md)、[收票、修正重验与准入边界](../../doc/decisions/2026-11-15-evidence-reception-review.md) |
 | 04、04b | [报销填报与结算 §4–§7.1](../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | [征召占用 UC2-T12](../../doc/decisions/2026-11-14-import.md#uc2-t12)、[直报关联基数 REV-EXP-26](../../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md)、[术语](../../spec/glossary.md)、[资金安排来源与引用链](../../doc/decisions/2026-11-17-fund-arrangement-source.md) |

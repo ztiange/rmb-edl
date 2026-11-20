@@ -72,7 +72,7 @@ package rmb.domain.accessctl {
             true
         }
 
-        // 幂等建立「报销经办」角色并授予登记直报事由能力（UC-01-02）；成员由权限管理员分配。
+        // 幂等建立「报销经办」角色并授予登记直报事由与申请备用金能力（UC-01-02、UC-01-01）；成员由权限管理员分配。
         op ensureExpenseClaimantRole() : Role {
             val existingRole := rbacService.findRole('expense-claimant')
             val role := if (existingRole !== null) existingRole
@@ -80,6 +80,47 @@ package rmb.domain.accessctl {
             val registerDirectAction := rbacService.findAction('authorder', 'registerDirect')
             if (registerDirectAction !== null) {
                 rbacService.grantPermission(role, registerDirectAction)
+            }
+            val applyAdvanceAction := rbacService.findAction('authorder', 'applyAdvance')
+            if (applyAdvanceAction !== null) {
+                rbacService.grantPermission(role, applyAdvanceAction)
+            }
+            role
+        }
+
+        // 幂等建立「费用审批人」角色并授予备用金审批能力（UC-01-01）；职责指定与角色分配相互独立。
+        op ensureExpenseApproverRole() : Role {
+            val existingRole := rbacService.findRole('expense-approver')
+            val role := if (existingRole !== null) existingRole
+                else rbacService.createRole('expense-approver', '费用审批人')
+            val approveAction := rbacService.findAction('authorder', 'approveAdvance')
+            if (approveAction !== null) {
+                rbacService.grantPermission(role, approveAction)
+            }
+            role
+        }
+
+        // 幂等建立「出纳」角色并授予资金安排办理能力（UC-01-01 步骤 7–8）。
+        op ensureCashierRole() : Role {
+            val existingRole := rbacService.findRole('cashier')
+            val role := if (existingRole !== null) existingRole
+                else rbacService.createRole('cashier', '出纳')
+            val handleAction := rbacService.findAction('fundexecution', 'handleArrangement')
+            if (handleAction !== null) {
+                rbacService.grantPermission(role, handleAction)
+            }
+            role
+        }
+
+        // 幂等建立「流程职责管理员」角色并授予职责配置能力（UC-11-05、REV-ORG-08）；
+        // 配置权限不代表任何业务办理权限。
+        op ensureDutyAdminRole() : Role {
+            val existingRole := rbacService.findRole('duty-admin')
+            val role := if (existingRole !== null) existingRole
+                else rbacService.createRole('duty-admin', '流程职责管理员')
+            val configureAction := rbacService.findAction('duty', 'configureDuty')
+            if (configureAction !== null) {
+                rbacService.grantPermission(role, configureAction)
             }
             role
         }
@@ -91,6 +132,39 @@ package rmb.domain.accessctl {
                 return false
             }
             val role := ensureExpenseClaimantRole()
+            rbacService.assignRole(account, role)
+            true
+        }
+
+        // 把费用审批人角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
+        op bootstrapExpenseApprover(accountId : String) : Boolean {
+            val account := rbacService.findAccount(accountId)
+            if (account === null) {
+                return false
+            }
+            val role := ensureExpenseApproverRole()
+            rbacService.assignRole(account, role)
+            true
+        }
+
+        // 把出纳角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
+        op bootstrapCashier(accountId : String) : Boolean {
+            val account := rbacService.findAccount(accountId)
+            if (account === null) {
+                return false
+            }
+            val role := ensureCashierRole()
+            rbacService.assignRole(account, role)
+            true
+        }
+
+        // 把流程职责管理员角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
+        op bootstrapDutyAdmin(accountId : String) : Boolean {
+            val account := rbacService.findAccount(accountId)
+            if (account === null) {
+                return false
+            }
+            val role := ensureDutyAdminRole()
             rbacService.assignRole(account, role)
             true
         }
@@ -147,6 +221,27 @@ package rmb.domain.accessctl {
 
         update seedExpenseClaimantRole {
             catalog.ensureExpenseClaimantRole()
+        }
+    }
+
+    // 备用金申请与资金办理权限点（UC-01-01、UC-11-05、REV-ORG-08）：
+    // 申请、审批、待办理与职责配置各自独立，职责指定不代授权。
+    upgrade SeedAdvanceCatalog from V_0_3 to V_0_4 {
+
+        inject catalog : AccessCatalogService
+
+        update registerAdvanceCatalog {
+            catalog.ensureAction('authorder', '费用申请', 'applyAdvance', '申请备用金')
+            catalog.ensureAction('authorder', '费用申请', 'approveAdvance', '审批备用金申请')
+            catalog.ensureAction('fundexecution', '资金执行', 'handleArrangement', '办理资金安排')
+            catalog.ensureAction('duty', '流程职责', 'configureDuty', '配置流程职责')
+        }
+
+        update seedAdvanceRoles {
+            catalog.ensureExpenseClaimantRole()
+            catalog.ensureExpenseApproverRole()
+            catalog.ensureCashierRole()
+            catalog.ensureDutyAdminRole()
         }
     }
 }

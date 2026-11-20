@@ -5,7 +5,8 @@ package rmb.domain.authorder {
     import rmb.domain.Money
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.authorder.integration.ApprovalActorRoleAssignmentDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.DisbursementTransactionDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
@@ -24,8 +25,7 @@ package rmb.domain.authorder {
     test-case UC0101AdvanceApplicationAcceptanceTest {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
-        inject approvalActorDAO : ApprovalActorDAO
-        inject approvalAssignmentDAO : ApprovalActorRoleAssignmentDAO
+        inject dutyService : DutyConfigurationService
         inject approvalService : ExpenseApplicationApprovalService
         inject accountDAO : ExpenseCurrentAccountDAO
         inject disbursementDAO : DisbursementTransactionDAO
@@ -44,7 +44,7 @@ package rmb.domain.authorder {
             val applicant := employeeDAO.^create('UC0101-MAIN', '验收申请人')
             val approver := employeeDAO.^create('UC0101-APPROVER', '验收审批人')
             seedFixtures(applicant, 'CC-UC0101', '6222-UC0101', new BigDecimal('10000'))
-            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
 
             // 2. 申请人保存并提交 1000 元备用金申请 → 方案冻结、预算占用、审批待办成立
             val application := applicationService.createAdvanceApplication(applicant, applicant,
@@ -57,7 +57,8 @@ package rmb.domain.authorder {
             assertTrue(application.currentProposal.advanceForm.isPending)
             assertFalse(occupancyDAO.findByRef(application.currentProposal.budgetOccupancyRef).released)
             assertEquals(0, budgetDAO.budgetFor('CC-UC0101', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
-            val approval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            assertNotNull(approval)
             assertEquals('PENDING', approval.outcome)
 
             // 3. 审批人批准 → 申请生效并形成以待放款申请为来源的付款安排，尚无往来账户与发放交易
@@ -143,14 +144,14 @@ package rmb.domain.authorder {
             val applicant := employeeDAO.^create('UC0101-REJECT', '驳回申请人')
             val approver := employeeDAO.^create('UC0101-REJECT-A', '驳回审批人')
             seedFixtures(applicant, 'CC-UC0101R', '6222-UC0101R', new BigDecimal('10000'))
-            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '原始事由', 'CC-UC0101R', money(new BigDecimal('1000')))
             applicationService.submit(applicant, application, new Date())
             val firstProposal := application.currentProposal
             val firstForm := firstProposal.advanceForm
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
-            val firstApproval := approvalService.startApproval(firstForm, applicant, 'ROLE_FINANCE')
+            val firstApproval := approvalService.approvalOf(firstForm)
             firstApproval.pendingApproval_reject('请补充公务事由')
             assertTrue(firstForm.isRejected)
             assertTrue(firstApproval.isFinished)
@@ -172,7 +173,7 @@ package rmb.domain.authorder {
             assertEquals(firstApproval, approvalService.approvalOf(firstForm))
 
             // 3. 新轮审批批准 → 两轮流程均可查询，生效内容取新方案
-            val secondApproval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            val secondApproval := approvalService.approvalOf(application.currentProposal.advanceForm)
             secondApproval.pendingApproval_approve('同意重提申请')
             assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
             assertEquals('补充事由后重提', application.effectiveProposal.purpose)
@@ -184,7 +185,9 @@ package rmb.domain.authorder {
         test-op blocksInsufficientBudgetThenResubmitsWithinAvailableAmount() : void {
             // 1. 准备仅有 500 元预算的申请，尝试提交 1000 元 → 应被拒绝
             val applicant := employeeDAO.^create('UC0101-BUDGET', '预算申请人')
+            val approver := employeeDAO.^create('UC0101-BUDGET-A', '预算审批人')
             seedFixtures(applicant, 'CC-UC0101B', '6222-UC0101B', new BigDecimal('500'))
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '出差调研', 'CC-UC0101B', money(new BigDecimal('1000')))
             try {
@@ -271,11 +274,11 @@ package rmb.domain.authorder {
             val applicant := employeeDAO.^create('UC0101-RESUME', '恢复申请人')
             val approver := employeeDAO.^create('UC0101-RESUME-A', '恢复审批人')
             seedFixtures(applicant, 'CC-UC0101R2', '6222-UC0101R2', new BigDecimal('10000'))
-            approvalAssignmentDAO.^create('ROLE_FINANCE', approvalActorDAO.^create(approver))
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '出差调研', 'CC-UC0101R2', money(new BigDecimal('1000')))
             applicationService.submit(applicant, application, new Date())
-            val approval := approvalService.startApproval(application.currentProposal.advanceForm, applicant, 'ROLE_FINANCE')
+            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意')
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             val occupancyRef := application.effectiveProposal.budgetOccupancyRef

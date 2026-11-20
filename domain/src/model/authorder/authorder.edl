@@ -5,6 +5,8 @@ package rmb.domain.authorder {
     import rmb.domain.expenseaccount.CurrentAccountTransaction
     import rmb.domain.Money
     import rmb.domain.organization.ICostCenterCatalog
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.IProcessDutyCatalog
     import rmb.domain.authorder.port.BudgetPort
     import rmb.domain.authorder.port.QuotaPolicyPort
     import rmb.domain.authorder.port.OutstandingLoanPort
@@ -44,6 +46,7 @@ package rmb.domain.authorder {
         inject outstandingPort : OutstandingLoanPort
         inject budgetPort : BudgetPort
         inject costCenterCatalog : ICostCenterCatalog
+        inject dutyCatalog : IProcessDutyCatalog
 
         override acceptsApplication(application : ExpenseApplication) : Boolean {
             application !== null && application.category == ExpenseApplicationCategory.advance
@@ -89,6 +92,11 @@ package rmb.domain.authorder {
             val usage := outstandingPort.outstandingUsageOf(application.applicant.getId(), application.applicant.getSource(), currency)
             Assert(usage.outstandingCount + 1 <= limits.outstandingCountLimit, '未核销借款笔数超过上限')
             Assert(usage.amount.add(amount.amount).compareTo(limits.outstandingAmountLimit) <= 0, '未核销借款金额超过上限')
+
+            // 提交即进入审批：审批人未指定则整体失败，不占用预算，也不留无待办的待审批
+            // （UC-01-01 §7、UC-11-05 V4、REV-ORG-08）
+            val approver := dutyCatalog.assigneeOf(DutyCode.financeApproval)
+            Assert(approver !== null, '财务审批职责尚未指定员工，不能提交')
 
             val requestKey := String.valueOf(application.getId()) + '-' + proposal.sequenceNo
             val occupancyRef := budgetPort.occupy(costCenter, currency, amount.amount, requestKey)
@@ -424,6 +432,9 @@ package rmb.domain.authorder {
     criteria ExpenseApplicationCriteria for ExpenseApplication {
         applicantId : Long
         condition self.applicant.id = :applicantId
+        // 按申请形式筛选：备用金申请页只看 advance，直报页只看 direct（UC-01-01、UC-01-02）
+        category : ExpenseApplicationCategory
+        condition self.category = :category
     }
 
     // 图 05 的四类具体往来交易中，费用授权拥有备用金发放、员工退款与企业补付三类。

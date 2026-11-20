@@ -16,6 +16,8 @@ public final class Permissions {
     public static final String REIMBURSEMENT = "reimbursement";
     public static final String FUNDEXECUTION = "fundexecution";
     public static final String EVIDENCE = "evidence";
+    // 流程职责是组织模块内的独立能力，资源码与模块名不同（UC-11-05、REV-ORG-08）
+    public static final String DUTY = "duty";
 
     // 访问控制（模块 12）
     public static final String CONFIGURE = "configure";
@@ -27,4 +29,14 @@ public final class Permissions {
 
     // 费用申请（模块 01，UC-01-02）
     public static final String REGISTER_DIRECT = "registerDirect";
+
+    // 备用金申请与审批（模块 01，UC-01-01）：申请与审批分离，职责指定不代授权
+    public static final String APPLY_ADVANCE = "applyAdvance";
+    public static final String APPROVE_ADVANCE = "approveAdvance";
+
+    // 资金办理（模块 13，UC-01-01 步骤 7–8）：出纳承接待办理安排
+    public static final String HANDLE_ARRANGEMENT = "handleArrangement";
+
+    // 流程职责配置（模块 11，UC-11-05、REV-ORG-08）
+    public static final String CONFIGURE_DUTY = "configureDuty";
 }

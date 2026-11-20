@@ -13,11 +13,11 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountService;
-import rmb.domain.authorder.ApprovalActorDAO;
 import rmb.domain.organization.EmployeeUser;
+import rmb.domain.organization.ProcessActorDAO;
 
 // 会话身份桥（REV-AC-07）：会话 accountId → Account → 可选绑定的 EmployeeUser；
-// getCurrentUserAsParty 经 user.employee → ApprovalActor（首次流程参与时建立）。
+// getCurrentUserAsParty 经 user.employee → ProcessActor（首次流程参与时建立，归属组织模块）。
 // 未绑定账号的流程身份为空：可登录、可办有权限的业务，但不能成为流程参与者。
 // 平台当前唯一活消费点是 ProcessManager.createActivity 的 executer 留痕。
 @Service
@@ -27,7 +27,7 @@ public class SessionSystemUserService implements ISystemUserService {
     private AccountService accountService;
 
     @Autowired
-    private ApprovalActorDAO approvalActorDAO;
+    private ProcessActorDAO processActorDAO;
 
     @Override
     @Transactional(readOnly = true)
@@ -48,7 +48,7 @@ public class SessionSystemUserService implements ISystemUserService {
         if (!(user instanceof EmployeeUser employeeUser)) {
             return null;
         }
-        return approvalActorDAO.findByEmployee(employeeUser.getEmployee());
+        return processActorDAO.findByEmployee(employeeUser.getEmployee());
     }
 
     @Override

@@ -12,6 +12,8 @@ package rmb.domain.fundexecution {
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
 
     test-case UC1302FundConfirmationAcceptanceTest {
 
@@ -29,6 +31,7 @@ package rmb.domain.fundexecution {
         inject matchGroupDAO : MatchGroupDAO
         inject rbacService : RbacService
         inject accountService : AccountService
+        inject dutyService : DutyConfigurationService
 
         // 出纳从待匹配安排人工选定多笔不同方向流水，净额一致后确认并移出待匹配列表（UC-13-02 V1、§7.1、§7.2）。
         test-op confirmsDeclaredArrangementWithDirectionalNetAmount() : void {
@@ -101,6 +104,8 @@ package rmb.domain.fundexecution {
         }
 
         private op newDeclaredArrangement() : FundArrangement {
+            // 备用金提交前必须已有财务审批人（UC-11-05），本用例只关心放款后的资金确认
+            ensureFinanceApprover()
             val employee := employeeDAO.^create('UC1302-' + java.util.UUID.randomUUID.toString, '验收申请人')
             val costCenter := 'CC-' + employee.employeeId
             val amount := money('1000')
@@ -114,6 +119,14 @@ package rmb.domain.fundexecution {
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             arrangement.declare('验收出纳', new Date(), 'V-' + employee.employeeId)
             arrangement
+        }
+
+        // 指定财务审批职责人（UC-11-05）：同一验收内复用同一员工，只关心审批已指定
+        private op ensureFinanceApprover() : void {
+            if (employeeDAO.findByEmployeeId('E-APPROVER-UC1302') === null) {
+                employeeDAO.^create('E-APPROVER-UC1302', '验收审批人')
+            }
+            dutyService.assign(DutyCode.financeApproval, 'E-APPROVER-UC1302')
         }
 
         private op importStatement(bankRef : String, signedAmount : String) : BankStatement {

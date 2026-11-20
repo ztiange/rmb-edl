@@ -12,6 +12,7 @@ package rmb.domain.authorder.integration {
     import rmb.domain.authorder.ExpenseApplication
     import rmb.domain.authorder.ExpenseApplicationCategory
     import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.ExpenseApplicationApprovalService
     import rmb.domain.authorder.ReceivingAccount
     import rmb.domain.authorder.RefundTransaction
     import rmb.domain.authorder.RefundTransactionDAO
@@ -125,6 +126,15 @@ package rmb.domain.authorder.integration {
         op abandonDirectDraft(operator : Employee, application : ExpenseApplication, reason : String) : void {
             Assert(application !== null && application.currentProposal !== null
                 && application.currentProposal.directForm !== null, '只有直报申请可作废直报草稿')
+            assertSelfService(operator, application)
+            application.abandon(operator.name, new Date(), reason)
+        }
+
+        // V2：作废备用金草稿；仅本人可作废，作废后不可再修改或提交（UC-01-01 V2）。
+        // 作废人取申请人姓名，与申请单留痕字段同源。
+        op abandonAdvanceDraft(operator : Employee, application : ExpenseApplication, reason : String) : void {
+            Assert(application !== null && application.currentProposal !== null
+                && application.currentProposal.advanceForm !== null, '只有备用金申请可作废备用金草稿')
             assertSelfService(operator, application)
             application.abandon(operator.name, new Date(), reason)
         }
@@ -267,9 +277,10 @@ package rmb.domain.authorder.integration {
         }
     }
 
-    // 备用金形式批准后形成首次放款安排；状态机触发事件，跨模块事实由编排层落地。
+    // 备用金形式提交即进入审批、批准后形成首次放款安排；状态机触发事件，跨模块事实由编排层落地。
     entity-events-listener AdvanceApplicationFormEvents for AdvanceApplicationForm {
         inject fundService : ExpenseApplicationFundService
+        inject approvalService : ExpenseApplicationApprovalService
 
         on approve(approvedAt : Date) {
             val application := ^entity.application
@@ -278,7 +289,17 @@ package rmb.domain.authorder.integration {
             }
         }
 
-        on submitForApproval(submittedAt : Date) {}
+        // 提交受理成功的同时建立审批流程并确定审批人（UC-01-01 §7、REV-ORG-08）：
+        // 同一事务内完成；启动失败则提交整体回滚，不保留「已提交但无待办」。
+        on submitForApproval(submittedAt : Date) {
+            val application := ^entity.application
+            if (application !== null && ^entity.isPending) {
+                val applicant := ref-resolve application.applicant
+                Assert(applicant !== null, '申请人员工档案不存在')
+                approvalService.startApproval(^entity, applicant)
+            }
+        }
+
         on reject(rejectedAt : Date) {}
         on markDisbursed(disbursedAt : Date) {}
         on markEconomicallySettled() {}

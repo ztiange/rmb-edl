@@ -3,34 +3,10 @@ package rmb.domain.authorder {
     import java.math.BigDecimal
     import java.util.Date
     import edu.fudan.langlab.domain.organization.Party
-    import edu.fudan.langlab.domain.workflow.UserActor
+    import rmb.domain.organization.DutyCode
     import rmb.domain.organization.Employee
-    import rmb.domain.authorder.port.ApprovalActorContext
-    import rmb.domain.authorder.port.ApprovalActorPort
+    import rmb.domain.organization.IProcessDutyCatalog
     import static com.uniquesoft.uidl.validation.Validates.*
-
-    // 流程参与者适配：任务系统只接受 UserActor 作为待办归属（REV-AC-07）；
-    // 该实体只承载“员工如何成为流程参与者”，不承担角色选择策略。
-    entity ApprovalActor extends UserActor {
-        required employee : Employee
-
-        op getEntityName() : String {
-            employee.name
-        }
-    }
-
-    entity-dao ApprovalActorDAO for ApprovalActor {
-        op ^create(employee : Employee) : ApprovalActor {
-            Assert(employee !== null, '员工档案不能为空')
-            Assert(findByEmployee(employee) === null, '同一员工不能重复建立流程参与者')
-            // 平台身份在首次流程参与时建立（REV-AC-07，沿用 TSKUserOwner 按需创建约定）
-            create ApprovalActor(employee.ensureUser, employee)
-        }
-
-        op findByEmployee(employee : Employee) : ApprovalActor {
-            #[from ApprovalActor as a where a.employee = {employee}].uniqueResult
-        }
-    }
 
     // 备用金审批流程：一份备用金形式对应至多一个审批流程实例。
     // 直报没有处理记录，也不建立流程实例。
@@ -40,17 +16,15 @@ package rmb.domain.authorder {
         applicantId : String
         costCenter : String
         amount : BigDecimal
-        approverRole : String
+        // 本节点需要的流程职责：备用金审批取「财务审批」（UC-11-05、REV-ORG-08）
+        dutyCode : DutyCode
         outcome : String
 
-        inject approvalActorPort : ApprovalActorPort
+        inject dutyCatalog : IProcessDutyCatalog
 
-        op approvalContext() : ApprovalActorContext {
-            new ApprovalActorContext(form.application.getId(), form.getId(), applicantId, costCenter, amount)
-        }
-
+        // 按职责码取唯一责任人；未指定即启动失败，不返回候选或默认责任人（WF-R3）
         op resolveApprover() : Party {
-            approvalActorPort.actorForRole(approverRole, approvalContext())
+            dutyCatalog.actorFor(dutyCode)
         }
 
         actor approver {
@@ -59,7 +33,7 @@ package rmb.domain.authorder {
 
         activity pendingApproval() '待审批'
 
-        start(form : AdvanceApplicationForm, applicant : Employee, approverRole : String) : pendingApproval {
+        start(form : AdvanceApplicationForm, applicant : Employee) : pendingApproval {
             Assert(form !== null && form.isPending, '备用金形式不在待审批状态')
             val application := form.application
             Assert(application !== null, '审批形式必须属于费用申请')
@@ -68,12 +42,11 @@ package rmb.domain.authorder {
             Assert(proposal.advanceForm !== null && proposal.advanceForm.getId() == form.getId(),
                 '只能审批当前提交的备用金形式')
             Assert(applicant !== null, '申请人不能为空')
-            Assert(approverRole !== null && approverRole.trim.length > 0, '审批角色不能为空')
             this.form := form
             this.applicantId := applicant.employeeId
             this.costCenter := proposal.costCenter
             this.amount := form.amount.amount
-            this.approverRole := approverRole
+            this.dutyCode := DutyCode.financeApproval
             this.outcome := 'PENDING'
         } log-message {
             '提交备用金申请审批'
@@ -102,10 +75,11 @@ package rmb.domain.authorder {
         }
     }
 
-    // 编排入口：提交成功后按当前备用金形式启动审批；旧形式的历史流程不被后续轮次覆盖。
+    // 编排入口：提交受理的同时按当前备用金形式启动审批（UC-01-01 §7）；
+    // 旧形式的历史流程不被后续轮次覆盖。
     service ExpenseApplicationApprovalService {
 
-        op startApproval(form : AdvanceApplicationForm, applicant : Employee, approverRole : String) : ExpenseApplicationApproval {
+        op startApproval(form : AdvanceApplicationForm, applicant : Employee) : ExpenseApplicationApproval {
             Assert(form !== null && form.isPending, '备用金形式不在待审批状态')
             val application := form.application
             Assert(application !== null, '审批形式必须属于费用申请')
@@ -114,10 +88,9 @@ package rmb.domain.authorder {
             Assert(proposal.advanceForm !== null && proposal.advanceForm.getId() == form.getId(),
                 '只能审批当前提交的备用金形式')
             Assert(applicant !== null, '申请人不能为空')
-            Assert(approverRole !== null && approverRole.trim.length > 0, '审批角色不能为空')
             Assert(approvalOf(form) === null, '该备用金形式已有审批流程')
             val approval := create ExpenseApplicationApproval()
-            approval.^start(form, applicant, approverRole)
+            approval.^start(form, applicant)
             approval
         }
 
@@ -128,6 +101,12 @@ package rmb.domain.authorder {
         // 旧形式与旧流程长期保留；按申请查询可得到全部历史轮次。
         op approvalsOf(application : ExpenseApplication) : Iterable<ExpenseApplicationApproval> {
             #[from ExpenseApplicationApproval as p where p.form.application = {application}].list
+        }
+
+        // 待审批实例（审批工作台）：尚未出结果的审批流程（outcome 仍为 PENDING）；
+        // 按责任人过滤归应用层（UC-01-01 §7、UC-11-05）。
+        op pendingApprovals() : Iterable<ExpenseApplicationApproval> {
+            #[from ExpenseApplicationApproval as p where p.outcome = 'PENDING'].list
         }
     }
 }

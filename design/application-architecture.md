@@ -58,7 +58,7 @@ rmb-edl/
 - **Controller**：HTTP 参数 ↔ DTO 转换、会话身份取用、调用前鉴权；不含业务判断；
 - **AppService**：一个用例方法对应一段编排，`@Transactional` 边界在此；跨模块一致性（交易创建、记账、资金事实）由调用方 AppService 协调——落实 [00-architecture §3](../domain/design/modules/00-architecture/00-architecture.md)「跨模块编排归应用层，事务边界与失败恢复归调用方」；
 - **生成的 DAO / 服务 bean**：领域规则与状态机的唯一执行者，直接注入使用。
-- **流程引擎身份**：运行时 `ProcessManagerImpl` 需要 `ISystemUserService` bean（domain 测试用 EDL 桩满足）；app 层 `SessionSystemUserService` 已实现会话身份桥（REV-AC-07）：会话 accountId → Account → 可选绑定的 EmployeeUser，`getCurrentUserAsParty` 经 user.employee → ApprovalActor；未绑定账号身份为空。平台唯一活消费点是 `ProcessManager.createActivity` 的 executer 留痕（`ActivityLogService` 无调用方；状态机日志走另一接口 `ICurrentLoginUserService`，当前 NULLIMPL，是否接会话待裁决）。
+- **流程引擎身份**：运行时 `ProcessManagerImpl` 需要 `ISystemUserService` bean（domain 测试用 EDL 桩满足）；app 层 `SessionSystemUserService` 已实现会话身份桥（REV-AC-07）：会话 accountId → Account → 可选绑定的 EmployeeUser，`getCurrentUserAsParty` 经 user.employee → ProcessActor；未绑定账号身份为空。平台唯一活消费点是 `ProcessManager.createActivity` 的 executer 留痕（`ActivityLogService` 无调用方；状态机日志走另一接口 `ICurrentLoginUserService`，当前 NULLIMPL，是否接会话待裁决）。
 
 ## 4. API 与鉴权契约
 

@@ -26,6 +26,7 @@ import rmb.app.common.ApiRejection;
 import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.DirectApplicationForm;
 import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.ExpenseApplicationCategory;
 import rmb.domain.authorder.ExpenseApplicationCriteria;
 import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.authorder.integration.ExpenseApplicationService;
@@ -99,6 +100,8 @@ public class DirectApplicationController {
 
         ExpenseApplicationCriteria criteria = objectFactory.createQueryCriteria(ExpenseApplicationCriteria.class);
         criteria.setApplicantId(employee.getId());
+        // 同一员工可能同时持有备用金与直报单据，两类共用一张单据表：直报页只看直报类别
+        criteria.setCategory(ExpenseApplicationCategory.direct);
         criteria.addDESC("id");
         criteria.setStart(safePage * safeSize);
         criteria.setLimit(safeSize);
@@ -192,10 +195,11 @@ public class DirectApplicationController {
         return employeeUser.getEmployee();
     }
 
-    // 非本人或非员工来源的申请按不存在处理：不暴露他人在办单据的存在性
+    // 非本人、非直报类别或非员工来源的申请按不存在处理：不暴露他人在办单据，也不让备用金单据走直报入口
     private ExpenseApplication requireOwn(long id, Employee employee) {
         ExpenseApplication application = applicationDAO.findById(id);
-        if (application == null || application.getApplicant() == null
+        if (application == null || application.getCategory() != ExpenseApplicationCategory.direct
+                || application.getApplicant() == null
                 || !Objects.equals(application.getApplicant().getId(), employee.getId())
                 || !EMPLOYEE_SOURCE.equals(application.getApplicant().getSource())) {
             throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "费用申请不存在");
