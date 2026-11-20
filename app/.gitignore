@@ -1,6 +1,9 @@
 # Maven 构建产物
 target/
 
+# 本地启动日志
+run.log
+
 # 开发库（HSQLDB 文件库，本地数据不入库）
 data/
 

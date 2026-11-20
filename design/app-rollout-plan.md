@@ -129,8 +129,9 @@
 - **不在范围**：报销引用（步骤 10）；预算与收款账户以外的结算动作。
 - **验收**：登记结果可观察（申请单生效、事由与归属定格、零余额往来账户开立）、重复登记与本人办理约束按用例拒绝。
 - **前确认项**：Q4（已裁决：开发种子播种员工、收款账户与费用归属）；身份来源（开发种子绑定 admin 流程身份）；新增权限点 `authorder:registerDirect`；新增 `ExpenseApplicationCriteria`（2026-11-19 裁决）。
-- **状态**：2026-11-19 实现完成，待验收确认。domain：新增 `ExpenseApplicationCriteria`（按申请人 ref 身份 id 筛选；`source` 是 ref 契约保留名，不入查询条件）、`ExpenseApplicationService.abandonDirectDraft`（本人办理守卫在服务层）、`SeedAuthorderCatalog` 升级登记 `authorder:registerDirect` 与「报销经办」角色；模型测试 123 项通过（新增 `DirectApplicationTest` 2 项）。app：`DirectApplicationController` 7 个端点（列表 / 建档 / 详情 / 修改 / 提交 / 作废 / 表单前置信息，均需 `authorder:registerDirect`），非本人申请按不存在处理，未绑定员工流程身份的账号 403 `EMPLOYEE_IDENTITY_REQUIRED`；开发种子把 E1001 绑定报销经办角色。前端：直报事由登记页（列表、保存 / 整体修改草稿、提交登记、作废，展开行展示收款账户与留痕），菜单与路由守卫共用 `authorder:registerDirect`。
-- **遗留**：升级链单次遍历受 Spring bean 顺序影响，版本链后段在「同进程内的全新库」可能轮不到执行且无第二次机会；本步以 app 层 `UpgradeChainConvergence` 重复遍历至版本收敛（不改运行时与生成物），运行时/生成物侧是否需要根治待裁决。
+- **状态**：2026-11-20 验收确认（验收记录见下）。domain：新增 `ExpenseApplicationCriteria`（按申请人 ref 身份 id 筛选；`source` 是 ref 契约保留名，不入查询条件）、`ExpenseApplicationService.abandonDirectDraft`（本人办理守卫在服务层）、`SeedAuthorderCatalog` 升级登记 `authorder:registerDirect` 与「报销经办」角色；模型测试 123 项通过（新增 `DirectApplicationTest` 2 项）。app：`DirectApplicationController` 7 个端点（列表 / 建档 / 详情 / 修改 / 提交 / 作废 / 表单前置信息，均需 `authorder:registerDirect`），非本人申请按不存在处理，未绑定员工流程身份的账号 403 `EMPLOYEE_IDENTITY_REQUIRED`；开发种子把 E1001 绑定报销经办角色。前端：直报事由登记页（列表、保存 / 整体修改草稿、提交登记、作废，展开行展示收款账户与留痕），菜单与路由守卫共用 `authorder:registerDirect`。
+- **验收记录**：domain 123 项、app 99 项测试通过（含 `UC0102DirectApplicationAcceptanceTest` 4 项、直报全闭环 E2E 1 项、`UpgradeChainConvergenceTest` 57 项、`UpgradeChainIntegrationTest` 14 项）；打包后既有开发库（`V_0_2`）与全新内存库首启均收敛至 `V_0_3`；浏览器走查覆盖新建 / 修改 / 提交 / 作废、展开行留痕与无权限态 403。
+- **遗留**：运行时升级器只按注入顺序单次执行，版本链后段在全新库可能轮不到。本步在 app 层 `UpgradeChainConvergence` 用显式顺序执行并断言每段版本推进、校验历史记账一致性，同时排除运行时 `UpgradeApplicationListener`，全段失败即回滚；`UPGRADES` 清单需与 `access-catalog.edl` 的升级声明人工同步（漏改会 fail-fast）。机制侧根治（升级计划、稳定历史身份、事务边界）见 [edl-evolution/04](../edl-evolution/04-upgrade-review.md) 与 [05](../edl-evolution/05-upgrade-usage-proposal.md)，方案待裁决。
 
 ### 步骤 5：备用金申请（至放款安排形成）
 

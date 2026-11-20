@@ -4,6 +4,8 @@
 
 本次只读盘点，只修改本目录资料；没有修改语言、运行时、模型、测试或构建配置，也没有执行生成、编译或测试。**本文的所有“有测试”都指已检查测试源码及启用入口，不代表本轮运行通过。**
 
+2026-11-20 补充：后续 [upgrade 专项评审](04-upgrade-review.md#2-基线与证据边界) 实际重跑了 rmb-edl 权限目录测试，并执行补丁控制流及事务属性探针；它们不改变本文初轮静态盘点的历史边界，也不代表多实例/回滚测试已经通过。
+
 ## 1. 读法与范围
 
 ### 实现状态与测试证据分别记录
@@ -191,7 +193,7 @@
 | `find` | 有实现：ObjectFactory.get [表达式编译][persistence-compiler] | P/J；未见 DSL 查得结果的专项 E |
 | `findby` / `findby …()` | 有实现：创建条件对象 [表达式编译][persistence-compiler] | 两种写法均有 G/J/E：状态过滤与统计 |
 | `delete` / `deactive` | 有实现：分别调用 delete / logicDelete [表达式编译][persistence-compiler] | delete 在 query-service 有 G/J，但 archive 未调用；[运行时 API 测试][runtime-persistence-tests]区分删除与失活，不是 DSL 两分支的 E |
-| `upgrade` / from、to、update、inject | 有实现：版本／已执行检查、update 执行记录及可选版本推进 [Upgrader][upgrade-infer] | P；业务升级模型进入 J 路径；版本门禁、幂等、执行顺序未见专项 E |
+| `upgrade` / from、to、update、inject | 有实现：版本／已执行检查、update 执行记录及可选版本推进 [Upgrader][upgrade-infer]；执行规划、历史身份与事务边界缺陷见 [后续专项评审](04-upgrade-review.md) | 初轮：P；业务升级模型进入 J 路径；版本门禁、幂等、执行顺序未见专项 E。2026-11-20：应用目录测试 4 项通过，另有临时补丁/事务属性探针；不是通用迁移机制全量验收 |
 | `test-case` / `test-op` / annotations | 有实现：固定 BaseTest 与 Spring context，test-op 生成 JUnit4 Test，并复制显式注解 [TestCase][test-infer] / [Operation][operation-infer] | P/G/J；[执行器][test-runner]确实发现测试类并检查执行数／失败数；自定义 annotations 效果未见专项 E |
 | test-case `extends` | **仅语法**：父 test-case 未进入生成继承关系 [TestCase][test-infer] | 未见继承测试行为的专项 E |
 
