@@ -166,7 +166,9 @@ class BankStatementImportControllerTest {
                 .andExpect(jsonPath("$.errorCount").value(2))
                 .andExpect(jsonPath("$.items[1].kind").value("error"))
                 .andExpect(jsonPath("$.items[1].reason").value(org.hamcrest.Matchers.containsString("第5行")))
-                .andExpect(jsonPath("$.items[2].reason").value(org.hamcrest.Matchers.containsString("借方与贷方金额")));
+                .andExpect(jsonPath("$.items[2].reason").value(org.hamcrest.Matchers.containsString("借方与贷方金额")))
+                .andExpect(jsonPath("$.items[2].amount").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$.items[2].fundDirection").value(org.hamcrest.Matchers.nullValue()));
 
         // 3. 尝试导入 → 整批拒绝，流水不新增，异常批次留痕
         mockMvc.perform(multipart(BASE + "/import").file(file)

@@ -162,7 +162,7 @@ export default function StatementImportPage() {
                 {
                   title: '分类',
                   dataIndex: 'kind',
-                  width: 120,
+                  width: 140,
                   render: (value: string | null, record) => {
                     const tag = value ? KIND_TAGS[value] : undefined;
                     return tag ? <Tag color={tag.color}>{tag.text}</Tag> : (record.kindLabel ?? '-');

@@ -153,6 +153,9 @@ public class BankStatementExcelParser {
         BigDecimal debit = amountOf(textAt(row, columns.get(COL_DEBIT), formatter));
         BigDecimal credit = amountOf(textAt(row, columns.get(COL_CREDIT), formatter));
         if ((debit != null) == (credit != null)) {
+            // 借贷无法归一：该行没有可信金额，连同方向一起置空（datatype 默认 Money 是 0，不置空会显示成 0.00）
+            result.setAmount(null);
+            result.setFundDirection(null);
             result.setParseError("借方与贷方金额必须恰好一列有值");
             return result;
         }
