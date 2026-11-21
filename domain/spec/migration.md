@@ -8,7 +8,7 @@
 
 | 来源范围 | 当前入口 | 迁移记录与依据 |
 |---|---|---|
-| 旧 module-01 的申请、审批及 module-05 的付款办理 | [UC-01-01 备用金申请](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)；执行确认由 module-13 支持 | 现归备用金申请主流程；直报另见 [UC-01-02](modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)；[来源 01–02](../doc/history/2026-11-14-migration.md#source-01)、[UC1-N1](../doc/decisions/2026-11-14-import.md#uc1-n1)。2026-11-15 起申请方案与处理记录按 [REV-EXP-20](../doc/decisions/2026-11-15-expense-application-proposal.md) 迁移，审批流程归备用金形式按 [REV-EXP-23](../doc/decisions/2026-11-15-approval-record-on-advance-form.md) 调整，申请形式多态承接类别行为、申请单只保留共同事实按 [REV-EXP-24](../doc/decisions/2026-11-15-form-polymorphic-behavior.md) 落地；备用金形式成为申请状态唯一权威，借款仅保留资金事实，首次放款与直报开户来源归费用申请单。审批参与者来源按 [REV-ORG-02](../doc/decisions/2026-11-15-approval-actor-resolution.md) 适配；借款时点与直报开户见 [REV-EXP-21](../doc/decisions/2026-11-15-advance-loan-at-disbursement.md) |
+| 旧 module-01 的申请、审批及 module-05 的付款办理 | [UC-01-01 备用金申请](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)；执行确认由 module-13 支持 | 现归备用金申请主流程；直报的填写与提交见 [UC-02-03](modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)；[来源 01–02](../doc/history/2026-11-14-migration.md#source-01)、[UC1-N1](../doc/decisions/2026-11-14-import.md#uc1-n1)。2026-11-15 起申请方案与处理记录按 [REV-EXP-20](../doc/decisions/2026-11-15-expense-application-proposal.md) 迁移，审批流程归备用金形式按 [REV-EXP-23](../doc/decisions/2026-11-15-approval-record-on-advance-form.md) 调整，申请形式多态承接类别行为、申请单只保留共同事实按 [REV-EXP-24](../doc/decisions/2026-11-15-form-polymorphic-behavior.md) 落地；备用金形式成为申请状态唯一权威，借款仅保留资金事实，首次放款与直报开户来源归费用申请单。审批参与者来源按 [REV-ORG-02](../doc/decisions/2026-11-15-approval-actor-resolution.md) 适配；借款时点与直报开户见 [REV-EXP-21](../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)，直报随报销提交成立见 [REV-EXP-45](../doc/decisions/2026-11-21-direct-report-unified-submission.md) |
 | 旧 module-02 消费记账；旧 UC-02-02 归属改判与作废重录、UC-02-03 修改 | [UC-02-01 消费登记](modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md) | 采用先记后组单，修改/作废见当前 V1/V2；旧扫码/平台编号已失效；[来源 04](../doc/history/2026-11-14-migration.md#source-04)、[UC2-T1](../doc/decisions/2026-11-14-import.md#uc2-t1) |
 | 旧 module-04 的整理核销、审批生效、结算移交 | [UC-02-02 报销填报与结算](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | 合为本张报销的端到端办理；[来源 03](../doc/history/2026-11-14-migration.md#source-03)、[来源 05](../doc/history/2026-11-14-migration.md#source-05) |
 | 旧 module-05 的 UC-05-03 流水导入、UC-05-04 匹配核对 | [module-13 资金执行](modules/module-13-fund-execution/README.md) | 办理及声明归消费方，导入与匹配归支持用例；[来源 06](../doc/history/2026-11-14-migration.md#source-06)。该历史说明自述 2026-11-11 口径，未取得独立原始确认记录 |
@@ -20,6 +20,10 @@
 ## 收票需求归属调整
 
 原 module-16 / UC-16-01 → [module-02 / UC-16-01](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)，旧路径保留导航。迁移依据：[REV-EXP-44](../doc/decisions/2026-11-21-reimbursement-material-preparation.md)。
+
+## 直报填报归属调整
+
+原 UC-01-02 直报事由登记（module-01）→ [UC-02-03 直报填报与提交](modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)（module-02）：直报不再单独办理事由登记，事由、费用归属与收款资料随整单一次提交成立，提交前及驳回后可随整单修改。原 UC-01-02 路径保留导航，编号不复用。迁移依据：[REV-EXP-45](../doc/decisions/2026-11-21-direct-report-unified-submission.md)。
 
 ## 迁移待办入口
 

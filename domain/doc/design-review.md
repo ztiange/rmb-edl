@@ -85,6 +85,11 @@
 - 问题：UC-02-02 将材料准备整体前置，与员工在报销填报内录票的操作事实脱节。
 - 处理状态与依据：[需求评审第 19 项](../spec/reviews/expense-flow.md#19-报销填报内的消费登记与收票衔接)。
 
+### C8 直报事由登记被误作独立前置（中）
+
+- 问题：原 UC-01-02 把直报事由登记单列为可独立提交的动作，UC-02-02 以其已登记为前置，与「直报填写时同时填写消费、消费凭证并一次提交」的业务事实不符；概念上把一个业务目标拆成了两次办理。
+- 处理状态与依据：[REV-EXP-45](decisions/2026-11-21-direct-report-unified-submission.md)，结果入口 [UC-02-03](../spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[需求评审第 20 项](../spec/reviews/expense-flow.md#20-直报事由登记被误作独立前置)。
+
 ## 三、关联
 
 旧库审查时，征召关系（消费明细/凭证被核销单占用、作废前查占用、草稿不占用）未发现断链。`PayEvidenceLedger` 绑定存在（from-evidence.ddd），当时问题在命名（N2）。2026-11-14 的 UC2-T12 已将本工程口径改为草稿征召即排他占用，见 [评审台账 02](../spec/reviews/expense-flow.md#02-消费修改与作废窗口)。

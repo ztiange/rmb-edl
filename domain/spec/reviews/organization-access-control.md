@@ -84,7 +84,7 @@
 
 **证据**
 
-- 以下用例把“员工身份与所属组织已确认”列为前置条件：[UC-01-01](../modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-01-02](../modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)、[UC-02-01](../modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md)、[UC-02-02](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[UC-16-01](../modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)。
+- 以下用例把“员工身份与所属组织已确认”列为前置条件：[UC-01-01](../modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-02-03](../modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[UC-02-01](../modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md)、[UC-02-02](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[UC-16-01](../modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)。
 - [UC-11-01 §8](../modules/module-11-organization/use-cases/UC-11-01-员工入职与账号开通.md#8-异常todo) 原先把组织单元与汇报关系列为“费用归属与审批矩阵的前置”，但该用例已退出本模块现行范围。
 
 **影响**

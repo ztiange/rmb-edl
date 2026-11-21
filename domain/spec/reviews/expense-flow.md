@@ -184,6 +184,12 @@ UC-02-01 把消费登记写成「入账」，与 C5 冲突。UC-01-01 步骤 4.c
 
 问题见 [C7](../../doc/design-review.md#c7-材料准备前置化与报销操作流程脱节中)，处理依据为 [REV-EXP-44](../../doc/decisions/2026-11-21-reimbursement-material-preparation.md)。结果入口：[填报流程](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#51-步骤-2填报材料准备与征召)、[续办分支](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#64-材料准备与续办两模式适用)、[验收覆盖状态](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
 
+## 20 直报事由登记被误作独立前置
+
+**需求已调整 · G-05 / G-08**
+
+问题见 [C8](../../doc/design-review.md#c8-直报事由登记被误作独立前置中)，处理依据为 [REV-EXP-45](../../doc/decisions/2026-11-21-direct-report-unified-submission.md)。结果入口：[直报填报与提交](../modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[UC-02-02 §3 前置条件](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#3-前置条件)、[UC-01-02 导航](../modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)。
+
 ## 历史文档整理（06 后续）
 
 2026-11-14 经确认：移植说明从用例及模块正文移出，原文封存于[历史快照](../../doc/history/2026-11-14-migration.md)，旧新对应关系及待办归[移植清单](../migration.md)。术语表 22 条裁决迁入[决策日志](../../doc/decisions/2026-11-14-import.md)，术语表保留链接索引。费用申请原移植说明中的人民币范围移入 §7；未核实的历史陈述不作为新增裁决。维护约定见 [DOC-20261114-01](../../doc/decisions/2026-11-14-document-history.md)。
