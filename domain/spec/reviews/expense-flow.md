@@ -178,6 +178,12 @@ UC-02-01 把消费登记写成「入账」，与 C5 冲突。UC-01-01 步骤 4.c
 
 2026-11-14 用户要求作为待定分支流程保留，已列入 [UC-01-01 V11](../modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md#6-变体分支逐项评审)，待裁决问题归 §8。讨论中的申请人发起、出纳核实、财务确认及全额释放预算等方案未获业务确认，不写入确定流程；整项业务取消与仅取消预支的边界亦保留待定。记录见 [REV-EXP-18](../../doc/decisions/2026-11-14-loan-termination-pending.md)。
 
+## 19 报销填报内的消费登记与收票衔接
+
+**需求已调整 · G-05 / G-06 / G-08**
+
+问题见 [C7](../../doc/design-review.md#c7-材料准备前置化与报销操作流程脱节中)，处理依据为 [REV-EXP-44](../../doc/decisions/2026-11-21-reimbursement-material-preparation.md)。结果入口：[填报流程](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#51-步骤-2填报材料准备与征召)、[续办分支](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#64-材料准备与续办两模式适用)、[验收覆盖状态](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
+
 ## 历史文档整理（06 后续）
 
 2026-11-14 经确认：移植说明从用例及模块正文移出，原文封存于[历史快照](../../doc/history/2026-11-14-migration.md)，旧新对应关系及待办归[移植清单](../migration.md)。术语表 22 条裁决迁入[决策日志](../../doc/decisions/2026-11-14-import.md)，术语表保留链接索引。费用申请原移植说明中的人民币范围移入 §7；未核实的历史陈述不作为新增裁决。维护约定见 [DOC-20261114-01](../../doc/decisions/2026-11-14-document-history.md)。

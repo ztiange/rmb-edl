@@ -1,6 +1,6 @@
 # 03 · 消费凭证模块设计说明
 
-> 状态：设计说明。模块对应 [module-16 票据归集与准入](../../../spec/modules/module-16-evidence-management/README.md)，设计视图编号 03（两套编号的对应见 [00 应用架构说明 §2](../00-architecture/00-architecture.md)）。
+> 状态：设计说明。需求对应 [UC-16-01 收票与校验准入](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)，设计视图编号 03（对应见 [00 应用架构说明 §2](../00-architecture/00-architecture.md)）。
 >
 > 图形：[03 消费凭证](uml/03-evidence.svg) · [03a 消费凭证生命周期](uml/03a-evidence-lifecycle.svg)  
 > 源码：[03-evidence.puml](uml/03-evidence.puml) · [03a-evidence-lifecycle.puml](uml/03a-evidence-lifecycle.puml)
@@ -31,7 +31,7 @@
 
 ### 1.3 核心语义
 
-- **准入不等于认账**：入池只表示收票时通过本系统规定的校验，具备按归属征召的资格；不代表公司认账或交易真实性保证，不替代报销的金额、归属与占用审查（[UC-16-01 §7](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)）。
+- **准入不等于认账**：入池只表示收票时通过本系统规定的校验，具备按归属征召的资格；不代表公司认账或交易真实性保证，不替代报销的金额、归属与占用审查（[UC-16-01 §7](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)）。
 - **归属个人**：票据归属＝上传人；征召限归属人，财务/审计企业级可见（UC-16-01 §7）。
 
 ## 2. 领域结构
@@ -46,10 +46,10 @@
 
 ### 2.2 不变式
 
-仅列 UML 语法无法表达的约束；校验流程与拒绝语义以 [UC-16-01](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) 为权威。
+仅列 UML 语法无法表达的约束；校验流程与拒绝语义以 [UC-16-01](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md) 为权威。
 
 1. **查重键与企业级范围**：查重键＝形态＋编号（税务发票代码＋号码，全电仅号码），金额/日期不参与；对企业其他票据记录查重，范围不随上传人变化，重验排除当前收票记录自身；无编号不入池（UC-16-01 §7、V1）。
-2. **主体两项一致**：票面购买方名称与纳税人识别号均须与公司登记资料的同一主体一致，任一缺失或不符拒绝准入；本期单法人（[UC-16-01 §7.1](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-12](../../../doc/decisions/2026-11-14-invoice-buyer-validation.md)）。
+2. **主体两项一致**：票面购买方名称与纳税人识别号均须与公司登记资料的同一主体一致，任一缺失或不符拒绝准入；本期单法人（[UC-16-01 §7.1](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-12](../../../doc/decisions/2026-11-14-invoice-buyer-validation.md)）。
 
 ### 2.3 状态机视图
 
@@ -65,7 +65,7 @@
 
 | 接口 | 调用方 | 输入（业务事实） | 结果 | 用例锚点 |
 | --- | --- | --- | --- | --- |
-| 收票登记 | 员工 | 票据影像或手工票面 | 收票登记成立，归属上传人 | [UC-16-01 步骤 1–2](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) |
+| 收票登记 | 员工 | 票据影像或手工票面 | 收票登记成立，归属上传人 | [UC-16-01 步骤 1–2](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md) |
 | 核对修正 | 员工 | 凭证标识、实际票面 | 整体替换票面并留痕，身份不变 | UC-16-01 V3、V5 |
 | 提交校验 | 员工（系统分派） | 凭证标识 | 全部通过则准入并定格；否则拒绝留痕 | UC-16-01 步骤 3–6、V1/V2/V6 |
 | 查询已准入票据与归属 | 报销 | 归属人 | 可征召票据及校验留痕；征召条件校验由报销执行 | [UC-02-02 §7.1](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) |
@@ -104,10 +104,10 @@
 
 | 设计点 | 需求依据 |
 | --- | --- |
-| 单一凭证身份、收票/被拒/准入状态与修正窗口 | [UC-16-01 §4–§7](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-29](../../../doc/decisions/2026-11-15-evidence-reception-review.md) |
-| 查重键、企业级查重与命中拦截 | [UC-16-01 §7、V1](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-29](../../../doc/decisions/2026-11-15-evidence-reception-review.md) |
-| 购买方主体两项一致 | [UC-16-01 §7.1](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-12](../../../doc/decisions/2026-11-14-invoice-buyer-validation.md) |
-| 准入不等于认账、占用归报销 | [UC-16-01 §7](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)、[UC-02-02 §7.1](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) |
+| 单一凭证身份、收票/被拒/准入状态与修正窗口 | [UC-16-01 §4–§7](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-29](../../../doc/decisions/2026-11-15-evidence-reception-review.md) |
+| 查重键、企业级查重与命中拦截 | [UC-16-01 §7、V1](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-29](../../../doc/decisions/2026-11-15-evidence-reception-review.md) |
+| 购买方主体两项一致 | [UC-16-01 §7.1](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)、[REV-EXP-12](../../../doc/decisions/2026-11-14-invoice-buyer-validation.md) |
+| 准入不等于认账、占用归报销 | [UC-16-01 §7](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)、[UC-02-02 §7.1](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) |
 | 币种本期 CNY | [币种规则](../../../spec/cross-cutting/currency-policy.md) |
 
 ## 6. 待裁决
@@ -117,4 +117,4 @@
 | 已征召/已认账票据的更正 | 红冲与作废本期均不支持，准入后票面定格 | 红冲窗口与形态随 UC-16-01 §8 评审，不预设更正迁移 |
 | 验真与 OCR 契约 | 外部平台查验字段、OCR 失败重试与人工补录衔接未定 | 随 UC-16-01 §8 逐项评审，不提前固定报文结构 |
 
-用例级待评审事项不在此重复：特殊票据免验、多主体、批量数量与系统外查重边界见 [UC-16-01 §8](../../../spec/modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md)。
+用例级待评审事项不在此重复：特殊票据免验、多主体、批量数量与系统外查重边界见 [UC-16-01 §8](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)。

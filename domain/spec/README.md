@@ -56,7 +56,7 @@
 | 段 | 主用例 | 业务含义 | 业务结果 |
 |---|---|---|---|
 | 计划（事前授权） | UC1 费用授权 | 费用申请（事由/归属）→ 备用金：审批→放款→欠款成立；直报：登记即用 | [备用金申请](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)成立员工欠款；[直报事由登记](modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)形成可引用申请 |
-| 执行（确认与结算） | UC2 报销 | 消费登记 → 填报提交 → 审批/财务审核 → 认账生效 → 多退少补收付 | 本张报销单结清；借款经济结清为条件性关联结果，见 [UC-02-02 §4](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#4-后置条件) |
+| 执行（确认与结算） | UC2 报销 | 填报（含消费登记、收票准入或已有材料选用）→ 提交 → 审批/财务审核 → 认账生效 → 多退少补收付 | 本张报销单结清；借款经济结清为条件性关联结果，见 [UC-02-02 §4](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#4-后置条件) |
 | 关账（法定收尾） | UC3 核算与关账 | 科目映射 → 分录 → ERP → 凭证号回写 → 关账门禁 → 法律关闭 → 归档 | 法律关闭（凭证回写＋归档） |
 
 **边界说明（防止误读）**：
@@ -75,14 +75,13 @@
 | 支持用例 | 被谁依赖 | 依赖什么 |
 |---|---|---|
 | [资金执行](modules/module-13-fund-execution/README.md)（流水导入＋执行确认） | UC1 / UC2 / UC3 | UC1、UC2 以本模块「已匹配」确认各自登记的「已办理」；UC3 依赖匹配证据（证据闭环归属待判定） |
-| [票据归集与准入](modules/module-16-evidence-management/README.md)（收票＋校验＋查重＋准入） | UC2 / UC3 | UC2 征召已准入票据（占用）；UC3 依赖票据证据（证据闭环归属待判定） |
+| [收票与校验准入](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)（module-02 内支持用例） | UC2；UC3 的证据使用范围待确认 | 提供已准入票据及校验留痕，供报销征召 |
 | [流程引擎公共衔接](cross-cutting/workflow-integration.md)（横切约定） | 各业务流程 | 各流程提供责任人查询接口；[流程与责任人索引](cross-cutting/process-responsibilities.md)维护节点与职责入口 |
 | [访问控制](modules/module-12-access-control/README.md) | 全部 | 角色、授权配置、本地账号开通与凭证 |
 | 费控政策配置 | UC1 / UC2 | 额度规则、费用标准、审批矩阵 |
 | 查询与门户（读侧） | 全部 | 各角色视图；公司↔员工借贷往来随时可查 |
 
-- 消费记账并入 UC2（[UC-02-01 消费登记](modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md)，先记后组单）；凭证登记单列 [module-16 票据归集与准入](modules/module-16-evidence-management/README.md) 支持用例。「消费主张」与「凭证证据」两个数据域分离。
-- 已确认（2026-11-12）：票据存在「先收票、后报销」的独立入口（企业级凭证池），「票据归集与准入」单列为 [module-16](modules/module-16-evidence-management/README.md) 支持用例。
+- 报销用例索引见 [module-02](modules/module-02-reimbursement/README.md)；收票旧新入口见[移植清单](migration.md#收票需求归属调整)。
 - 待确认：UC3 本期范围（ERP 对接方式、进项税抵扣、成本分摊、会计期间排除）。
 
 ### 5.3 模块判定标准（用例驱动，与 BC 解耦）
@@ -92,7 +91,7 @@
 - **用例 / 模块 / BC 是三个维度**：用例是需求原子（业务目标），模块是需求组织（内聚用例集合），BC 是模型侧一致性边界。一个用例可跨多 BC，一个 BC 可服务多用例——三者非 1:1:1。
 - 无独立用户旅程的纯模型能力（如承载往来余额的费用往来账户账本）不设 spec 模块，spec 仅做指针引用。
 - 模块骨架由 §5.1–5.2 的顶层用例框架导出（阶段2 确认）；旧库 01～09 编号仅作移植素材索引，不作为新模块编号权威。
-- **编号方案**：主用例模块 01–03 对应 UC1–UC3；支持模块自 11 起（11 组织与人员主数据：2026-11-19 恢复 UC-11-01/02，UC-11-04 仍退出，见 [REV-ORG-03](../doc/decisions/2026-11-19-restore-employee-management.md)；12 访问控制、13 资金执行、16 票据归集与准入已建；14 费控政策配置、15 查询与门户预留）。
+- **编号方案**：主用例模块 01–03 对应 UC1–UC3；支持模块自 11 起（11 组织与人员主数据：2026-11-19 恢复 UC-11-01/02，UC-11-04 仍退出，见 [REV-ORG-03](../doc/decisions/2026-11-19-restore-employee-management.md)；12 访问控制、13 资金执行已建；14 费控政策配置、15 查询与门户预留；原 16 收票需求已归入 02，旧路径仅导航、用例编号保留）。
 
 ### 5.4 变体组织原则
 
@@ -126,8 +125,8 @@
 |---|---|---|
 | 阶段0 | 本 README（骨架与权威声明） | ✅ 已建 |
 | 阶段1 | [glossary.md](glossary.md) 规范化术语表 | ✅ 已建 |
-| 阶段2 | 顶层用例框架已确认（§五）；module-01 / 02 / 11 / 12 / 13 / 16 骨架已建，其余模块待落 | 🔄 进行中 |
-| 阶段3 | 逐模块用例移植（[UC-01-01～03](modules/module-01-expense-authorization/README.md)、[UC-02-01～02](modules/module-02-reimbursement/README.md)、module-11 的 UC-11-01/02 已恢复、UC-11-04 不恢复、UC-12-01～03、[UC-13-01～02](modules/module-13-fund-execution/README.md)、[UC-16-01](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) 已落盘；其余待建） | 🔄 进行中 |
+| 阶段2 | 顶层用例框架已确认（§五）；module-01 / 02 / 11 / 12 / 13 骨架已建，其余模块待落 | 🔄 进行中 |
+| 阶段3 | 逐模块用例移植（[UC-01-01～03](modules/module-01-expense-authorization/README.md)、[UC-02-01～02](modules/module-02-reimbursement/README.md)、module-11 的 UC-11-01/02 已恢复、UC-11-04 不恢复、UC-12-01～03、[UC-13-01～02](modules/module-13-fund-execution/README.md)、[UC-16-01](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md) 已落盘；其余待建） | 🔄 进行中 |
 | 阶段4 | 旅程（备用金 / 直接报销两条 E2E） | ⬜ 待建 |
 | 阶段5 | 横切（[密码策略](cross-cutting/password-policy.md)、[币种规则](cross-cutting/currency-policy.md) 已落；[流程引擎公共衔接](cross-cutting/workflow-integration.md)已建；外部集成 / 风控 / 任务管理细则 / 移动端待建） | 🔄 进行中 |
 | 阶段6 | 一致性检查（覆盖闭环 / 术语 / 权威方向 / 异常 TODO） | ⬜ 待建 |

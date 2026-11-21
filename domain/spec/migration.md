@@ -12,10 +12,14 @@
 | 旧 module-02 消费记账；旧 UC-02-02 归属改判与作废重录、UC-02-03 修改 | [UC-02-01 消费登记](modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md) | 采用先记后组单，修改/作废见当前 V1/V2；旧扫码/平台编号已失效；[来源 04](../doc/history/2026-11-14-migration.md#source-04)、[UC2-T1](../doc/decisions/2026-11-14-import.md#uc2-t1) |
 | 旧 module-04 的整理核销、审批生效、结算移交 | [UC-02-02 报销填报与结算](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) | 合为本张报销的端到端办理；[来源 03](../doc/history/2026-11-14-migration.md#source-03)、[来源 05](../doc/history/2026-11-14-migration.md#source-05) |
 | 旧 module-05 的 UC-05-03 流水导入、UC-05-04 匹配核对 | [module-13 资金执行](modules/module-13-fund-execution/README.md) | 办理及声明归消费方，导入与匹配归支持用例；[来源 06](../doc/history/2026-11-14-migration.md#source-06)。该历史说明自述 2026-11-11 口径，未取得独立原始确认记录 |
-| 旧 module-03 消费凭证 UC-03-01～09 | [UC-16-01 收票与校验准入](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md) | 按当前范围合并为一个用例及变体；原文逐项对应见[来源 08](../doc/history/2026-11-14-migration.md#source-08)，本期形态依据见 [UC2-T4](../doc/decisions/2026-11-14-import.md#uc2-t4) |
-| 本工程曾有的 UC-16-02 作废与红冲 | [收票待评审事项](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md#8-异常todo) | 文件已移除，作废/红冲本期不支持；移除说明见[来源 07](../doc/history/2026-11-14-migration.md#source-07)，原始删除决定日期未核实 |
+| 旧 module-03 消费凭证 UC-03-01～09 | [UC-16-01 收票与校验准入](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md) | 按当前范围合并为一个用例及变体；原文逐项对应见[来源 08](../doc/history/2026-11-14-migration.md#source-08)，本期形态依据见 [UC2-T4](../doc/decisions/2026-11-14-import.md#uc2-t4) |
+| 本工程曾有的 UC-16-02 作废与红冲 | [收票待评审事项](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md#8-异常todo) | 文件已移除，作废/红冲本期不支持；移除说明见[来源 07](../doc/history/2026-11-14-migration.md#source-07)，原始删除决定日期未核实 |
 
 组织与访问控制模块原 README 标为“新建模块，无前版直接对应”，原文见[本轮快照](../doc/history/2026-11-14-module-readmes.md)。本次沿用该来源说明，未补造独立历史确认日期。
+
+## 收票需求归属调整
+
+原 module-16 / UC-16-01 → [module-02 / UC-16-01](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)，旧路径保留导航。迁移依据：[REV-EXP-44](../doc/decisions/2026-11-21-reimbursement-material-preparation.md)。
 
 ## 迁移待办入口
 
@@ -39,7 +43,7 @@
 - [ ] 消费修改/作废与征召的并发处理：[UC-02-01 §8](modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md#8-异常todo)。OCR、二维码识别及外部平台订单导入均移出本期，后续范围评审见 [REV-EXP-25](../doc/decisions/2026-11-15-expense-entry-review.md)。
 - [ ] 限额来源、后续报销及更正等：[UC-02-02 §8](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#8-异常todo)。
 - [ ] 资金执行未决事项：[module-13 待评审入口](modules/module-13-fund-execution/README.md#待评审)。
-- [ ] 票据扩展形态及校验事项：[UC-16-01 §8](modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md#8-异常todo)；作废/红冲及多主体范围同见该节。本期收票采用 OCR、保留被拒记录供修正重验，见 [REV-EXP-29](../doc/decisions/2026-11-15-evidence-reception-review.md)。
+- [ ] 票据扩展形态及校验事项：[UC-16-01 §8](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md#8-异常todo)；作废/红冲及多主体范围同见该节。本期收票采用 OCR、保留被拒记录供修正重验，见 [REV-EXP-29](../doc/decisions/2026-11-15-evidence-reception-review.md)。
 - [ ] 跨模块冲突逐项确认：[费用申请与报销评审台账](reviews/expense-flow.md)。其余移植阶段进度见 [spec 总索引](README.md#八移植状态)。
 
 ## 历史证据待核实

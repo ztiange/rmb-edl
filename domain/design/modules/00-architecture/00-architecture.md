@@ -11,7 +11,7 @@
 | 段 | 业务含义 | 业务结果 |
 | --- | --- | --- |
 | 计划（事前授权） | 费用申请：备用金走审批→放款→员工欠款成立；直报登记即用 | 备用金借款成立，或形成可引用的直报申请 |
-| 执行（确认与结算） | 消费登记 → 报销填报提交 → 审核 → 公司认账 → 多退少补收付 | 本张报销单结清；备用金经济结清为条件性关联结果 |
+| 执行（确认与结算） | 报销填报（含消费登记、收票或已有材料选用）→ 提交 → 审核 → 公司认账 → 多退少补收付 | 本张报销单结清；备用金经济结清为条件性关联结果 |
 | 关账（法定收尾） | 科目映射、分录、ERP、凭证回写、法律关闭与归档 | 本期不展开设计，范围待裁决 |
 
 两点边界（防误读，详见 spec 总览）：费用授权不只是计划，备用金放款在计划阶段已有资金后果；经济结清（执行段）不等于法律关闭（关账段）。
@@ -24,7 +24,7 @@
 | --- | --- | --- | --- |
 | 01 | 费用申请（费用授权） | [module-01](../../../spec/modules/module-01-expense-authorization/README.md) | [01 费用申请](../01-application/01-application.md) |
 | 02 | 组织与员工 | [module-11](../../../spec/modules/module-11-organization/README.md) | [02 组织与员工](../02-organization/02-organization.md) |
-| 03 | 消费凭证（票据归集与准入） | [module-16](../../../spec/modules/module-16-evidence-management/README.md) | [03 消费凭证](../03-evidence/03-evidence.md) |
+| 03 | 消费凭证（票据归集与准入） | [module-02 / UC-16-01](../../../spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md) | [03 消费凭证](../03-evidence/03-evidence.md) |
 | 04 | 消费与报销 | [module-02](../../../spec/modules/module-02-reimbursement/README.md) | [04 消费与报销](../04-reimbursement/04-reimbursement.md) |
 | 05 | 往来结算 | 无 spec 模块：纯模型能力，spec 仅指针引用（[spec 总览 §5.3](../../../spec/README.md)） | [05 往来结算](../05-current-account/05-current-account.md) |
 | 06 | 资金执行 | [module-13](../../../spec/modules/module-13-fund-execution/README.md) | [06 资金执行](../06-fund-execution/06-fund-execution.md) |

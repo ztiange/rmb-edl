@@ -46,7 +46,7 @@ rmb-edl/
 | app 包 | 领域包 | spec 模块 |
 | --- | --- | --- |
 | `app.authorder` | `rmb.domain.authorder` | module-01 费用授权 |
-| `app.evidence` | `rmb.domain.evidence` | module-16 票据归集与准入 |
+| `app.evidence` | `rmb.domain.evidence` | module-02（UC-16-01 收票与校验准入） |
 | `app.reimbursement` | `rmb.domain.reimbursement` | module-02 报销 |
 | `app.fundexecution` | `rmb.domain.fundexecution` | module-13 资金执行 |
 | `app.accessctl` | `rmb.domain.accessctl` | module-12 访问控制 |

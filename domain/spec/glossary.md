@@ -134,7 +134,7 @@ R1/R2/R4 涉及的员工管理政策随 [REV-ORG-01D](../doc/decisions/2026-11-1
 | R2 | 工号复用 | [原记录](../doc/decisions/2026-11-14-import.md#r2) |
 | R3 | 密码策略 | [原记录](../doc/decisions/2026-11-14-import.md#r3) |
 | R4 | 注销概念 | [原记录](../doc/decisions/2026-11-14-import.md#r4) |
-| UC2-T1 | 消费与票据入口 | [原记录](../doc/decisions/2026-11-14-import.md#uc2-t1) |
+| UC2-T1 | 消费与票据入口 | [原记录](../doc/decisions/2026-11-14-import.md#uc2-t1)；模块归属及填报衔接由 [REV-EXP-44](../doc/decisions/2026-11-21-reimbursement-material-preparation.md)部分替代 |
 | UC2-T2 | 行级核减（C2） | [原记录](../doc/decisions/2026-11-14-import.md#uc2-t2) |
 | UC2-T3 | 票面勾稽（C3） | [原记录](../doc/decisions/2026-11-14-import.md#uc2-t3) |
 | UC2-T4 | 票据本期范围 | [原记录](../doc/decisions/2026-11-14-import.md#uc2-t4) |

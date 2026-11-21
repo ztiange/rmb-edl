@@ -15,7 +15,7 @@
 | [UC-02-01 消费登记](../modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md#5-主事件流手动登记) | 登记、修改、作废 → 消费员工本人 | 消费主张及归属员工；登记不要求已有费用申请 |
 | [UC-02-02 报销填报与结算](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#5-主事件流) | 填报、修改、提交 → 报销申请人；业务审批 → 审批人（外置）；财务审核 → 财务（外置）；直报补付及声明 → 出纳；备用金差额结算 → UC-01-03 | 报销单、申请人及关联费用申请 |
 | [UC-01-03 备用金结清](../modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md#5-主事件流)及 [V2](../modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md#61-v2-认账后差额补付) | 发起退款结清 → 借款员工或财务；退款及声明 → 借款员工；差额补付及声明 → 出纳；匹配 → UC-13-02；零余额平账没有人工收付节点 | 原备用金申请、借款员工及收付安排；发起人不一定是借款员工 |
-| [UC-16-01 收票与校验准入](../modules/module-16-evidence-management/use-cases/UC-16-01-收票与校验准入.md#5-主事件流) | 上传、录入、识别核对与修正 → 上传员工本人 | 票据及上传员工；不要求已有报销单 |
+| [UC-16-01 收票与校验准入](../modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md#5-主事件流) | 上传、录入、识别核对与修正 → 上传员工本人 | 票据及上传员工；不要求已有报销单 |
 | [UC-13-01 批量导入流水](../modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md#5-主事件流) | 导出、导入、核对预览 → 出纳 | 公司账户、流水批次及操作人；不要求存在单一申请人 |
 | [UC-13-02 执行确认](../modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md#5-主事件流自动匹配)及 [变体](../modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md#6-变体分支逐项评审) | 发起匹配、人工匹配 → 出纳；解除匹配 → 具有解除资金匹配权限的办理人 | 待匹配安排、选定流水或匹配组；列表可能涉及多个申请人 |
 
