@@ -64,10 +64,10 @@
 |---|---|---|---|
 | Q1 | 首个管理员的初始授权方式（种子配置一次性授予，或站外初始化），以及「账号名 admin 不代表特权」的落地方式 | 1、3 | UC-12-01 §7、现有 `DevSeed` 仅建档不改授权。**已裁决**：受控首启引导；目录与角色由 EDL `upgrade` 初始化，账号→角色绑定由应用层幂等执行，admin 无隐式特权 |
 | Q2 | 资源码 / 动作码命名规范（模块前缀、动作动词） | 1 | UC-12-01 §7 码唯一性。**已裁决**：模块包名作资源码 + 封闭动作动词表 |
-| Q3 | 流程责任人来源（RBAC 角色成员或额外配置）及唯一性保障 | 5、8–12 | [workflow-integration](../domain/spec/cross-cutting/workflow-integration.md) WF-R3/R4 |
+| Q3 | 流程责任人来源（RBAC 角色成员或额外配置）及唯一性保障 | 5、8–12 | [workflow-integration](../domain/spec/cross-cutting/workflow-integration.md) WF-R3/R4。**已裁决**：流程职责由 UC-11-05 配置（[REV-ORG-08](../domain/doc/decisions/2026-11-20-process-duty-configuration.md)），职责未指定时解析失败、提交阻断 |
 | Q4 | 收款账户快照的员工主数据 fixture 形态（户名 / 账号来源） | 4、5 | UC-01-01 §3 前置条件 2、UC-01-02 §3 前置条件。**已裁决**：仅非 prod 由开发种子幂等播种员工档案与收款账户，页面标注为开发桩。费用归属已按 [REV-ORG-05](../domain/doc/decisions/2026-11-19-cost-center-external-catalog.md) 改由外部成本中心系统提供，开发种子只播种外部系统桩的目录项与员工授权关系 |
-| Q5 | 预算系统桩的口径：占用、释放、消耗三类调用的可观察结果与失败注入 | 5、10 | UC-01-01 V5/V6、UC-02-02 §7 |
-| Q6 | 银行流水文件格式与必填字段（样例仅供评审） | 6 | UC-13-01 §3、格式待评审 |
+| Q5 | 预算系统桩的口径：占用、释放、消耗三类调用的可观察结果与失败注入 | 5、10 | UC-01-01 V5/V6、UC-02-02 §7。**部分落地**：占用与释放已按开发种子与预算桩实测覆盖；消耗与失败注入随步骤 10–11 落地，未单独裁决 |
+| Q6 | 银行流水文件格式与必填字段（样例仅供评审） | 6 | UC-13-01 §3、格式待评审。**已裁决**（[REV-EXP-43](../domain/doc/decisions/2026-11-20-bank-statement-import-format.md)）：单 sheet Excel、必填字段集合、借＝付款/贷＝收款、抬头账号匹配已登记公司账户 |
 | Q7 | 报销外置审批结果的登记方式（人工登记接口或桩） | 11 | UC-02-02 §5 步骤 5、§7 |
 | Q8 | 报销限额来源本期处理（不设限额门禁并记录待决，或 fixture） | 10 | UC-02-02 §8 module-14 待建 |
 | Q9 | MySQL 8 最小兼容验证的时点（并入步骤 0 或随步骤 14） | 0 / 14 | 架构 §5、§7.2。**已裁决**：并入步骤 0，2026-11-19 已完成（8.0.46：update 建模 + 冒烟 + prod validate） |
@@ -130,8 +130,8 @@
 - **验收**：登记结果可观察（申请单生效、事由与归属定格、零余额往来账户开立）、重复登记与本人办理约束按用例拒绝。
 - **前确认项**：Q4（已裁决：开发种子播种员工、收款账户与费用归属）；身份来源（开发种子绑定 admin 流程身份）；新增权限点 `authorder:registerDirect`；新增 `ExpenseApplicationCriteria`（2026-11-19 裁决）。
 - **状态**：2026-11-20 验收确认（验收记录见下）。domain：新增 `ExpenseApplicationCriteria`（按申请人 ref 身份 id 筛选；`source` 是 ref 契约保留名，不入查询条件）、`ExpenseApplicationService.abandonDirectDraft`（本人办理守卫在服务层）、`SeedAuthorderCatalog` 升级登记 `authorder:registerDirect` 与「报销经办」角色；模型测试 123 项通过（新增 `DirectApplicationTest` 2 项）。app：`DirectApplicationController` 7 个端点（列表 / 建档 / 详情 / 修改 / 提交 / 作废 / 表单前置信息，均需 `authorder:registerDirect`），非本人申请按不存在处理，未绑定员工流程身份的账号 403 `EMPLOYEE_IDENTITY_REQUIRED`；开发种子把 E1001 绑定报销经办角色。前端：直报事由登记页（列表、保存 / 整体修改草稿、提交登记、作废，展开行展示收款账户与留痕），菜单与路由守卫共用 `authorder:registerDirect`。
-- **验收记录**：domain 123 项、app 99 项测试通过（含 `UC0102DirectApplicationAcceptanceTest` 4 项、直报全闭环 E2E 1 项、`UpgradeChainConvergenceTest` 57 项、`UpgradeChainIntegrationTest` 14 项）；打包后既有开发库（`V_0_2`）与全新内存库首启均收敛至 `V_0_3`；浏览器走查覆盖新建 / 修改 / 提交 / 作废、展开行留痕与无权限态 403。
-- **遗留**：运行时升级器只按注入顺序单次执行，版本链后段在全新库可能轮不到。本步在 app 层 `UpgradeChainConvergence` 用显式顺序执行并断言每段版本推进、校验历史记账一致性，同时排除运行时 `UpgradeApplicationListener`，全段失败即回滚；`UPGRADES` 清单需与 `access-catalog.edl` 的升级声明人工同步（漏改会 fail-fast）。机制侧根治（升级计划、稳定历史身份、事务边界）见 [edl-evolution/04](../edl-evolution/04-upgrade-review.md) 与 [05](../edl-evolution/05-upgrade-usage-proposal.md)，方案待裁决。
+- **验收记录**：domain 123 项、app 99 项测试通过（含 `UC0102DirectApplicationAcceptanceTest` 4 项、直报全闭环 E2E 1 项、`UpgradeChainConvergenceTest` 57 项、旧版 `UpgradeChainIntegrationTest` 14 项；后两者已随 `c5e61a4` 变更，99 项与步骤 5、6 记录的 52 项差异全部出自此处，见步骤 5 遗留④）；打包后既有开发库（`V_0_2`）与全新内存库首启均收敛至 `V_0_3`；浏览器走查覆盖新建 / 修改 / 提交 / 作废、展开行留痕与无权限态 403。
+- **遗留**：升级链相关的技术遗留（链后段漏跑、缺显式发布目标、整链单事务、稳定历史身份与多实例锁、编译器与运行时同源、集成测试常量同步）均属 upgrade 机制，已自本计划解除，现状与裁决入口见 [edl-evolution/04](../../lang-edl-v5/edl-evolution/04-upgrade-review.md)；本步不另设追踪。
 
 ### 步骤 5：备用金申请（至放款安排形成）
 
@@ -139,7 +139,14 @@
 - **范围**：UC-01-01 步骤 1–7、V1、V2、V3、V5、V7、V10；申请填报页、审批工作台、待办理安排列表。
 - **不在范围**：办理声明与放款登记（步骤 7 闭合）；放款未完成（V8）只呈现等待态；V6、V11 待裁决不实现。
 - **验收**：额度与预算占用（Q5 桩口径）、驳回释放、预算不足阻断、收款账户必填、他人代办拒绝、审批只接受全额批准。
-- **前确认项**：Q3、Q4、Q5。
+- **前确认项**：Q3、Q4、Q5。**Q3 已裁决**（[REV-ORG-08](../domain/doc/decisions/2026-11-20-process-duty-configuration.md)）：流程职责由 UC-11-05 配置，职责未指定时解析失败、提交阻断，不兜底；Q4 已裁决（见 §3）；Q5 按开发种子与预算桩口径实现，未另立裁决。
+- **状态**：2026-11-20 实现完成（提交 `5bdc665`），待人工验收确认后进入步骤 7。
+  - spec / design：新增 [UC-11-05 流程职责配置](../domain/spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md) 与 REV-ORG-08；UC-01-01 与 [workflow-integration](../domain/spec/cross-cutting/workflow-integration.md)、[process-responsibilities](../domain/spec/cross-cutting/process-responsibilities.md) 同步投影；组织模块视图与依赖表随职责配置更新。
+  - domain：新建 `organization/duty.edl`（`DutyCode`、`DutyAssignment`、`ProcessActor extends UserActor`、职责解析服务）；备用金提交即建审批流程，审批人按「财务审批」职责解析；补充 `abandonAdvanceDraft`（V2）；新增待办理安排查询；`SeedAdvanceCatalog`（V_0_3 → V_0_4）登记 `authorder:applyAdvance`、`authorder:approveAdvance`、`fundexecution:handleArrangement`、`duty:configureDuty` 与费用申请人 / 财务审批 / 出纳 / 职责管理员角色。
+  - app：`AdvanceApplicationController`（列表 / 表单前置信息 / 建档 / 详情 / 修改 / 提交 / 修订重提 / 作废，均需 `authorder:applyAdvance`）、`AdvanceApprovalController`（待办 / 详情 / 批准 / 驳回，均需 `authorder:approveAdvance`）、`FundArrangementController`（`GET /api/fundexecution/arrangements/pending`，需 `fundexecution:handleArrangement`）、`DutyConfigurationController`（目录 / 分配，需 `duty:configureDuty`）；`SessionSystemUserService` 改用 `ProcessActor` 身份桥；开发种子补流程职责、额度与预算。
+  - ui：备用金申请、审批工作台、待办理安排、流程职责配置四页；菜单与路由守卫共用权限声明；直报列表按申请类别隔离，备用金单据不再出现在直报页。
+- **验收记录**：2026-11-20 实测 `domain/build.sh` 全量 134 项、`app` 52 项（`mvn -o test`）全部通过。本步直接相关：`AdvanceApplicationControllerTest` 7 项（提交→审批→形成待办理安排、驳回释放预算并修订重提、预算或额度超限阻断、财务审批未指定时阻断、材料与收款账户缺失拒绝、本人办理与草稿作废、仅被指定审批人可见可办）、`DutyConfigurationControllerTest` 2 项、`AppPermissionCatalogTest` 5 项、`UC1105ProcessDutyConfigurationAcceptanceTest` 5 项、`DutyConfigurationTest` 5 项、`UC0101AdvanceApplicationAcceptanceTest` 7 项、`UC0101AdvanceFullCycleE2EAcceptanceTest`、`UC1302FundConfirmationAcceptanceTest` 2 项。
+- **遗留**：① 步骤 5 的浏览器走查与 curl 冒烟已补做并留档（2026-11-20）：`app/data/demo/walkthrough-step5.js` 产出 `shots-step5/` 13 张截图，覆盖主路径（E1001 建单 3000 → 提交受理 → E1002 全额批准 → 待办理安排 3000.00）与两条失败路径（5 万超单笔上限被拒、E1002 直链越权 403 无权限页）；`app/data/demo/smoke-step5.sh` 与 `smoke-step5.log` 留 API 冒烟证据，HTTP 200/400/403 均符合预期。步骤 4 已有走查记录，不在本项范围；② 办理声明与放款登记归步骤 7，V8 只呈现等待态；③ V6（预算系统不可用）、V11（终止放款）仍待裁决；④ 步骤 4 记录的「app 99 项」与本次实测 52 项口径不一致。**已核对闭合**：99 ＝ 28 ＋ `UpgradeChainConvergenceTest` 57（已随 `c5e61a4` 删除）＋ 旧版 `UpgradeChainIntegrationTest` 14；52 ＝ 28 ＋ 现集成测试 10 ＋ 本步 9（`AdvanceApplicationControllerTest` 7、`DutyConfigurationControllerTest` 2）＋ 步骤 6 的 3 ＋ 权限目录与直报测试各增 1。
 
 ### 步骤 6：流水批量导入
 
@@ -147,7 +154,14 @@
 - **范围**：UC-13-01 主流程与 V1、V3、V4、V5；预览与批次结果页面。
 - **不在范围**：文件解析失败处置（V2 待评审）；流水定性、认领与账务侧处理。
 - **验收**：去重键（公司账户＋流水号）、异常行整批拒绝、异币整批拒绝、特殊状态整批拒绝、批次留痕。
-- **前确认项**：Q6。
+- **前确认项**：Q6。**已裁决**（[REV-EXP-43](../domain/doc/decisions/2026-11-20-bank-statement-import-format.md)）：单 sheet Excel（`.xls` / `.xlsx`）、必填字段集合、借＝企业付款 / 贷＝企业收款、抬头账号须匹配已登记公司账户；文件字节到已解析行的解析归应用层。
+- **状态**：2026-11-20 实现完成（`bbf94ff` 裁决与模型、`f7fb3d5` 端点与页面），待人工验收确认。
+  - spec / design：UC-13-01 §3 前置条件与 §7.1 字段口径落定；06 设计书与 UML 改为金额正数、方向单列、对方账号可空。
+  - domain：`BankStatementRow` 增显式方向、行号与解析错误，新增 `BankStatementPreviewRow`；导入服务增加预览分类与整批拒绝；批次列表查询。
+  - app：`BankStatementExcelParser`（表头定位、借贷归一、日期时间合并、解析错误落行）与 `BankStatementImportController`（预览 / 导入 / 批次）；`Permissions.importStatements` 与 `SeedFundImportCatalog`（V_0_4 → V_0_5）；`poi-ooxml 3.14`；公司账户清单由 `app.fund.company-accounts` 前置配置提供（开发桩，不建领域实体）。
+  - ui：流水导入页（上传、分类预览、确认导入、批次留痕）。
+- **验收记录**：2026-11-20 实测 `domain/build.sh` 全量 134 项、`app` 52 项全部通过。本步直接相关：`BankStatementImportControllerTest` 3 项（预览不落库→导入去重→批次统计；异常行整批拒绝并带行号；不可读文件与未登记抬头账号在受理前拒绝且不产生批次）、`UC1301BankStatementImportAcceptanceTest` 3 项、`FundExecutionTest` 8 项、`UpgradeChainIntegrationTest` 10 项（升级链收敛至 `V_0_5`）。
+- **遗留**：① **V4 异币在本期格式下不可判定**——REV-EXP-43 的字段集已无币种列，而 UC-13-01 步骤 4 与 V4 仍要求核验币种并整批拒绝，需裁决取消 V4 还是按公司账户币种兜底并改写步骤 4；② V2 文件解析失败仍待评审，本次实现为「解析器读不出即拒绝、不产生批次」，裁决时需与之对齐；③ 未记录浏览器走查（同步骤 5）。
 
 ### 步骤 7：执行确认与备用金放款闭合
 
