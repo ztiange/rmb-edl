@@ -72,7 +72,8 @@ package rmb.domain.accessctl {
             true
         }
 
-        // 幂等建立「报销经办」角色并授予登记直报事由与申请备用金能力（UC-01-02、UC-01-01）；成员由权限管理员分配。
+        // 幂等建立「报销经办」角色并授予登记直报事由、申请备用金与直报填报能力
+        // （UC-01-02、UC-01-01、UC-02-03）；成员由权限管理员分配。
         op ensureExpenseClaimantRole() : Role {
             val existingRole := rbacService.findRole('expense-claimant')
             val role := if (existingRole !== null) existingRole
@@ -84,6 +85,11 @@ package rmb.domain.accessctl {
             val applyAdvanceAction := rbacService.findAction('authorder', 'applyAdvance')
             if (applyAdvanceAction !== null) {
                 rbacService.grantPermission(role, applyAdvanceAction)
+            }
+            // 直报填报归 module-02（REV-EXP-46）
+            val fileDirectAction := rbacService.findAction('reimbursement', 'fileDirect')
+            if (fileDirectAction !== null) {
+                rbacService.grantPermission(role, fileDirectAction)
             }
             role
         }
@@ -261,6 +267,21 @@ package rmb.domain.accessctl {
 
         update seedCashierImportPermission {
             catalog.ensureCashierRole()
+        }
+    }
+
+    // 直报填报权限点（UC-02-03、REV-EXP-46）：整单填报归 module-02，原登记直报事由动作保留但不再绑菜单；
+    // 已有报销经办角色随升级获得填报能力。
+    upgrade SeedReimbursementCatalog from V_0_5 to V_0_6 {
+
+        inject catalog : AccessCatalogService
+
+        update registerReimbursementCatalog {
+            catalog.ensureAction('reimbursement', '消费与报销', 'fileDirect', '直报填报')
+        }
+
+        update seedExpenseClaimantFileDirect {
+            catalog.ensureExpenseClaimantRole()
         }
     }
 }

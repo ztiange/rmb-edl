@@ -19,7 +19,7 @@ import { NAV_ROUTES } from '../auth/permissions';
 
 // 菜单图标按路由声明：侧栏折叠时只显示图标，缺图标会退化成名称首字
 const MENU_ICONS: Record<string, ReactNode> = {
-  '/authorder/direct-applications': <FileTextOutlined />,
+  '/reimbursement/direct-filings': <FileTextOutlined />,
   '/authorder/advance-applications': <AccountBookOutlined />,
   '/authorder/approvals': <AuditOutlined />,
   '/fundexecution/arrangements': <BankOutlined />,

@@ -16,6 +16,8 @@ package rmb.domain.fundexecution {
             val payment := row('UC1301-001', '-1200', 'CNY', 'raw-payment')
             val refund := row('UC1301-002', '200', 'CNY', 'raw-refund')
             val duplicate := row('UC1301-001', '-1200', 'CNY', 'raw-payment')
+            // 重复行须与首行完全一致（含发生时间），不能靠两次取时钟碰巧同毫秒。
+            duplicate.occurredAt := payment.occurredAt
 
             // 2. 确认导入 → 非重复流水入库，批次记录新增、重复及已入库结果
             val importBatch := importService.importRows('银行流水demo.xls', 'COMPANY-UC1301', '验收出纳', new Date(), newArrayList(payment, refund, duplicate))

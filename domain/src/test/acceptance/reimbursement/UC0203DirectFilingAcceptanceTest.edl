@@ -1,0 +1,359 @@
+package rmb.domain.reimbursement {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.evidence.CompanyRegistrationDAO
+    import rmb.domain.evidence.Invoice
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
+    import rmb.domain.reimbursement.integration.ExpenseEntryService
+    import rmb.domain.reimbursement.integration.InvoiceReceiptService
+    import rmb.domain.reimbursement.integration.ReimbursementService
+    import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
+    import rmb.domain.external.TaxVerifyFixtureDAO
+
+    // 直报整单填报与同成败提交（UC-02-03）：空草稿起始，材料在本单内准备，
+    // 一次提交同时成立申请、零余额账户与已提交报销单；失败整体不生效。
+    test-case UC0203DirectFilingAcceptanceTest {
+
+        inject employeeDAO : EmployeeDAO
+        inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
+        inject taxVerifyDAO : TaxVerifyFixtureDAO
+        inject companyDAO : CompanyRegistrationDAO
+        inject entryService : ExpenseEntryService
+        inject receiptService : InvoiceReceiptService
+        inject reimbursementService : ReimbursementService
+        inject lineDAO : ReimbursementLineDAO
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject applicationDAO : ExpenseApplicationDAO
+
+        // 主流程：草稿内准备消费与票据，一次提交后申请生效、账户为零余额、报销单提交（UC-02-03 §5、§7）。
+        test-op submitsWholeFilingAtomically() : void {
+            // 1. 准备员工主数据、公司登记与直报填报草稿
+            val employee := employeeDAO.^create('UC0203-MAIN', '直报填报人')
+            seedEmployee(employee, 'CC-UC0203', '6222-UC0203')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203')
+            assertTrue(rebOrder.isDraft)
+            assertEquals(false, rebOrder.directFiling == false)
+
+            // 2. 草稿内登记消费、收票准入并装配明细；不成立申请、不开户
+            val entry := registerEntry(employee, new BigDecimal('800'))
+            val invoice := receiveInvoice(employee, '0443020301', new BigDecimal('800'))
+            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('800')))
+            assertNull(rebOrder.sourceApplication)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+
+            // 3. 一次提交 → 申请生效、开户与报销单提交同时成立
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            assertTrue(rebOrder.isSubmitted)
+            assertNotNull(rebOrder.sourceApplication)
+            val application := applicationDAO.findById(rebOrder.sourceApplication.getId())
+            assertTrue(application.effectiveProposal.directForm.isEffective)
+            assertEquals('直报住宿', application.effectiveProposal.purpose)
+            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
+
+            // 4. 材料冻结、征召占用保留
+            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(invoice.isAdmitted)
+        }
+
+        // V1：草稿阶段整单修改事由、归属与材料；收款资料只读（UC-02-03 V1、§7）。
+        test-op editsWholeDraftBeforeSubmit() : void {
+            // 1. 建立草稿并装配一笔消费与票据
+            val employee := employeeDAO.^create('UC0203-EDIT', '草稿修改人')
+            seedEmployee(employee, 'CC-UC0203E', '6222-UC0203E')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报交通', 'CC-UC0203E')
+            val entry := registerEntry(employee, new BigDecimal('100'))
+            val invoice := receiveInvoice(employee, '0443020302', new BigDecimal('100'))
+            val line := reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('100')))
+
+            // 2. 修改事由与费用归属 → 直报信息整体替换，仍不成立申请
+            reimbursementService.editDirectFiling(employee, rebOrder, '直报市内交通', 'CC-UC0203E')
+            assertEquals('直报市内交通', rebOrder.purpose)
+            assertNotNull(rebOrder.receivingAccountNo)
+            assertNull(rebOrder.sourceApplication)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+
+            // 3. 删除原明细 → 释放征召；重新装配后提交成功
+            reimbursementService.removeDirectLine(employee, rebOrder, line)
+            assertFalse(lineDAO.isEntryOccupied(entry.getId()))
+            assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
+            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('100')))
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            assertTrue(rebOrder.isSubmitted)
+        }
+
+        // V2（提交前）：作废草稿释放占用但不成立申请；作废为终态，不得在原草稿上重提（UC-02-03 V2、REV-EXP-46）。
+        test-op abandonsDraftWithoutCreatingApplication() : void {
+            // 1. 建立草稿并装配明细
+            val employee := employeeDAO.^create('UC0203-ABANDON', '草稿作废人')
+            seedEmployee(employee, 'CC-UC0203A', '6222-UC0203A')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报餐饮', 'CC-UC0203A')
+            val entry := registerEntry(employee, new BigDecimal('200'))
+            val invoice := receiveInvoice(employee, '0443020303', new BigDecimal('200'))
+            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('200')))
+
+            // 2. 作废草稿 → 留痕、释放占用、不成立申请、不开户
+            reimbursementService.abandonDirectFiling(employee, rebOrder, '不再报销')
+            assertTrue(rebOrder.isAbandoned)
+            assertFalse(lineDAO.isEntryOccupied(entry.getId()))
+            assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertNull(rebOrder.sourceApplication)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+
+            // 3. 尝试提交已作废草稿 → 应被拒绝，草稿状态与关联不变
+            try {
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                fail('abandoned direct filing must not be submitted')
+            } catch (e : Exception) {
+            }
+            assertTrue(rebOrder.isAbandoned)
+            assertNull(rebOrder.sourceApplication)
+        }
+
+        // V2（驳回后）：驳回回草稿仍可作废；已成立的申请与账户保留但不再复用，新填报成立新申请
+        // （UC-02-03 §4、REV-EXP-46）。
+        test-op abandonsRejectedFilingKeepingItsApplication() : void {
+            // 1. 整单提交后被驳回 → 回草稿，绑定首份直报申请
+            val employee := employeeDAO.^create('UC0203-ABANDON2', '驳回后作废人')
+            seedEmployee(employee, 'CC-UC0203A2', '6222-UC0203A2')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203A2')
+            val entry := registerEntry(employee, new BigDecimal('300'))
+            val invoice := receiveInvoice(employee, '0443020312', new BigDecimal('300'))
+            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('300')))
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            val firstApplicationId := rebOrder.sourceApplication.getId()
+            rebOrder.reject('验收审批人', new Date(), '行程变更')
+            assertTrue(rebOrder.isDraft)
+
+            // 2. 作废驳回后的草稿 → 终态并释放占用；原申请与账户保留，报销单不可再提交
+            reimbursementService.abandonDirectFiling(employee, rebOrder, '不再报销')
+            assertTrue(rebOrder.isAbandoned)
+            assertFalse(lineDAO.isEntryOccupied(entry.getId()))
+            assertEquals(firstApplicationId, rebOrder.sourceApplication.getId())
+            assertEquals(1, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+            try {
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                fail('abandoned direct filing must not be submitted')
+            } catch (e : Exception) {
+            }
+
+            // 3. 另起新填报并提交 → 成立新的直报申请与新账户，不沿用原申请
+            val second := reimbursementService.createDirectFiling(employee, '直报住宿（重填）', 'CC-UC0203A2')
+            reimbursementService.addDirectLine(employee, second, entry, newArrayList(invoice), money(new BigDecimal('300')))
+            reimbursementService.submitDirectFiling(employee, second, '示例公司', '91310000TEST', new Date())
+            assertTrue(second.sourceApplication.getId() != firstApplicationId)
+            assertEquals(2, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+        }
+
+        // V3/V7：缺票或票面不足阻断提交且整体不生效；补齐后同一草稿可重提（UC-02-03 V3、V7）。
+        test-op blocksSubmitUntilMaterialsCompleteWithoutSideEffects() : void {
+            // 1. 建立草稿，装配暂无票据的明细
+            val employee := employeeDAO.^create('UC0203-GATE', '门禁续办人')
+            seedEmployee(employee, 'CC-UC0203G', '6222-UC0203G')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报差旅', 'CC-UC0203G')
+            val entry := registerEntry(employee, new BigDecimal('128'))
+            val line := reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(), money(new BigDecimal('128')))
+
+            // 2. 尝试提交 → 缺票门禁拒绝；不成立申请、不开户，占用保留
+            try {
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                fail('missing invoice must block submit')
+            } catch (e : Exception) {
+            }
+            assertTrue(rebOrder.isDraft)
+            assertNull(rebOrder.sourceApplication)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+
+            // 3. 换入足额票据后重提 → 仍按第 1 轮提交成功
+            val invoice := receiveInvoice(employee, '0443020304', new BigDecimal('128'))
+            reimbursementService.removeDirectLine(employee, rebOrder, line)
+            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('128')))
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            assertTrue(rebOrder.isSubmitted)
+            assertEquals(1, rebOrder.roundNo)
+        }
+
+        // V4：收款账户缺失或户名不符时拒绝保存与提交（UC-02-03 V4、REV-EXP-28）。
+        test-op rejectsFilingWhenReceivingAccountMissingOrMismatched() : void {
+            // 1. 员工主数据无收款账户 → 创建草稿即被拒绝
+            val employee := employeeDAO.^create('UC0203-NOACCT', '无账户员工')
+            assignmentDAO.grant(employee.employeeId, 'CC-UC0203N')
+            try {
+                reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203N')
+                fail('missing receiving account must block filing')
+            } catch (e : Exception) {
+            }
+
+            // 2. 补齐账户后建立草稿与明细；提交前主数据账户被清空 → 提交拒绝且整体不生效
+            seedEmployee(employee, 'CC-UC0203N', '6222-UC0203N')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203N')
+            val entry := registerEntry(employee, new BigDecimal('100'))
+            val invoice := receiveInvoice(employee, '0443020305', new BigDecimal('100'))
+            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('100')))
+            employeeDAO.clearReceivingAccount(employee.employeeId)
+            try {
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                fail('missing receiving account must block submit')
+            } catch (e : Exception) {
+            }
+            assertTrue(rebOrder.isDraft)
+            assertNull(rebOrder.sourceApplication)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+        }
+
+        // V5：驳回后整单修订，同一申请新增方案轮次、不重复开户（UC-02-03 §6.1）。
+        test-op revisesAfterRejectionOnSameApplication() : void {
+            // 1. 整单提交并驳回 → 回草稿，明细与占用保留
+            val employee := employeeDAO.^create('UC0203-REVISE', '驳回修订人')
+            seedEmployee(employee, 'CC-UC0203R', '6222-UC0203R')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203R')
+            val entry := registerEntry(employee, new BigDecimal('600'))
+            val invoice := receiveInvoice(employee, '0443020306', new BigDecimal('600'))
+            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('600')))
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            val applicationId := rebOrder.sourceApplication.getId()
+            rebOrder.reject('验收审批人', new Date(), '补充事由')
+            assertTrue(rebOrder.isDraft)
+
+            // 2. 修改事由与材料后重提 → 同一申请新增方案，账户沿用，轮次增加
+            reimbursementService.editDirectFiling(employee, rebOrder, '直报住宿与交通', 'CC-UC0203R')
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            assertTrue(rebOrder.isSubmitted)
+            assertEquals(2, rebOrder.roundNo)
+            assertEquals(applicationId, rebOrder.sourceApplication.getId())
+            val application := applicationDAO.findById(applicationId)
+            assertEquals(2, application.proposals.size)
+            assertEquals('直报住宿与交通', application.effectiveProposal.purpose)
+            assertEquals(1, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+        }
+
+        // V6：他人不得创建、修改、提交或作废本人直报填报（UC-02-03 V6、REV-EXP-13）。
+        test-op rejectsOtherEmployeeOperations() : void {
+            // 1. 甲建立草稿，乙尝试修改、装配、提交与作废
+            val owner := employeeDAO.^create('UC0203-OWNER', '本人')
+            val other := employeeDAO.^create('UC0203-OTHER', '他人')
+            seedEmployee(owner, 'CC-UC0203O', '6222-UC0203O')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val rebOrder := reimbursementService.createDirectFiling(owner, '直报住宿', 'CC-UC0203O')
+            val entry := registerEntry(owner, new BigDecimal('100'))
+
+            try {
+                reimbursementService.editDirectFiling(other, rebOrder, '他人改事由', 'CC-UC0203O')
+                fail('other employee must not edit filing')
+            } catch (e : Exception) {
+            }
+            try {
+                reimbursementService.addDirectLine(other, rebOrder, entry, newArrayList(), money(new BigDecimal('100')))
+                fail('other employee must not add line')
+            } catch (e : Exception) {
+            }
+            try {
+                reimbursementService.submitDirectFiling(other, rebOrder, '示例公司', '91310000TEST', new Date())
+                fail('other employee must not submit filing')
+            } catch (e : Exception) {
+            }
+            try {
+                reimbursementService.abandonDirectFiling(other, rebOrder, '他人作废')
+                fail('other employee must not abandon filing')
+            } catch (e : Exception) {
+            }
+
+            // 2. 草稿保持本人填写内容且未提交
+            assertTrue(rebOrder.isDraft)
+            assertEquals('直报住宿', rebOrder.purpose)
+            assertEquals(0, rebOrder.lines.size)
+        }
+
+        // §7：同一员工多份直报草稿并存，分别提交，各自成立申请与报销单（REV-EXP-46）。
+        test-op submitsCoexistingDraftFilingsIndependently() : void {
+            // 1. 同一员工建立两份草稿，各自装配消费与票据
+            val employee := employeeDAO.^create('UC0203-MULTI', '多草稿员工')
+            seedEmployee(employee, 'CC-UC0203M', '6222-UC0203M')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val first := reimbursementService.createDirectFiling(employee, '第一份直报', 'CC-UC0203M')
+            val second := reimbursementService.createDirectFiling(employee, '第二份直报', 'CC-UC0203M')
+            val firstEntry := registerEntry(employee, new BigDecimal('300'))
+            val firstInvoice := receiveInvoice(employee, '0443020307', new BigDecimal('300'))
+            reimbursementService.addDirectLine(employee, first, firstEntry, newArrayList(firstInvoice), money(new BigDecimal('300')))
+            val secondEntry := registerEntry(employee, new BigDecimal('400'))
+            val secondInvoice := receiveInvoice(employee, '0443020308', new BigDecimal('400'))
+            reimbursementService.addDirectLine(employee, second, secondEntry, newArrayList(secondInvoice), money(new BigDecimal('400')))
+
+            // 2. 两份草稿分别提交 → 各自成立申请、各自开户
+            reimbursementService.submitDirectFiling(employee, first, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(employee, second, '示例公司', '91310000TEST', new Date())
+            assertTrue(first.isSubmitted)
+            assertTrue(second.isSubmitted)
+            assertTrue(first.sourceApplication.getId() != second.sourceApplication.getId())
+            assertEquals(2, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+
+            // 3. 两份报销单的明细与占用互不影响
+            assertEquals(1, first.lines.size)
+            assertEquals(1, second.lines.size)
+            assertTrue(lineDAO.isEntryOccupied(firstEntry.getId()))
+            assertTrue(lineDAO.isEntryOccupied(secondEntry.getId()))
+        }
+
+        // 可选材料只返回本人未被占用的消费与已准入票据（UC-02-03 步骤 3）。
+        test-op exposesOnlyAvailableMaterialsOfOwner() : void {
+            // 1. 甲登记两笔消费、准入两张票据；一笔消费被草稿征召
+            val employee := employeeDAO.^create('UC0203-POOL', '材料池员工')
+            val other := employeeDAO.^create('UC0203-POOL-OTHER', '他人')
+            seedEmployee(employee, 'CC-UC0203P', '6222-UC0203P')
+            seedEmployee(other, 'CC-UC0203P2', '6222-UC0203P2')
+            companyDAO.^create('示例公司', '91310000TEST')
+            val claimedEntry := registerEntry(employee, new BigDecimal('100'))
+            val freeEntry := registerEntry(employee, new BigDecimal('200'))
+            val claimedInvoice := receiveInvoice(employee, '0443020309', new BigDecimal('100'))
+            val freeInvoice := receiveInvoice(employee, '0443020310', new BigDecimal('200'))
+            receiveInvoice(other, '0443020311', new BigDecimal('200'))
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报材料', 'CC-UC0203P')
+            reimbursementService.addDirectLine(employee, rebOrder, claimedEntry, newArrayList(claimedInvoice), money(new BigDecimal('100')))
+
+            // 2. 可选消费只剩未被征召的一笔；可选票据同属本人且未被占用
+            val entries := entryService.availableOf(employee)
+            assertEquals(1, entries.size)
+            assertEquals(freeEntry.getId(), entries.get(0).getId())
+            val invoices := receiptService.availableOf(employee)
+            assertEquals(1, invoices.size)
+            assertEquals(freeInvoice.getId(), invoices.get(0).getId())
+        }
+
+        private op seedEmployee(employee : Employee, costCenter : String, accountNo : String) : void {
+            employeeDAO.updateReceivingAccount(employee.employeeId, accountNo, employee.name)
+            assignmentDAO.grant(employee.employeeId, costCenter)
+        }
+
+        private op registerEntry(employee : Employee, amount : BigDecimal) : ExpenseEntry {
+            entryService.register(employee, new Date(), money(amount), '差旅', '交通', '支付宝')
+        }
+
+        private op receiveInvoice(employee : Employee, invoiceNo : String, amount : BigDecimal) : Invoice {
+            taxVerifyDAO.^create(invoiceNo, true)
+            receiptService.receiveAndCheck(employee, invoiceNo, '0443', new Date(), amount, 'CNY',
+                '示例公司', '91310000TEST', new Date())
+        }
+
+        private op money(amount : BigDecimal) : Money {
+            val result := new Money
+            result.amount := amount
+            result.currency := 'CNY'
+            result
+        }
+    }
+}

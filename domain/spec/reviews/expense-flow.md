@@ -190,6 +190,14 @@ UC-02-01 把消费登记写成「入账」，与 C5 冲突。UC-01-01 步骤 4.c
 
 问题见 [C8](../../doc/design-review.md#c8-直报事由登记被误作独立前置中)，处理依据为 [REV-EXP-45](../../doc/decisions/2026-11-21-direct-report-unified-submission.md)。结果入口：[直报填报与提交](../modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[UC-02-02 §3 前置条件](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#3-前置条件)、[UC-01-02 导航](../modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)。
 
+## 21 直报填报的草稿并存、作废与录入边界
+
+**已裁决 · G-05 / G-06**
+
+问题：REV-EXP-45 将直报改为整单填写与一次提交后，[UC-02-03 §8](../modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md#8-异常todo) 的草稿并存、作废重建、未保存输入保留，以及材料录入范围需要确定才能落页面设计。
+
+2026-11-21 用户逐项确认：同一员工允许多份草稿并存，各自独立提交；草稿作废后不在原申请上重建；不做未保存输入的自动暂存；收款账户只读、由人员主数据取得；权限点归 module-02（`reimbursement:fileDirect`）；本期一票一行、单张收票。记录见 [REV-EXP-46](../../doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)。结果入口：[UC-02-03 §7](../modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md#7-业务规则)、[§8](../modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md#8-异常todo)、[§9](../modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md#9-验收要求)、[UC-02-02 §7](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#7-业务规则)、[UC-16-01 §8](../modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md#8-异常todo)。
+
 ## 历史文档整理（06 后续）
 
 2026-11-14 经确认：移植说明从用例及模块正文移出，原文封存于[历史快照](../../doc/history/2026-11-14-migration.md)，旧新对应关系及待办归[移植清单](../migration.md)。术语表 22 条裁决迁入[决策日志](../../doc/decisions/2026-11-14-import.md)，术语表保留链接索引。费用申请原移植说明中的人民币范围移入 §7；未核实的历史陈述不作为新增裁决。维护约定见 [DOC-20261114-01](../../doc/decisions/2026-11-14-document-history.md)。

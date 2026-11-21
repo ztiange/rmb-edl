@@ -132,6 +132,7 @@
 - **状态**：2026-11-20 验收确认（验收记录见下）。domain：新增 `ExpenseApplicationCriteria`（按申请人 ref 身份 id 筛选；`source` 是 ref 契约保留名，不入查询条件）、`ExpenseApplicationService.abandonDirectDraft`（本人办理守卫在服务层）、`SeedAuthorderCatalog` 升级登记 `authorder:registerDirect` 与「报销经办」角色；模型测试 123 项通过（新增 `DirectApplicationTest` 2 项）。app：`DirectApplicationController` 7 个端点（列表 / 建档 / 详情 / 修改 / 提交 / 作废 / 表单前置信息，均需 `authorder:registerDirect`），非本人申请按不存在处理，未绑定员工流程身份的账号 403 `EMPLOYEE_IDENTITY_REQUIRED`；开发种子把 E1001 绑定报销经办角色。前端：直报事由登记页（列表、保存 / 整体修改草稿、提交登记、作废，展开行展示收款账户与留痕），菜单与路由守卫共用 `authorder:registerDirect`。
 - **验收记录**：domain 123 项、app 99 项测试通过（含 `UC0102DirectApplicationAcceptanceTest` 4 项、直报全闭环 E2E 1 项、`UpgradeChainConvergenceTest` 57 项、旧版 `UpgradeChainIntegrationTest` 14 项；后两者已随 `c5e61a4` 变更，99 项与步骤 5、6 记录的 52 项差异全部出自此处，见步骤 5 遗留④）；打包后既有开发库（`V_0_2`）与全新内存库首启均收敛至 `V_0_3`；浏览器走查覆盖新建 / 修改 / 提交 / 作废、展开行留痕与无权限态 403。
 - **遗留**：升级链相关的技术遗留（链后段漏跑、缺显式发布目标、整链单事务、稳定历史身份与多实例锁、编译器与运行时同源、集成测试常量同步）均属 upgrade 机制，已自本计划解除，现状与裁决入口见 [edl-evolution/04](../../lang-edl-v5/edl-evolution/04-upgrade-review.md)；本步不另设追踪。
+- **取代**：2026-11-21 [REV-EXP-45](../domain/doc/decisions/2026-11-21-direct-report-unified-submission.md) 取消直报独立登记，并随 [REV-EXP-46](../domain/doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md) 改由步骤 10 的直报填报页承接；本步独立申请页与 `authorder:registerDirect` 作为历史实现保留记录，重建后下线，不再作为直报的验收基线。
 
 ### 步骤 5：备用金申请（至放款安排形成）
 
@@ -182,17 +183,24 @@
 ### 步骤 9：收票与准入
 
 - **可见结果**：员工登记票据，经校验后进入凭证池；准入与拒绝结果可查。
-- **范围**：[UC-16-01](../domain/spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md) 主流程与已确认变体；提供收票与准入能力，在步骤 10 集成到报销填报。
-- **不在范围**：报销征召（步骤 10）；一票多明细的分摊口径（UC-02-02 §8 待决）。
+- **范围**：[UC-16-01](../domain/spec/modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md) 主流程与已确认变体；提供收票与准入能力，在步骤 10 集成到报销填报；本期单张收票，批量上传延后（[REV-EXP-46](../domain/doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)）。
+- **不在范围**：报销征召（步骤 10）；票面金额跨行分摊本期不做（[REV-EXP-46](../domain/doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)）。
 - **验收**：主体校验、准入结果可观察、未准入票据不可被征召。
 
 ### 步骤 10：报销填报与提交
 
-- **可见结果**：员工在报销编辑页完成材料准备与提交，失败后可修正续办。
-- **范围**：UC-02-02 步骤 1–4（含 §5.1）；V1、V2、V3、V4、V9、V11、V12、V14–V18；报销编辑页集成步骤 8、9 的材料准备能力。
-- **不在范围**：审批结论登记与认账（步骤 11）；结算方向分流（步骤 12）；[UC-02-02 §8 待决事项](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#8-异常todo)。
-- **验收**：按 [UC-02-02 步骤 1–4](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#5-主事件流)及本步变体核验；新增衔接场景与覆盖状态见 [§10](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
-- **前确认项**：Q8。
+- **可见结果**：员工在报销编辑页完成材料准备与提交，失败后可修正续办；直报由同一份填报草稿整单填写、一次提交。
+- **范围**：UC-02-02 步骤 1–4（含 §5.1）；V1、V2、V3、V4、V9、V11、V12、V14–V18；[UC-02-03](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md) 步骤 1–6 与 V1–V7；报销编辑页集成步骤 8、9 的材料准备能力；直报填报列表、整页编辑器与消费/票据录入弹层。
+- **不在范围**：审批结论登记与认账（步骤 11）；结算方向分流（步骤 12）；UC-02-02/UC-02-03 §8 待决事项；批量收票与票面跨行分摊（[REV-EXP-46](../domain/doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md) 延后）。
+- **页面形态（2026-11-21 确认）**：列表支持同一员工多份草稿；编辑器分「申请信息 / 报销明细」两区，收款账户只读；消费与票据以弹层录入，票据单行归属、单张收票；保存草稿是唯一显式暂存，不做自动暂存；提交前与驳回后均可整单修改，作废为终态且不提供原申请重建入口。直报权限点改为 `reimbursement:fileDirect`。
+- **验收**：按 [UC-02-02 步骤 1–4](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#5-主事件流)与 [UC-02-03 步骤 1–6](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md#5-主事件流)及各自变体核验；直报另需覆盖提交同成败、门禁或登记失败回草稿、多草稿分别提交、作废不重建、驳回修订与收款账户只读；衔接场景见 UC-02-02 [§10](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
+- **前确认项**：Q8（报销限额来源）；REV-EXP-45、REV-EXP-46 已裁决页面与草稿口径。
+- **状态**：2026-11-21 直报路径实现完成并通过自动化验收；备用金填报路径（UC-02-02 步骤 1–4）尚未开始，本步整体未完成。
+  - spec / design：UC-02-03 与 REV-EXP-45/46 落定；01/04 设计书与 UML 同步为「直报申请随整单提交同成败成立、草稿不成立申请与账户」，直报不再独立登记。
+  - domain：`ReimbursementOrder` 增直报填报标识与草稿期事由/归属/收款资料；新增 `ExpenseEntryService`、`InvoiceReceiptService` 与直报填报服务（建档、整单保存、同成败提交、驳回后同申请修订、作废）；UC-02-03 验收测试 10 项。
+  - app：直报填报、消费登记、收票三个端点组；`CompanyRegistrationBootstrap` 从配置初始化公司登记；`DevSeed` 预置税验桩票号；权限迁移到 `reimbursement:fileDirect`；`ReimbursementFilingControllerTest` 7 项。
+  - ui：直报填报列表（多草稿、状态与留痕）与整页编辑器（申请信息、明细、消费/票据弹层；收款账户只读；显式保存；提交同成败说明；作废终态）。
+- **验收记录**：2026-11-21 `domain/build.sh` 144 项、`app` 54 项全部通过，`npm run build` 通过。浏览器走查覆盖建档、消费登记、收票准入、整单保存、提交、提交后只读、草稿作废与列表状态，无控制台错误；驳回后整单修订、驳回后作废与门禁回滚由控制层测试覆盖。
 
 ### 步骤 11：认账与直报补付闭环
 

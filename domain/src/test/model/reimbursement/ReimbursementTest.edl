@@ -89,7 +89,7 @@ package rmb.domain.reimbursement {
 
             // 2. 检查草稿已排他占用，提交后继续保留占用
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
 
@@ -120,10 +120,10 @@ package rmb.domain.reimbursement {
             val entry := registerEntry(employee, new BigDecimal('1000'), '差旅', '住宿', '支付宝')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420203', '0442', new BigDecimal('1000'))
             val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-203')
+            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             val account := settlementService.accountFor(rebOrder)
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
-            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
 
             // 2. 批准 → 监听器认账：子账户冲减 1000（余额 -1000），预算消耗登记，余额<0 形成补付安排
             rebOrder.approve('审批人A', new Date())
@@ -249,7 +249,7 @@ package rmb.domain.reimbursement {
             val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-207')
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
 
             // 2. 检查占用及既有准入事实保留
@@ -269,7 +269,7 @@ package rmb.domain.reimbursement {
 
             // 2. 尝试提交 → 票面 80 < 报销 128 应被拒绝，报销单仍草稿、既有草稿占用保留
             try {
-                rebOrder.submit('示例公司', '91310000TEST', new Date())
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
                 fail('face amount short should block submit')
             } catch (e : Exception) {
             }
@@ -309,7 +309,7 @@ package rmb.domain.reimbursement {
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420211', '0442', new BigDecimal('100'))
             val rebOrder := directReimbursementOrder(employee, '直报差旅', 'CC-211')
             reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
 
             // 2. 驳回 → 回同一报销单草稿，明细及征召占用保留
@@ -319,7 +319,7 @@ package rmb.domain.reimbursement {
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
 
             // 3. 修改后重提 → 新轮次（roundNo 2）待审批，征召占用持续存在
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(2, rebOrder.roundNo)
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
@@ -455,11 +455,9 @@ package rmb.domain.reimbursement {
             approver
         }
 
-        // 直报报销：先登记并提交直报费用申请，再以该申请创建报销单。
+        // 直报报销：整单填报草稿，提交时申请生效、开户与报销单提交同成败（UC-02-03）。
         private op directReimbursementOrder(employee : Employee, purpose : String, costCenter : String) : ReimbursementOrder {
-            val application := applicationService.createDirectApplication(employee, employee, purpose, costCenter)
-            applicationService.submit(employee, application, new Date())
-            reimbursementService.createDirectOrder(employee, application)
+            reimbursementService.createDirectFiling(employee, purpose, costCenter)
         }
 
         // 成立并放款一笔备用金（UC-01-01 全流程）：申请→受理→批准→放款登记，返回已放款费用申请。

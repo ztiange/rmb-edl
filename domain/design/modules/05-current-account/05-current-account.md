@@ -201,7 +201,7 @@
 
 | 设计点 | 需求依据 |
 | --- | --- |
-| 备用金放款确认后开户、直报登记生效开零余额账户 | [UC-01-01 步骤 10](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-01-02 §7 生效即开户](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-02-直报事由登记.md)、[REV-EXP-21](../../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md) |
+| 备用金放款确认后开户、直报随整单提交开零余额账户 | [UC-01-01 步骤 10](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-02-03 步骤 6](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[REV-EXP-21](../../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[REV-EXP-45](../../../doc/decisions/2026-11-21-direct-report-unified-submission.md) |
 | 一申请一账户、余额方向、分次报销冲同一份往来 | [术语表「往来余额」](../../../spec/glossary.md)、[UC-01-03 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md) |
 | 一条变动一笔交易、余额为变动合计 | [往来变动与交易](../../../doc/decisions/2026-11-15-current-account-transaction.md)、[REV-EXP-41](../../../doc/decisions/2026-11-17-restore-abstract-transaction.md) |
 | 账户不拥有交易、无反向依赖 | [交易归业务模块](../../../doc/decisions/2026-11-15-current-account-transaction-ownership.md)、[抽象交易与模型边界](../../../doc/decisions/2026-11-15-abstract-current-account-transaction.md) |

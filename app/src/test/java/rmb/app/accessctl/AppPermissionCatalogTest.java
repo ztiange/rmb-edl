@@ -63,6 +63,8 @@ class AppPermissionCatalogTest {
         assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE));
         assertNotNull(rbacService.findAction(Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT));
         assertNotNull(rbacService.findAction(Permissions.DUTY, Permissions.CONFIGURE_DUTY));
+        // 直报填报归 module-02（UC-02-03、REV-EXP-46）
+        assertNotNull(rbacService.findAction(Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT));
 
         // 2. 动作码与库内码完全一致
         assertEquals(Permissions.CONFIGURE,
@@ -119,19 +121,20 @@ class AppPermissionCatalogTest {
                 accountService.isAllowed(account, Permissions.ACCESSCTL, Permissions.MANAGE_ACCOUNT)));
     }
 
-    // 报销经办角色只覆盖直报登记（UC-01-02）：不连带账号、角色配置或员工档案管理（职责不混装）。
+    // 报销经办角色覆盖直报填报与备用金申请（UC-01-02 并入 UC-02-03、UC-01-01）：
+    // 不连带账号、角色配置或员工档案管理（职责不混装）。
     @Test
-    void expenseClaimantRoleCoversDirectRegistrationOnly() {
+    void expenseClaimantRoleCoversDirectFilingOnly() {
         // 1. 准备：一个正常账号
         String accountId = "catalog-claimant-test";
         Account account = accountService.provisionAccount(accountId);
         accountService.resetPassword(account, "TempPass#123");
         accountService.changePassword(account, "TempPass#123", "ClaimantPass#123");
 
-        // 2. 绑定报销经办角色 → 获得直报登记能力
+        // 2. 绑定报销经办角色 → 获得直报填报能力（REV-EXP-46）
         assertTrue(Boolean.TRUE.equals(catalogService.bootstrapExpenseClaimant(accountId)));
         assertTrue(Boolean.TRUE.equals(
-                accountService.isAllowed(account, Permissions.AUTHORDER, Permissions.REGISTER_DIRECT)));
+                accountService.isAllowed(account, Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT)));
 
         // 3. 不连带其他模块能力
         assertFalse(Boolean.TRUE.equals(

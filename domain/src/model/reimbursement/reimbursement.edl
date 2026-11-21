@@ -72,7 +72,8 @@ package rmb.domain.reimbursement {
         }
     }
 
-    // 报销单（UC-02-02）：引用一份费用申请单（备用金或直报），币种与费用归属沿申请定格。
+    // 报销单（UC-02-02、UC-02-03）：备用金报销引用已放款申请；直报由同一份填报草稿整单填写，
+    // 提交时成立直报费用申请并绑定，草稿阶段不产生申请与往来账户。
     // 草稿征召即占用；提交门禁通过后冻结材料；驳回回草稿并保留征召占用。
     entity ReimbursementOrder {
 
@@ -81,8 +82,15 @@ package rmb.domain.reimbursement {
         // 费用归属沿费用申请生效方案；认账即消耗按此归属计预算（UC2-T8）。
         required costCenter : String
 
-        // 报销单引用的费用申请；一份直报申请至多关联一张报销单。
-        readonly required sourceApplication : ExpenseApplicationRef
+        // 直报填报草稿的事由、归属与系统取得的收款资料；提交时由直报申请承载并定格（UC-02-03 §7）。
+        directFiling : Boolean := false
+        purpose : String
+        costCenterName : String
+        receivingAccountNo : String
+        receivingAccountName : String
+
+        // 报销单引用的费用申请；直报草稿提交前为空，提交时绑定且此后不得换绑。
+        sourceApplication : ExpenseApplicationRef
 
         roundNo : Integer := 1
 
@@ -101,6 +109,83 @@ package rmb.domain.reimbursement {
         settledAt : Date
 
         inject claimPort : ClaimOccupationPort
+
+        // 直报填报草稿在提交前保存事由、归属与系统取得的收款资料；申请尚未成立。
+        op updateDirectFiling(purpose : String, costCenter : String, costCenterName : String,
+                receivingAccountNo : String, receivingAccountName : String) : void {
+            Assert(this.directFiling, '只有直报填报可更新直报信息')
+            Assert(this.isDraft, '只有草稿可修改直报信息')
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(receivingAccountNo !== null && receivingAccountNo.trim.length > 0, '收款账号不能为空')
+            Assert(receivingAccountName !== null && receivingAccountName.trim.length > 0, '收款户名不能为空')
+            this.purpose := purpose
+            this.costCenter := costCenter
+            this.costCenterName := costCenterName
+            this.receivingAccountNo := receivingAccountNo
+            this.receivingAccountName := receivingAccountName
+        }
+
+        // 直报提交时绑定本单成立的费用申请；已绑定后只允许刷新同一申请的引用快照。
+        op bindSourceApplication(application : ExpenseApplicationRef) : void {
+            Assert(application !== null, '费用申请不能为空')
+            Assert(this.sourceApplication === null || this.sourceApplication.getId() == application.getId(),
+                '报销单不得改绑其他费用申请')
+            Assert(this.sourceApplication === null || this.sourceApplication.getSource() == application.getSource(),
+                '报销单不得改绑其他费用申请')
+            this.sourceApplication := application
+        }
+
+        // 提交门禁：材料与直报信息完整。申请成立/绑定由编排层在本门禁之后完成。
+        op assertSubmittable(companyName : String, companyTaxpayerNo : String) : void {
+            Assert(companyName !== null && companyName.trim.length > 0, '公司全称不能为空')
+            Assert(companyTaxpayerNo !== null && companyTaxpayerNo.trim.length > 0, '公司纳税人识别号不能为空')
+            Assert(!this.lines.isEmpty, '报销明细不能为空')
+
+            if (this.directFiling) {
+                Assert(this.purpose !== null && this.purpose.trim.length > 0, '公务事由不能为空')
+                Assert(this.costCenter !== null && this.costCenter.trim.length > 0, '费用归属不能为空')
+                Assert(this.receivingAccountNo !== null && this.receivingAccountNo.trim.length > 0, '收款账号不能为空')
+                Assert(this.receivingAccountName !== null && this.receivingAccountName.trim.length > 0, '收款户名不能为空')
+            }
+
+            val seenEntries = new java.util.ArrayList<Long>()
+            val seenInvoices = new java.util.ArrayList<Long>()
+
+            for (line : this.lines) {
+                // 逐行报销金额须为正且不超过消费金额；费用标准为硬限额，限额来源待决。
+                Assert(line.reimburseAmount.amount.signum() > 0, '报销金额必须大于零')
+                Assert(line.reimburseAmount.amount.compareTo(line.expenseEntry.amount.amount) <= 0, '报销金额不得超过消费金额')
+                Assert(line.expenseEntry.amount.currency == this.currency, '消费币种与报销单不一致')
+                Assert(line.expenseEntry.isRegistered, '消费主张须有效')
+                // 单内消费不重复
+                Assert(!seenEntries.contains(line.expenseEntry.getId()), '同一消费主张单内重复征召')
+                seenEntries.add(line.expenseEntry.getId())
+                // 消费未被他单占用
+                Assert(!claimPort.isEntryOccupiedByOther(line.expenseEntry.getId(), this.getId()), '消费主张已被他单征召占用')
+                // 每行有票
+                Assert(!line.claimedInvoices.isEmpty, '每行消费须附票据')
+
+                var BigDecimal faceTotal = BigDecimal.ZERO
+                for (ci : line.claimedInvoices) {
+                    // 同上下文直接引用票据，门禁直读活事实（准入/归属/票面/抬头），无需 ref-resolve。
+                    val invoice := ci.invoice
+                    Assert(invoice.isAdmitted, '征召票据须已准入凭证池')
+                    // 票据限本人归属（UC2-T10）
+                    Assert(invoice.owner.getId() == this.applicant.getId() && invoice.owner.getSource() == this.applicant.getSource(), '票据须本人归属，不可征召他人票据')
+                    Assert(invoice.faceCurrency == this.currency, '票据币种与报销单不一致')
+                    Assert(invoice.buyerName == companyName && invoice.buyerTaxpayerNo == companyTaxpayerNo, '购买方名称或纳税人识别号与公司登记资料不一致')
+                    // 单内票据不重复
+                    Assert(!seenInvoices.contains(invoice.getId()), '同一票据单内重复征召')
+                    seenInvoices.add(invoice.getId())
+                    // 票据未被他单占用
+                    Assert(!claimPort.isInvoiceOccupiedByOther(invoice.getId(), this.getId()), '票据已被他单征召占用')
+                    faceTotal = faceTotal.add(invoice.faceAmount)
+                }
+                // 票面勾稽：票面合计 ≥ 报销金额（UC2-T3）
+                Assert(faceTotal.compareTo(line.reimburseAmount.amount) >= 0, '票面金额合计须不小于报销金额')
+            }
+        }
 
         domain-behavior Lifecycle {
             state draft "草稿"
@@ -127,48 +212,11 @@ package rmb.domain.reimbursement {
                 }
 
                 // 步骤 3–4：受理门禁。通过后提交生效、材料冻结、保持草稿已建立的征召占用。
+                // 直报必须由编排层先成立并绑定申请；本输入不创建申请或账户。
                 input submit(companyName : String, companyTaxpayerNo : String, submittedAt : Date) {
-                    Assert(companyName !== null && companyName.trim.length > 0, '公司全称不能为空')
-                    Assert(companyTaxpayerNo !== null && companyTaxpayerNo.trim.length > 0, '公司纳税人识别号不能为空')
                     Assert(submittedAt !== null, '提交时间不能为空')
-                    Assert(!this.lines.isEmpty, '报销明细不能为空')
-
-                    val seenEntries = new java.util.ArrayList<Long>()
-                    val seenInvoices = new java.util.ArrayList<Long>()
-
-                    for (line : this.lines) {
-                        // 逐行报销金额须为正且不超过消费金额；费用标准为硬限额，限额来源待决。
-                        Assert(line.reimburseAmount.amount.signum() > 0, '报销金额必须大于零')
-                        Assert(line.reimburseAmount.amount.compareTo(line.expenseEntry.amount.amount) <= 0, '报销金额不得超过消费金额')
-                        Assert(line.expenseEntry.amount.currency == this.currency, '消费币种与报销单不一致')
-                        Assert(line.expenseEntry.isRegistered, '消费主张须有效')
-                        // 单内消费不重复
-                        Assert(!seenEntries.contains(line.expenseEntry.getId()), '同一消费主张单内重复征召')
-                        seenEntries.add(line.expenseEntry.getId())
-                        // 消费未被他单占用
-                        Assert(!claimPort.isEntryOccupiedByOther(line.expenseEntry.getId(), this.getId()), '消费主张已被他单征召占用')
-                        // 每行有票
-                        Assert(!line.claimedInvoices.isEmpty, '每行消费须附票据')
-
-                        var BigDecimal faceTotal = BigDecimal.ZERO
-                        for (ci : line.claimedInvoices) {
-                            // 同上下文直接引用票据，门禁直读活事实（准入/归属/票面/抬头），无需 ref-resolve。
-                            val invoice := ci.invoice
-                            Assert(invoice.isAdmitted, '征召票据须已准入凭证池')
-                            // 票据限本人归属（UC2-T10）
-                            Assert(invoice.owner.getId() == this.applicant.getId() && invoice.owner.getSource() == this.applicant.getSource(), '票据须本人归属，不可征召他人票据')
-                            Assert(invoice.faceCurrency == this.currency, '票据币种与报销单不一致')
-                            Assert(invoice.buyerName == companyName && invoice.buyerTaxpayerNo == companyTaxpayerNo, '购买方名称或纳税人识别号与公司登记资料不一致')
-                            // 单内票据不重复
-                            Assert(!seenInvoices.contains(invoice.getId()), '同一票据单内重复征召')
-                            seenInvoices.add(invoice.getId())
-                            // 票据未被他单占用
-                            Assert(!claimPort.isInvoiceOccupiedByOther(invoice.getId(), this.getId()), '票据已被他单征召占用')
-                            faceTotal = faceTotal.add(invoice.faceAmount)
-                        }
-                        // 票面勾稽：票面合计 ≥ 报销金额（UC2-T3）
-                        Assert(faceTotal.compareTo(line.reimburseAmount.amount) >= 0, '票面金额合计须不小于报销金额')
-                    }
+                    Assert(this.sourceApplication !== null, '报销单未关联费用申请')
+                    this.assertSubmittable(companyName, companyTaxpayerNo)
 
                     this.submittedAt := submittedAt
                     if (this.rejectedAt !== null) {
@@ -239,6 +287,10 @@ package rmb.domain.reimbursement {
 
     entity-dao ExpenseEntryDAO for ExpenseEntry {
 
+        op findById(entryId : Long) : ExpenseEntry {
+            #[from ExpenseEntry as e where e.id = {entryId}].uniqueResult
+        }
+
         // UC-02-01 步骤 1–3：登记消费主张，必填齐全、金额为正、同币种由调用方保证。
         op ^create(owner : ApplicantRef, occurredAt : Date, amount : Money, scene : String, expenseType : String, paymentMethod : String) : ExpenseEntry {
             Assert(owner !== null, '消费归属人不能为空')
@@ -258,6 +310,10 @@ package rmb.domain.reimbursement {
 
     entity-dao ReimbursementOrderDAO for ReimbursementOrder {
 
+        op findById(orderId : Long) : ReimbursementOrder {
+            #[from ReimbursementOrder as o where o.id = {orderId}].uniqueResult
+        }
+
         // 步骤 1：员工创建报销单，引用一份费用申请；币种与费用归属沿申请定格。
         op ^create(applicant : ApplicantRef, sourceApplication : ExpenseApplicationRef,
                 currency : String, costCenter : String) : ReimbursementOrder {
@@ -265,13 +321,36 @@ package rmb.domain.reimbursement {
             Assert(sourceApplication !== null, '费用申请不能为空')
             Assert(currency !== null && currency.trim.length > 0, '币种不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
-            create ReimbursementOrder(applicant, currency, costCenter, sourceApplication)
+            create ReimbursementOrder(applicant, currency, costCenter)[
+                it.sourceApplication := sourceApplication
+            ]
         }
 
-        // 按费用申请查报销单，用于直报「一申请一报表」的关联基数校验。
-        op listForApplication(applicationId : Long, source : String) : Iterable<ReimbursementOrder> {
-            #[from ReimbursementOrder as o where o.sourceApplication.id = {applicationId}].list.filter[it.sourceApplication.getSource() == source]
+        // UC-02-03 步骤 1：直报填报草稿不引用费用申请，提交时才成立并绑定。
+        op ^createDirectDraft(applicant : ApplicantRef, purpose : String, costCenter : String,
+                costCenterName : String, receivingAccountNo : String,
+                receivingAccountName : String) : ReimbursementOrder {
+            Assert(applicant !== null, '申请人不能为空')
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(receivingAccountNo !== null && receivingAccountNo.trim.length > 0, '收款账号不能为空')
+            Assert(receivingAccountName !== null && receivingAccountName.trim.length > 0, '收款户名不能为空')
+            create ReimbursementOrder(applicant, 'CNY', costCenter)[
+                it.directFiling := true
+                it.purpose := purpose
+                it.costCenterName := costCenterName
+                it.receivingAccountNo := receivingAccountNo
+                it.receivingAccountName := receivingAccountName
+            ]
         }
+    }
+
+    // 直报填报列表（UC-02-03）：本人直报草稿/已提交填报，按申请人筛选。
+    criteria DirectFilingCriteria for ReimbursementOrder {
+        applicantId : Long
+        condition self.applicant.id = :applicantId
+        directFiling : Boolean
+        condition self.directFiling = :directFiling
     }
 
     // 当前有效占用：除已作废报销单外，明细行及行内票据从草稿征召起持续排他占用。

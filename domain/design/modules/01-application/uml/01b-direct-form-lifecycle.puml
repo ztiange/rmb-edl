@@ -1,15 +1,9 @@
 @startuml
 !include style.puml
-title 01b · DirectApplicationForm（直报形式）生命周期
+title 01b · DirectApplicationForm（直报形式）成立
 
-state "草稿" as Draft
 state "已登记生效" as Effective
-state "已作废" as Abandoned
 
-[*] --> Draft : 创建申请及首份形式
-Draft --> Draft : 本人修改并保存 [材料齐全]\n/ 更新当前方案，替换草稿形式对象
-Draft --> Effective : 本人提交登记 / 冻结方案与本形式\n确定生效方案，开立零余额往来账户
-Draft --> Abandoned : 作废 / 留痕且不可再提交
-Abandoned --> [*] : 草稿终止，记录保留
+[*] --> Effective : 直报报销单整单提交 [提交门禁通过]\n/ 申请登记生效，开立零余额往来账户\n与报销单提交同成败
 
 @enduml

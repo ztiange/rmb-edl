@@ -6,13 +6,16 @@ state "待审批" as Submitted
 state "已认账，待结算" as Effective
 state "本张报销已结清" as Settled
 state "已作废" as Abandoned
-[*] --> Draft : 创建并引用合格申请
+[*] --> Draft : 备用金报销\n创建并引用已放款申请
+[*] --> Draft : 直报填报\n整单草稿，暂存事由、归属与收款资料
 Draft --> Draft : 征召/换票/删行\n相应建立或释放占用
-Draft --> Submitted : 提交 [明细非空且门禁通过]\n冻结材料，保持占用
-Submitted --> Draft : 驳回\n保留明细和占用
-Draft --> Abandoned : 作废\n释放本单全部占用
+Draft --> Submitted : 提交 [明细非空且门禁通过]\n备用金：冻结材料，保持占用\n直报：同成败成立申请、开立零余额账户并保持占用
+Submitted --> Draft : 驳回\n保留明细、申请引用和占用
+Draft --> Abandoned : 作废\n释放本单全部占用\n已成立的直报申请保留但不再复用
 Submitted --> Effective : 批准 / 认账、往来变动、预算消耗
 Effective --> Settled : 备用金中间张 [认账后余额 > 0]\n/ 本张报销结清，不以发起结清退款为条件
 Effective --> Settled : 备用金 [认账后余额 = 0]\n同步完成备用金平账
 Effective --> Settled : 所需补付事实登记完成
+Abandoned --> [*] : 草稿终止，记录保留
+Settled --> [*] : 本张报销闭环
 @enduml

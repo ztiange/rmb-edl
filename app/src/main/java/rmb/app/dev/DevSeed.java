@@ -19,6 +19,7 @@ import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
 import rmb.domain.external.QuotaRuleFixtureDAO;
+import rmb.domain.external.TaxVerifyFixtureDAO;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.DutyConfigurationService;
 import rmb.domain.organization.EmployeeDAO;
@@ -76,12 +77,17 @@ public class DevSeed implements CommandLineRunner {
 
     private final BudgetFixtureDAO budgetDAO;
 
+    // 税务验真桩的开发票据：本地收票联调使用，未预置的票号一律视为验真失败
+    private static final String DEV_VERIFIED_INVOICE_NO = "DEV-INV-0001";
+
     private final DutyConfigurationService dutyService;
+
+    private final TaxVerifyFixtureDAO taxVerifyDAO;
 
     public DevSeed(AccountService accountService, AccessCatalogService catalogService,
             EmployeeService employeeService, EmployeeDAO employeeDAO, CostCenterFixtureDAO costCenterDAO,
             EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO, QuotaRuleFixtureDAO quotaDAO,
-            BudgetFixtureDAO budgetDAO, DutyConfigurationService dutyService) {
+            BudgetFixtureDAO budgetDAO, DutyConfigurationService dutyService, TaxVerifyFixtureDAO taxVerifyDAO) {
         this.accountService = accountService;
         this.catalogService = catalogService;
         this.employeeService = employeeService;
@@ -91,6 +97,7 @@ public class DevSeed implements CommandLineRunner {
         this.quotaDAO = quotaDAO;
         this.budgetDAO = budgetDAO;
         this.dutyService = dutyService;
+        this.taxVerifyDAO = taxVerifyDAO;
     }
 
     @Override
@@ -129,6 +136,7 @@ public class DevSeed implements CommandLineRunner {
         }
         seedDuties();
         seedFundFixtures();
+        seedTaxVerifyFixture();
     }
 
     // 开发桩员工档案：工号已存在则跳过；收款户名须等于姓名（UC-11-01 V3）。
@@ -194,6 +202,14 @@ public class DevSeed implements CommandLineRunner {
         if (budgetDAO.budgetFor(SEED_COST_CENTER, CURRENCY) == null) {
             budgetDAO.create(SEED_COST_CENTER, CURRENCY, money(SEED_BUDGET));
             log.info("dev 种子：成本中心 {} 的可用预算已登记 {}", SEED_COST_CENTER, SEED_BUDGET);
+        }
+    }
+
+    // 税务验真桩（测试/联调用）：只预置一个可通过验真的票号，其余票号仍按未通过处理。
+    private void seedTaxVerifyFixture() {
+        if (taxVerifyDAO.findByInvoiceNo(DEV_VERIFIED_INVOICE_NO) == null) {
+            taxVerifyDAO.create(DEV_VERIFIED_INVOICE_NO, true);
+            log.info("dev 种子：票号 {} 的税务验真桩已预置为通过", DEV_VERIFIED_INVOICE_NO);
         }
     }
 

@@ -89,16 +89,14 @@ package rmb.domain.reimbursement {
 
         // 草稿征召占用期间拒绝修改和作废，删行释放后恢复编辑窗口（UC-02-01 V1/V2、UC-02-02 V1/V12）。
         test-op blocksEditDuringDraftClaimAndReleasesWithLine() : void {
-            // 1. 准备已生效直报申请、有效消费及已准入票据
+            // 1. 准备直报填报草稿、有效消费及已准入票据（草稿阶段不成立申请、不开户）
             val employee := employeeDAO.^create('UC0201-OCCUPIED', '被征召消费人')
             seedEmployee(employee, 'CC-UC0201', '6222-UC0201')
-            val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-UC0201')
-            applicationService.submit(employee, application, new Date())
             val entry := entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('100')), '差旅', '交通', '现金')
             val invoice := invoiceDAO.^create(applicantRef(employee), '04430201', '0443', new Date(), new BigDecimal('100'), 'CNY', '示例公司', '91310000TEST')
             taxVerifyDAO.^create('04430201', true)
             admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
-            val rebOrder := reimbursementService.createDirectOrder(employee, application)
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报差旅', 'CC-UC0201')
 
             // 2. 草稿勾选消费并征召票据 → 消费与票据立即排他占用
             val line := reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))

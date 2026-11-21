@@ -68,18 +68,14 @@ package rmb.domain.authorder {
 
         // 直报从消费和票据填报、删行换票、核减、提交、驳回重提到认账补付及结清，跨模块事实完整可追溯（UC-02-02 主流程、V1、V3、V8、V9、V10）。
         test-op completesDirectReimbursementAfterRejectionAndSupplement() : void {
-            // 1. 员工登记直报事由与收款账户，登记 1000 元消费并准入同额票据
+            // 1. 员工建立直报填报草稿，登记 1000 元消费并准入同额票据（草稿不成立申请、不开户）
             val employee := employeeDAO.^create('UC0202-DIRECT', '直报验收人')
             seedEmployee(employee, 'CC-UC0202D', '6222-UC0202D')
-            val application := applicationService.createDirectApplication(employee, employee, '直报住宿', 'CC-UC0202D')
-            applicationService.submit(employee, application, new Date())
-            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
-            assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             val entry := registerEntry(employee, new BigDecimal('1000'))
             val invoice := admitInvoice(employee, '04430202D', new BigDecimal('1000'))
 
-            // 2. 创建报销单并逐行核减为 800 → 草稿即排他占用消费和票据
-            val rebOrder := reimbursementService.createDirectOrder(employee, application)
+            // 2. 在直报草稿内逐行核减为 800 → 草稿即排他占用消费和票据
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0202D')
             val line := reimbursementService.addLine(rebOrder, entry, newArrayList(invoice), money(new BigDecimal('800')))
             assertEquals(0, line.reimburseAmount.amount.compareTo(new BigDecimal('800')))
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
@@ -92,8 +88,10 @@ package rmb.domain.authorder {
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(replacementInvoice.getId()))
 
-            // 3. 提交后被驳回 → 同一报销单回草稿，明细与征召占用保留
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
+            // 3. 整单提交后申请生效、开户与报销单提交同时成立；驳回 → 同一报销单回草稿，明细与征召占用保留
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             rebOrder.reject('验收审批人', new Date(), '补充材料')
             assertTrue(rebOrder.isDraft)
             assertEquals(1, rebOrder.lines.size)
@@ -101,8 +99,8 @@ package rmb.domain.authorder {
             assertNull(recognitionDAO.findByReport(rebOrder.getId()))
             assertNull(consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1'))
 
-            // 4. 重提并批准 → 新轮次认账 800，形成公司欠款、预算消耗及以报销单为来源的补付安排
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
+            // 4. 整单重提并批准 → 新轮次认账 800，形成公司欠款、预算消耗及以报销单为来源的补付安排
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertEquals(2, rebOrder.roundNo)
             rebOrder.approve('验收财务', new Date())
             assertTrue(rebOrder.isEffective)
@@ -226,22 +224,23 @@ package rmb.domain.authorder {
 
         // 票面合计低于报销金额时提交不生效，草稿、占用及未认账事实保持（UC-02-02 V4）。
         test-op blocksSubmitWhenFaceAmountIsShort() : void {
-            // 1. 准备直报申请、消费 128 元及票面仅 80 元的已准入票据
+            // 1. 准备直报填报草稿、消费 128 元及票面仅 80 元的已准入票据
             val employee := employeeDAO.^create('UC0202-GATE', '票面门禁验收人')
             seedEmployee(employee, 'CC-UC0202G', '6222-UC0202G')
-            val application := directApplication(employee, '票面门禁直报')
             val entry := registerEntry(employee, new BigDecimal('128'))
             val invoice := admitInvoice(employee, '04430202G', new BigDecimal('80'))
-            val rebOrder := reimbursementService.createDirectOrder(employee, application)
+            val rebOrder := reimbursementService.createDirectFiling(employee, '票面门禁直报', 'CC-UC0202G')
             val line := reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
 
-            // 2. 尝试提交 → 应被票面勾稽门禁拒绝，不进入审批、不发生认账和预算消耗
+            // 2. 尝试提交 → 应被票面勾稽门禁拒绝，不成立申请、不开户、不进入审批
             try {
-                rebOrder.submit('示例公司', '91310000TEST', new Date())
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
                 fail('face amount short must block submit')
             } catch (e : Exception) {
             }
             assertTrue(rebOrder.isDraft)
+            assertNull(rebOrder.sourceApplication)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
             assertNull(rebOrder.submittedAt)
             assertNull(recognitionDAO.findByReport(rebOrder.getId()))
             assertNull(consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1'))
@@ -252,25 +251,23 @@ package rmb.domain.authorder {
             val replacementInvoice := admitInvoice(employee, '04430202G2', new BigDecimal('128'))
             reimbursementService.removeLine(rebOrder, line)
             reimbursementService.addLine(rebOrder, entry, newArrayList(replacementInvoice))
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(1, rebOrder.roundNo)
         }
 
-        // 已被他单草稿征召的消费和票据拒绝再次征召；草稿作废释放占用，原直报关联资格不自动释放（UC-02-02 V2/V12、REV-EXP-26）。
+        // 已被他单草稿征召的消费和票据拒绝再次征召；草稿作废释放占用，作废为终态不得重提（UC-02-02 V2/V12、REV-EXP-46）。
         test-op rejectsDuplicateDraftClaimAndReleasesItWhenAbandoned() : void {
-            // 1. 准备两份直报申请，以及同一笔有效消费和票据
+            // 1. 准备两份直报填报草稿，以及同一笔有效消费和票据
             val employee := employeeDAO.^create('UC0202-CLAIM', '重复征召验收人')
             seedEmployee(employee, 'CC-UC0202C', '6222-UC0202C')
-            val firstApplication := directApplication(employee, '第一份直报')
-            val secondApplication := directApplication(employee, '第二份直报')
             val entry := registerEntry(employee, new BigDecimal('100'))
             val invoice := admitInvoice(employee, '04430202C', new BigDecimal('100'))
-            val firstOrder := reimbursementService.createDirectOrder(employee, firstApplication)
+            val firstOrder := reimbursementService.createDirectFiling(employee, '第一份直报', 'CC-UC0202C')
             reimbursementService.addLine(firstOrder, entry, newArrayList(invoice))
 
             // 2. 尝试由他单重复征召同一消费 → 应被拒绝，既有征召关系不变
-            val secondOrder := reimbursementService.createDirectOrder(employee, secondApplication)
+            val secondOrder := reimbursementService.createDirectFiling(employee, '第二份直报', 'CC-UC0202C')
             try {
                 reimbursementService.addLine(secondOrder, entry, newArrayList(invoice))
                 fail('expense occupied by another draft must not be claimed')
@@ -289,29 +286,24 @@ package rmb.domain.authorder {
             }
             assertTrue(secondOrder.lines.isEmpty)
 
-            // 4. 作废第一份草稿 → 释放消费及票据；原申请重建资格仍不开放
-            firstOrder.abandon(employee.name, new Date(), '不再填报')
+            // 4. 作废第一份草稿 → 释放消费及票据；作废为终态，不能在原草稿上重提
+            reimbursementService.abandonDirectFiling(employee, firstOrder, '不再填报')
             assertFalse(lineDAO.isEntryOccupied(entry.getId()))
             assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(firstOrder.isAbandoned)
             try {
-                reimbursementService.createDirectOrder(employee, firstApplication)
-                fail('abandoned direct report must not release application association eligibility')
+                reimbursementService.submitDirectFiling(employee, firstOrder, '示例公司', '91310000TEST', new Date())
+                fail('abandoned direct filing must not be resubmitted')
             } catch (e : Exception) {
             }
-            assertEquals(1, orderDAO.listForApplication(firstApplication.getId(), 'rmb.domain.authorder.ExpenseApplication').size)
+            assertTrue(firstOrder.isAbandoned)
+            assertNull(firstOrder.sourceApplication)
 
-            // 5. 第三份直报草稿征召释放后的消费和票据 → 成功建立新的排他占用
-            val thirdApplication := directApplication(employee, '第三份直报')
-            val thirdOrder := reimbursementService.createDirectOrder(employee, thirdApplication)
+            // 5. 另起第三份直报草稿征召释放后的消费和票据 → 成功建立新的排他占用
+            val thirdOrder := reimbursementService.createDirectFiling(employee, '第三份直报', 'CC-UC0202C')
             reimbursementService.addLine(thirdOrder, entry, newArrayList(invoice))
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
-        }
-
-        private op directApplication(employee : Employee, purpose : String) : ExpenseApplication {
-            val application := applicationService.createDirectApplication(employee, employee, purpose, 'CC-UC0202C')
-            applicationService.submit(employee, application, new Date())
-            application
         }
 
         private op disbursedApplication(employee : Employee, approver : Employee, amount : BigDecimal, bankRef : String) : ExpenseApplication {

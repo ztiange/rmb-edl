@@ -34,6 +34,9 @@ public final class Permissions {
     public static final String APPLY_ADVANCE = "applyAdvance";
     public static final String APPROVE_ADVANCE = "approveAdvance";
 
+    // 直报填报（模块 02，UC-02-03、REV-EXP-46）：整单填报归报销，原登记直报事由不再绑菜单
+    public static final String FILE_DIRECT = "fileDirect";
+
     // 资金办理（模块 13，UC-01-01 步骤 7–8）：出纳承接待办理安排
     public static final String HANDLE_ARRANGEMENT = "handleArrangement";
 

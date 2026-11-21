@@ -5,14 +5,21 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
+    import rmb.domain.organization.ICostCenterCatalog
+    import rmb.domain.evidence.CompanyRegistration
+    import rmb.domain.evidence.CompanyRegistrationDAO
     import rmb.domain.evidence.Invoice
+    import rmb.domain.evidence.InvoiceAdmissionService
+    import rmb.domain.evidence.InvoiceDAO
     import rmb.domain.reimbursement.port.ClaimOccupationPort
     import rmb.domain.authorder.AdvanceApplicationForm
     import rmb.domain.authorder.ExpenseApplication
     import rmb.domain.authorder.ExpenseApplicationCategory
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
+    import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.port.BudgetPort
     import rmb.domain.authorder.port.EmployeeProfilePort
+    import rmb.domain.authorder.port.EmployeeReceivingAccount
     import rmb.domain.expenseaccount.ExpenseApplicationRef
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
@@ -23,6 +30,7 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.fundexecution.FundSourceRef
     import rmb.domain.fundexecution.integration.CashAdvanceFundService
     import rmb.domain.reimbursement.ExpenseEntry
+    import rmb.domain.reimbursement.ExpenseEntryDAO
     import rmb.domain.reimbursement.LineInvoice
     import rmb.domain.reimbursement.RecognitionTransaction
     import rmb.domain.reimbursement.RecognitionTransactionDAO
@@ -40,10 +48,110 @@ package rmb.domain.reimbursement.integration {
         }
     }
 
+    // UC-02-01 应用服务：消费主张的登记、修改与作废；征召占用门禁归消费实体与占用端口。
+    service ExpenseEntryService {
+        inject entryDAO : ExpenseEntryDAO
+        inject lineDAO : ReimbursementLineDAO
+
+        op register(operator : Employee, occurredAt : Date, amount : Money, scene : String,
+                expenseType : String, paymentMethod : String) : ExpenseEntry {
+            Assert(operator !== null, '员工档案不能为空')
+            entryDAO.^create(ref-build ApplicantRef(operator), occurredAt, amount, scene, expenseType, paymentMethod)
+        }
+
+        // V1：本人未征召消费可整体修改；占用判定由实体经端口执行。
+        op edit(operator : Employee, entry : ExpenseEntry, occurredAt : Date, amount : Money,
+                scene : String, expenseType : String, paymentMethod : String) : void {
+            assertEntryOwner(operator, entry)
+            entry.replaceDetail(occurredAt, amount, scene, expenseType, paymentMethod)
+        }
+
+        // V2：本人未征召消费可作废留痕，不物理删除。
+        op voidEntry(operator : Employee, entry : ExpenseEntry, voidedAt : Date, reason : String) : void {
+            assertEntryOwner(operator, entry)
+            entry.invalidate(operator.name, voidedAt, reason)
+        }
+
+        // 可选消费：本人已登记且未被任一未作废报销单占用的消费主张。
+        op availableOf(operator : Employee) : Iterable<ExpenseEntry> {
+            Assert(operator !== null, '员工档案不能为空')
+            entryDAO.registeredOfOwner(operator.getId(), 'rmb.domain.organization.Employee')
+                .filter[!lineDAO.isEntryOccupied(it.getId())]
+        }
+
+        private op assertEntryOwner(operator : Employee, entry : ExpenseEntry) : void {
+            Assert(operator !== null && entry !== null && entry.owner !== null, '操作人与消费归属人不能为空')
+            Assert(operator.getId() == entry.owner.getId()
+                && entry.owner.getSource() == 'rmb.domain.organization.Employee',
+                '消费主张仅限本人办理，不支持代办')
+        }
+    }
+
+    // UC-16-01 应用服务：收票登记（归属上传人）后按本公司登记资料校验、查重并准入；
+    // 被拒票据可纠正票面后重验，准入前不收票面定格约束。
+    service InvoiceReceiptService {
+        inject invoiceDAO : InvoiceDAO
+        inject registrationDAO : CompanyRegistrationDAO
+        inject admissionService : InvoiceAdmissionService
+        inject lineDAO : ReimbursementLineDAO
+
+        op receiveAndCheck(operator : Employee, invoiceNo : String, invoiceCode : String,
+                issuedAt : Date, faceAmount : BigDecimal, faceCurrency : String,
+                buyerName : String, buyerTaxpayerNo : String, checkedAt : Date) : Invoice {
+            Assert(operator !== null, '员工档案不能为空')
+            Assert(checkedAt !== null, '校验时间不能为空')
+            val invoice := invoiceDAO.^create(ref-build ApplicantRef(operator), invoiceNo, invoiceCode,
+                issuedAt, faceAmount, faceCurrency, buyerName, buyerTaxpayerNo)
+            admissionService.check(invoice, requireCompany(), checkedAt)
+            invoice
+        }
+
+        // V2/V3/V5/V6：被拒票据按实际票面纠正后整体替换并重验；已准入票面定格不可改。
+        op recheck(operator : Employee, invoice : Invoice, invoiceNo : String, invoiceCode : String,
+                issuedAt : Date, faceAmount : BigDecimal, faceCurrency : String,
+                buyerName : String, buyerTaxpayerNo : String, checkedAt : Date) : Invoice {
+            assertInvoiceOwner(operator, invoice)
+            Assert(checkedAt !== null, '校验时间不能为空')
+            invoice.replaceFace(invoiceNo, invoiceCode, issuedAt, faceAmount, faceCurrency,
+                buyerName, buyerTaxpayerNo)
+            admissionService.check(invoice, requireCompany(), checkedAt)
+            invoice
+        }
+
+        // 本人已准入票据（凭证池），供填报征召。
+        op admittedOf(operator : Employee) : Iterable<Invoice> {
+            Assert(operator !== null, '员工档案不能为空')
+            invoiceDAO.admittedOfOwner(operator.getId(), 'rmb.domain.organization.Employee')
+        }
+
+        // 可征召票据：本人已准入且未被任一未作废报销单占用。
+        op availableOf(operator : Employee) : Iterable<Invoice> {
+            Assert(operator !== null, '员工档案不能为空')
+            invoiceDAO.admittedOfOwner(operator.getId(), 'rmb.domain.organization.Employee')
+                .filter[!lineDAO.isInvoiceOccupied(it.getId())]
+        }
+
+        private op requireCompany() : CompanyRegistration {
+            val company := registrationDAO.currentCompany()
+            Assert(company !== null, '公司登记资料未配置，不能执行校验')
+            company
+        }
+
+        private op assertInvoiceOwner(operator : Employee, invoice : Invoice) : void {
+            Assert(operator !== null && invoice !== null && invoice.owner !== null, '操作人与票据归属人不能为空')
+            Assert(operator.getId() == invoice.owner.getId()
+                && invoice.owner.getSource() == 'rmb.domain.organization.Employee',
+                '票据仅限本人办理，不支持代办')
+        }
+    }
+
     // UC-02-02 应用服务：创建报销单（备用金/直报）与明细行装配。受理/认账/结清由实体信号与监听器承载。
     service ReimbursementService {
         inject orderDAO : ReimbursementOrderDAO
         inject lineDAO : ReimbursementLineDAO
+        inject applicationService : ExpenseApplicationService
+        inject profilePort : EmployeeProfilePort
+        inject costCenterCatalog : ICostCenterCatalog
 
         // 步骤 1（备用金模式）：引用已放款的备用金费用申请；币种与费用归属沿生效方案定格。
         op createOrder(employee : Employee, application : ExpenseApplication) : ReimbursementOrder {
@@ -58,19 +166,75 @@ package rmb.domain.reimbursement.integration {
                 proposal.advanceForm.amount.currency, proposal.costCenter)
         }
 
-        // 步骤 1（直报）：引用已生效的直报费用申请；一份直报申请至多关联一张报销单。
-        op createDirectOrder(employee : Employee, application : ExpenseApplication) : ReimbursementOrder {
-            Assert(employee !== null, '员工档案不能为空')
-            Assert(application !== null, '费用申请不能为空')
-            Assert(application.category == ExpenseApplicationCategory.direct, '直报报销须引用直报申请')
-            assertSameEmployee(employee, application)
-            val proposal := application.effectiveProposal
-            Assert(proposal !== null && proposal.directForm !== null && proposal.directForm.isEffective,
-                '直报形式未登记生效')
-            val existing := orderDAO.listForApplication(application.getId(), typeof(ExpenseApplication).getName())
-            Assert(existing.isEmpty, '一份直报申请至多关联一张报销单')
-            orderDAO.^create(ref-build ApplicantRef(employee), ref-build ExpenseApplicationRef(application),
-                'CNY', proposal.costCenter)
+        // UC-02-03 步骤 1–2：建立直报填报草稿；不成立申请、不开户，收款资料按员工主数据取得。
+        op createDirectFiling(operator : Employee, purpose : String, costCenter : String) : ReimbursementOrder {
+            Assert(operator !== null, '员工档案不能为空')
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            val snapshot := snapshotReceivingAccount(operator)
+            orderDAO.^createDirectDraft(ref-build ApplicantRef(operator), purpose, costCenter,
+                costCenterNameOf(costCenter), snapshot.accountNo, snapshot.accountName)
+        }
+
+        // UC-02-03 V1：整单保存申请信息；收款资料每次按员工主数据重新取得，员工不可编辑。
+        op editDirectFiling(operator : Employee, rebOrder : ReimbursementOrder,
+                purpose : String, costCenter : String) : void {
+            assertDirectDraftOwner(operator, rebOrder)
+            val employee := ref-resolve rebOrder.applicant as Employee
+            Assert(employee !== null, '申请人员工档案不存在')
+            val snapshot := snapshotReceivingAccount(employee)
+            rebOrder.updateDirectFiling(purpose, costCenter, costCenterNameOf(costCenter),
+                snapshot.accountNo, snapshot.accountName)
+        }
+
+        // UC-02-03 步骤 3：草稿可先保存含缺票的明细；每行有票由提交门禁再把关。
+        op addDirectLine(operator : Employee, rebOrder : ReimbursementOrder, entry : ExpenseEntry,
+                invoices : java.util.List<Invoice>, reimburseAmount : Money) : ReimbursementLine {
+            assertDirectDraftOwner(operator, rebOrder)
+            addLine(rebOrder, entry, invoices, reimburseAmount)
+        }
+
+        op removeDirectLine(operator : Employee, rebOrder : ReimbursementOrder, line : ReimbursementLine) : void {
+            assertDirectDraftOwner(operator, rebOrder)
+            removeLine(rebOrder, line)
+        }
+
+        // UC-02-03 步骤 4–6：同成败提交——直报申请生效、零余额账户开立与报销单提交在同一事务内完成；
+        // 门禁先于申请建立执行，失败时不产生申请、开户或收款方案快照。
+        op submitDirectFiling(operator : Employee, rebOrder : ReimbursementOrder, companyName : String,
+                companyTaxpayerNo : String, submittedAt : Date) : void {
+            assertDirectDraftOwner(operator, rebOrder)
+            Assert(submittedAt !== null, '提交时间不能为空')
+            val employee := ref-resolve rebOrder.applicant as Employee
+            Assert(employee !== null, '申请人员工档案不存在')
+
+            // 提交前刷新收款资料，仍由系统取得；门禁在此基础上校验直报信息与材料。
+            val snapshot := snapshotReceivingAccount(employee)
+            rebOrder.updateDirectFiling(rebOrder.purpose, rebOrder.costCenter,
+                costCenterNameOf(rebOrder.costCenter), snapshot.accountNo, snapshot.accountName)
+            rebOrder.assertSubmittable(companyName, companyTaxpayerNo)
+
+            val application := if (rebOrder.sourceApplication === null) {
+                val created := applicationService.createDirectApplication(employee, employee,
+                    rebOrder.purpose, rebOrder.costCenter)
+                applicationService.submit(employee, created, submittedAt)
+                created
+            } else {
+                // V5：驳回后同一申请新增方案版本并重新生效，不重复开户。
+                val existing := ref-resolve rebOrder.sourceApplication as ExpenseApplication
+                Assert(existing !== null, '费用申请不存在')
+                applicationService.reviseDirectApplication(employee, existing, rebOrder.purpose,
+                    rebOrder.costCenter, submittedAt)
+                existing
+            }
+            rebOrder.bindSourceApplication(ref-build ExpenseApplicationRef(application))
+            rebOrder.submit(companyName, companyTaxpayerNo, submittedAt)
+        }
+
+        // UC-02-03 V2：驳回回草稿后同样可作废；作废后释放占用，已绑定的直报申请保留但不再复用（REV-EXP-46）。
+        op abandonDirectFiling(operator : Employee, rebOrder : ReimbursementOrder, reason : String) : void {
+            assertDirectDraftOwner(operator, rebOrder)
+            rebOrder.abandon(operator.name, new Date(), reason)
         }
 
         // 步骤 2：默认沿用消费金额；也可显式录入不超过消费金额的报销金额。
@@ -85,7 +249,8 @@ package rmb.domain.reimbursement.integration {
             Assert(entry.isRegistered, '消费主张须有效')
             Assert(entry.owner.getId() == rebOrder.applicant.getId() && entry.owner.getSource() == rebOrder.applicant.getSource(),
                 '消费主张须本人归属')
-            Assert(invoices !== null && !invoices.isEmpty, '每行消费须附票据')
+            // UC-02-02 V16 / UC-02-03 V7：草稿允许暂缺票据，每行有票由提交门禁校验。
+            Assert(invoices !== null, '票据集合不能为空')
             Assert(reimburseAmount !== null && reimburseAmount.amount.signum() > 0, '报销金额必须大于零')
             Assert(reimburseAmount.amount.compareTo(entry.amount.amount) <= 0, '报销金额不得超过消费金额')
             Assert(reimburseAmount.currency == rebOrder.currency, '报销币种与报销单不一致')
@@ -93,10 +258,13 @@ package rmb.domain.reimbursement.integration {
             for (existing : rebOrder.lines) {
                 Assert(existing.expenseEntry.getId() != entry.getId(), '同一消费主张单内重复征召')
             }
+            val seenInvoices = new java.util.ArrayList<Long>()
             for (inv : invoices) {
                 Assert(inv !== null && inv.isAdmitted, '征召票据须已准入凭证池')
                 Assert(inv.owner.getId() == rebOrder.applicant.getId() && inv.owner.getSource() == rebOrder.applicant.getSource(),
                     '票据须本人归属，不可征召他人票据')
+                Assert(!seenInvoices.contains(inv.getId()), '同一票据单内重复征召')
+                seenInvoices.add(inv.getId())
                 Assert(!lineDAO.isInvoiceOccupied(inv.getId()), '票据已被报销单征召占用')
             }
             val line := rebOrder.createAndAddtoLines(entry, copyMoney(reimburseAmount))
@@ -117,6 +285,34 @@ package rmb.domain.reimbursement.integration {
             Assert(application.applicant !== null && employee.getId() == application.applicant.getId()
                 && application.applicant.getSource() == 'rmb.domain.organization.Employee',
                 '报销单仅限费用申请本人创建')
+        }
+
+        private op assertDirectDraftOwner(operator : Employee, rebOrder : ReimbursementOrder) : void {
+            Assert(operator !== null && rebOrder !== null && rebOrder.applicant !== null,
+                '操作人与填报人不能为空')
+            Assert(rebOrder.directFiling, '只有直报填报可执行此操作')
+            Assert(rebOrder.isDraft, '只有草稿可执行此操作')
+            Assert(operator.getId() == rebOrder.applicant.getId()
+                && rebOrder.applicant.getSource() == 'rmb.domain.organization.Employee',
+                '直报填报仅限本人办理，不支持代办')
+        }
+
+        // 收款账号与户名必须齐全且户名与申请人一致；由系统按员工主数据取得，员工不可编辑。
+        private op snapshotReceivingAccount(employee : Employee) : EmployeeReceivingAccount {
+            val account := profilePort.receivingAccountOf(employee.employeeId)
+            Assert(account !== null, '收款账户缺失，不能保存')
+            Assert(account.accountNo !== null && account.accountNo.trim.length > 0, '收款账号不能为空')
+            Assert(account.accountName !== null && account.accountName.trim.length > 0, '收款户名不能为空')
+            Assert(account.accountName == employee.name, '收款户名须与申请人一致')
+            account
+        }
+
+        private op costCenterNameOf(code : String) : String {
+            val costCenter := costCenterCatalog.findByCode(code)
+            if (costCenter === null) {
+                return null
+            }
+            costCenter.name
         }
 
         private op copyMoney(amount : Money) : Money {

@@ -23,7 +23,7 @@
 
 ## 直报填报归属调整
 
-原 UC-01-02 直报事由登记（module-01）→ [UC-02-03 直报填报与提交](modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)（module-02）：直报不再单独办理事由登记，事由、费用归属与收款资料随整单一次提交成立，提交前及驳回后可随整单修改。原 UC-01-02 路径保留导航，编号不复用。迁移依据：[REV-EXP-45](../doc/decisions/2026-11-21-direct-report-unified-submission.md)。
+原 UC-01-02 直报事由登记（module-01）→ [UC-02-03 直报填报与提交](modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)（module-02）：直报不再单独办理事由登记，事由、费用归属与系统取得的收款账户随整单一次提交成立，提交前及驳回后可随整单修改；收款账户只读、员工不可编辑，同一员工可并存多份草稿，作废后不重建。原 UC-01-02 路径保留导航，编号不复用。迁移依据：[REV-EXP-45](../doc/decisions/2026-11-21-direct-report-unified-submission.md)、[REV-EXP-46](../doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)。
 
 ## 迁移待办入口
 

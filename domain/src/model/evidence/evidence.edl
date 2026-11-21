@@ -118,6 +118,11 @@ package rmb.domain.evidence {
             Assert(taxpayerNo !== null && taxpayerNo.trim.length > 0, '纳税人识别号不能为空')
             create CompanyRegistration(fullName, taxpayerNo)
         }
+
+        // 本期单法人：唯一登记记录即本公司主体（UC-16-01 §3）。
+        op currentCompany() : CompanyRegistration {
+            #[from CompanyRegistration as c].uniqueResult
+        }
     }
 
     entity-dao InvoiceDAO for Invoice {
@@ -140,8 +145,17 @@ package rmb.domain.evidence {
             #[from Invoice as i].list.findFirst[it.isAdmitted && it.dedupKey == dedupKey]
         }
 
+        op findById(invoiceId : Long) : Invoice {
+            #[from Invoice as i where i.id = {invoiceId}].uniqueResult
+        }
+
         op admittedOfOwner(ownerId : Long, source : String) : Iterable<Invoice> {
             #[from Invoice as i where i.owner.id = {ownerId}].list.filter[it.owner.getSource() == source && it.isAdmitted]
+        }
+
+        // 本人全部票据（含被拒），供纠正被拒票据后重验（UC-16-01 V2–V5）。
+        op ofOwner(ownerId : Long, source : String) : Iterable<Invoice> {
+            #[from Invoice as i where i.owner.id = {ownerId}].list.filter[it.owner.getSource() == source]
         }
     }
 

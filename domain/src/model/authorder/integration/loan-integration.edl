@@ -121,6 +121,29 @@ package rmb.domain.authorder.integration {
             application.submit(submittedAt)
         }
 
+        // UC-02-03 V5：驳回后按直报形式修订；同一申请新增方案轮次，账户沿用首次开户、不重复开立。
+        op reviseDirectApplication(operator : Employee, application : ExpenseApplication,
+                purpose : String, costCenter : String, submittedAt : Date) : void {
+            Assert(application !== null && application.category == ExpenseApplicationCategory.direct,
+                '只有直报申请可按直报形式修订')
+            assertSelfService(operator, application)
+            Assert(submittedAt !== null, '提交时间不能为空')
+            val current := application.currentProposal
+            Assert(current !== null && current.directForm !== null && current.directForm.isEffective,
+                '直报申请当前形式未登记生效，不能按修订提交')
+            val employee := ref-resolve application.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+
+            val proposal := application.createAndAddtoProposals(current.sequenceNo + 1, purpose, costCenter)
+            proposal.replaceContent(purpose, costCenter, costCenterNameOf(costCenter),
+                create DirectApplicationForm(application, snapshotReceivingAccount(employee)), new Date())
+            application.replaceCurrentProposal(proposal)
+            proposal.markSubmitted(submittedAt)
+            proposal.directForm.activate(submittedAt)
+            application.markEffective(proposal, submittedAt)
+        }
+
         // V2：作废直报草稿；仅本人可作废，作废后不可再修改或提交（UC-01-02 V2、V10）。
         // 作废人取申请人姓名，与申请单留痕字段同源。
         op abandonDirectDraft(operator : Employee, application : ExpenseApplication, reason : String) : void {
@@ -306,13 +329,14 @@ package rmb.domain.authorder.integration {
         on abandon(abandonedAt : Date) {}
     }
 
-    // 直报形式登记生效时开立零余额往来账户；直报没有处理记录或流程实例。
+    // 直报形式登记生效时开立零余额往来账户；驳回后修订复用首次开户，不重复开立。
     entity-events-listener DirectApplicationFormEvents for DirectApplicationForm {
         inject accountDAO : ExpenseCurrentAccountDAO
 
         on activate(activatedAt : Date) {
             val application := ^entity.application
-            if (application !== null && ^entity.isEffective) {
+            if (application !== null && ^entity.isEffective
+                    && accountDAO.findByApplication(application.getId(), typeof(ExpenseApplication).getName()) === null) {
                 accountDAO.^create(ref-build ExpenseApplicationRef(application), application.applicant,
                     ExpenseAccountSourceType.direct, activatedAt, 'CNY')
             }

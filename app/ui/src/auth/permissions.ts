@@ -10,8 +10,9 @@ export const PERM = {
   configureAccess: { resource: 'accessctl', action: 'configure' },
   bindIdentity: { resource: 'accessctl', action: 'bindIdentity' },
   manageEmployee: { resource: 'organization', action: 'manageEmployee' },
-  // 员工自助登记直报事由（UC-01-02），不涉审批与放款
-  registerDirect: { resource: 'authorder', action: 'registerDirect' },
+  // 直报填报（UC-02-03、REV-EXP-46）：申请信息、消费与票据同单填报并一次提交；
+  // 权限归属消费与报销，不再沿用旧「直报事由登记」
+  fileDirect: { resource: 'reimbursement', action: 'fileDirect' },
   // 备用金申请（UC-01-01）：申请、审批、出纳待办理与流程职责配置各自独立授权；
   // 职责指定只回答「谁来做」，不赋业务通行权（REV-ORG-08）
   applyAdvance: { resource: 'authorder', action: 'applyAdvance' },
@@ -36,7 +37,7 @@ export interface NavRoute {
 
 export const NAV_ROUTES: readonly NavRoute[] = [
   { path: '/', name: '首页', permission: null },
-  { path: '/authorder/direct-applications', name: '直报事由登记', permission: PERM.registerDirect },
+  { path: '/reimbursement/direct-filings', name: '直报填报', permission: PERM.fileDirect },
   { path: '/authorder/advance-applications', name: '备用金申请', permission: PERM.applyAdvance },
   { path: '/authorder/approvals', name: '审批工作台', permission: PERM.approveAdvance },
   { path: '/fundexecution/arrangements', name: '待办理安排', permission: PERM.handleArrangement },
