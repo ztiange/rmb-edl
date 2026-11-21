@@ -38,6 +38,7 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.reimbursement.ReimbursementLineDAO
     import rmb.domain.reimbursement.ReimbursementOrder
     import rmb.domain.reimbursement.ReimbursementOrderDAO
+    import rmb.domain.reimbursement.ReimbursementApprovalService
     import static com.uniquesoft.uidl.validation.Validates.*
 
     // 直报补付以报销单为业务来源；备用金差额补付仍以原费用申请为来源。
@@ -152,6 +153,7 @@ package rmb.domain.reimbursement.integration {
         inject applicationService : ExpenseApplicationService
         inject profilePort : EmployeeProfilePort
         inject costCenterCatalog : ICostCenterCatalog
+        inject approvalService : ReimbursementApprovalService
 
         // 步骤 1（备用金模式）：引用已放款的备用金费用申请；币种与费用归属沿生效方案定格。
         op createOrder(employee : Employee, application : ExpenseApplication) : ReimbursementOrder {
@@ -213,6 +215,7 @@ package rmb.domain.reimbursement.integration {
             rebOrder.updateDirectFiling(rebOrder.purpose, rebOrder.costCenter,
                 costCenterNameOf(rebOrder.costCenter), snapshot.accountNo, snapshot.accountName)
             rebOrder.assertSubmittable(companyName, companyTaxpayerNo)
+            approvalService.ensureApproverAvailable()
 
             val application := if (rebOrder.sourceApplication === null) {
                 val created := applicationService.createDirectApplication(employee, employee,
@@ -428,6 +431,18 @@ package rmb.domain.reimbursement.integration {
         inject budgetPort : BudgetPort
         inject fundService : ReimbursementFundService
         inject advanceFundService : CashAdvanceFundService
+        inject approvalService : ReimbursementApprovalService
+
+        // 提交受理成功即建立本系统报销审批流程（REV-EXP-47）：审批人按「财务审批」职责解析，
+        // 未指定则提交整体回滚，不保留「已提交但无待办」。
+        on submit(companyName : String, companyTaxpayerNo : String, submittedAt : Date) {
+            val rebOrder := ^entity
+            if (rebOrder.isSubmitted) {
+                val applicant := ref-resolve rebOrder.applicant as Employee
+                Assert(applicant !== null, '申请人员工档案不存在')
+                approvalService.startApproval(rebOrder, applicant)
+            }
+        }
 
         on approve(approvedBy : String, approvedAt : Date) {
             val rebOrder := ^entity
@@ -473,7 +488,6 @@ package rmb.domain.reimbursement.integration {
 
         // 生成的事件接口要求每个状态机信号都有实现；本监听器只编排 approve，其余置空。
         on replaceLines() {}
-        on submit(companyName : String, companyTaxpayerNo : String, submittedAt : Date) {}
         on abandon(abandonedBy : String, abandonedAt : Date, reason : String) {}
         on reject(rejectedBy : String, rejectedAt : Date, reason : String) {}
         on settle(settledAt : Date) {}

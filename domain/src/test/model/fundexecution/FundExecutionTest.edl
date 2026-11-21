@@ -227,7 +227,7 @@ package rmb.domain.fundexecution {
             val statement := importStatement('COMPANY-RELEASE', 'B-RELEASE', '6222-RELEASE', '-1000')
             val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
             grantReleasePermission('release-operator')
-            assertTrue(rbacService.isAllowed('release-operator', 'fund-execution', 'release-match'))
+            assertTrue(rbacService.isAllowed('release-operator', 'fundexecution', 'releaseMatch'))
 
             // 2. 有权限办理人解除 → 匹配转已解除，记录解除人和时间，历史仍关联原流水
             val releasedAt := new Date()
@@ -349,10 +349,10 @@ package rmb.domain.fundexecution {
             val account := accountService.provisionAccount(accountId)
             accountService.resetPassword(account, 'temp-pass-1')
             accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
-            val resource := rbacService.findResource('fund-execution')
-            val selectedResource := if (resource === null) rbacService.createResource('fund-execution', '资金执行') else resource
-            val existingAction := rbacService.findAction('fund-execution', 'release-match')
-            val selectedAction := if (existingAction === null) selectedResource.createAction('release-match', '解除资金匹配') else existingAction
+            val resource := rbacService.findResource('fundexecution')
+            val selectedResource := if (resource === null) rbacService.createResource('fundexecution', '资金执行') else resource
+            val existingAction := rbacService.findAction('fundexecution', 'releaseMatch')
+            val selectedAction := if (existingAction === null) selectedResource.createAction('releaseMatch', '解除资金匹配') else existingAction
             val role := rbacService.createRole('role-' + accountId, '资金匹配办理人')
             rbacService.grantPermission(role, selectedAction)
             rbacService.assignRole(account, role)

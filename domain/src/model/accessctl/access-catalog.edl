@@ -103,6 +103,11 @@ package rmb.domain.accessctl {
             if (approveAction !== null) {
                 rbacService.grantPermission(role, approveAction)
             }
+            // 报销审批办理（REV-EXP-47）：职责指定不赋权，办理另授 approveFiling
+            val approveFilingAction := rbacService.findAction('reimbursement', 'approveFiling')
+            if (approveFilingAction !== null) {
+                rbacService.grantPermission(role, approveFilingAction)
+            }
             role
         }
 
@@ -118,6 +123,10 @@ package rmb.domain.accessctl {
             val importAction := rbacService.findAction('fundexecution', 'importStatements')
             if (importAction !== null) {
                 rbacService.grantPermission(role, importAction)
+            }
+            val releaseAction := rbacService.findAction('fundexecution', 'releaseMatch')
+            if (releaseAction !== null) {
+                rbacService.grantPermission(role, releaseAction)
             }
             role
         }
@@ -282,6 +291,36 @@ package rmb.domain.accessctl {
 
         update seedExpenseClaimantFileDirect {
             catalog.ensureExpenseClaimantRole()
+        }
+    }
+
+    // 解除资金匹配权限点（UC-13-02 V7）：匹配是收付登记的证据，解除属出纳的独立动作；
+    // 已有出纳角色随升级补授（运行时另有「未被收付登记使用」校验）。
+    upgrade SeedFundConfirmationCatalog from V_0_6 to V_0_7 {
+
+        inject catalog : AccessCatalogService
+
+        update registerFundConfirmationCatalog {
+            catalog.ensureAction('fundexecution', '资金执行', 'releaseMatch', '解除资金匹配')
+        }
+
+        update seedCashierReleaseMatchPermission {
+            catalog.ensureCashierRole()
+        }
+    }
+
+    // 报销审批权限点（REV-EXP-47）：办理报销审批归报销资源，补授给既有费用审批人角色；
+    // 流程职责只回答「谁来做」，办理仍受本权限约束。
+    upgrade SeedReimbursementApprovalCatalog from V_0_7 to V_0_8 {
+
+        inject catalog : AccessCatalogService
+
+        update registerReimbursementApprovalCatalog {
+            catalog.ensureAction('reimbursement', '消费与报销', 'approveFiling', '审批报销单')
+        }
+
+        update seedExpenseApproverReimbursementPermission {
+            catalog.ensureExpenseApproverRole()
         }
     }
 }

@@ -58,6 +58,7 @@ package rmb.domain.reimbursement {
         inject consumptionDAO : BudgetConsumptionFixtureDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
         inject dutyService : DutyConfigurationService
+        inject approvalService : ReimbursementApprovalService
 
         // UC-02-01 主事件流：消费主张先记后组单——登记不关联报销单/借款单，不产生账户交易（消费主张≠资金事实）。
         test-op registersExpenseEntry() : void {
@@ -126,7 +127,7 @@ package rmb.domain.reimbursement {
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
 
             // 2. 批准 → 监听器认账：子账户冲减 1000（余额 -1000），预算消耗登记，余额<0 形成补付安排
-            rebOrder.approve('审批人A', new Date())
+            approveOrder(rebOrder)
             assertTrue(rebOrder.isEffective)
             assertFalse(rebOrder.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-1000')))
@@ -167,7 +168,7 @@ package rmb.domain.reimbursement {
             rebOrder.submit('示例公司', '91310000TEST', new Date())
 
             // 3. 批准 → 认账冲减 1000，余额归零（平账）→ 报销单即结清，不形成收付安排
-            rebOrder.approve('审批人A', new Date())
+            approveOrder(rebOrder)
             assertTrue(rebOrder.isSettled)
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertNull(arrangementDAO.findBySource(rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
@@ -194,7 +195,7 @@ package rmb.domain.reimbursement {
             rebOrder.submit('示例公司', '91310000TEST', new Date())
 
             // 3. 批准 → 认账冲减 1500，余额 -500（公司欠）→ 补付安排 500，报销单未结清、备用金形式未经济结清
-            rebOrder.approve('审批人A', new Date())
+            approveOrder(rebOrder)
             assertTrue(rebOrder.isEffective)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
@@ -229,7 +230,7 @@ package rmb.domain.reimbursement {
             rebOrder.submit('示例公司', '91310000TEST', new Date())
 
             // 3. 批准 → 认账冲减 1867，余额 3133>0（中间张）→ 报销单即结清，不形成收付安排
-            rebOrder.approve('审批人A', new Date())
+            approveOrder(rebOrder)
             assertTrue(rebOrder.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('3133')))
             assertNull(arrangementDAO.findBySource(rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
@@ -313,7 +314,7 @@ package rmb.domain.reimbursement {
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
 
             // 2. 驳回 → 回同一报销单草稿，明细及征召占用保留
-            rebOrder.reject('审批人A', new Date(), '事由不充分')
+            rejectOrder(rebOrder, '事由不充分')
             assertTrue(rebOrder.isDraft)
             assertEquals(1, rebOrder.lines.size)
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
@@ -353,7 +354,7 @@ package rmb.domain.reimbursement {
             reimbursementService.addLine(order1, e3, newArrayList(p3, p4))
             reimbursementService.addLine(order1, e4, newArrayList(p5))
             order1.submit('示例公司', '91310000TEST', new Date())
-            order1.approve('审批人A', new Date())
+            approveOrder(order1)
 
             // 3. 检查报销1＝分次中间张（V5）：冲减 1867 后余额 3133>0，报销单结清、无收付安排、备用金未经济结清
             assertTrue(order1.isSettled)
@@ -368,7 +369,7 @@ package rmb.domain.reimbursement {
             val order2 := reimbursementService.createOrder(employee, application)
             reimbursementService.addLine(order2, e5, newArrayList(p6))
             order2.submit('示例公司', '91310000TEST', new Date())
-            order2.approve('审批人A', new Date())
+            approveOrder(order2)
             assertTrue(order2.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('2453')))
             assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
@@ -379,7 +380,7 @@ package rmb.domain.reimbursement {
             val order3 := reimbursementService.createOrder(employee, application)
             reimbursementService.addLine(order3, e6, newArrayList(p7))
             order3.submit('示例公司', '91310000TEST', new Date())
-            order3.approve('审批人A', new Date())
+            approveOrder(order3)
             assertTrue(order3.isEffective)
             assertFalse(order3.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-347')))
@@ -457,7 +458,21 @@ package rmb.domain.reimbursement {
 
         // 直报报销：整单填报草稿，提交时申请生效、开户与报销单提交同成败（UC-02-03）。
         private op directReimbursementOrder(employee : Employee, purpose : String, costCenter : String) : ReimbursementOrder {
+            ensureFinanceApprover()
             reimbursementService.createDirectFiling(employee, purpose, costCenter)
+        }
+
+        // 报销审批按「财务审批」职责解析审批人，批准即认账，驳回回草稿（REV-EXP-47）。
+        private op approveOrder(filing : ReimbursementOrder) : void {
+            val approval := approvalService.pendingApprovalOf(filing)
+            assertNotNull(approval)
+            approval.pendingApproval_approve('同意报销')
+        }
+
+        private op rejectOrder(filing : ReimbursementOrder, reason : String) : void {
+            val approval := approvalService.pendingApprovalOf(filing)
+            assertNotNull(approval)
+            approval.pendingApproval_reject(reason)
         }
 
         // 成立并放款一笔备用金（UC-01-01 全流程）：申请→受理→批准→放款登记，返回已放款费用申请。

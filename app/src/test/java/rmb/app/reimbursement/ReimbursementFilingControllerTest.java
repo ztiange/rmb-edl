@@ -37,9 +37,12 @@ import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
 import rmb.domain.external.TaxVerifyFixtureDAO;
+import rmb.domain.organization.DutyCode;
+import rmb.domain.organization.DutyConfigurationService;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeService;
+import rmb.domain.reimbursement.ReimbursementApprovalService;
 import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.reimbursement.ReimbursementOrderDAO;
 
@@ -96,9 +99,18 @@ class ReimbursementFilingControllerTest {
     @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
 
+    @Autowired
+    private DutyConfigurationService dutyService;
+
+    @Autowired
+    private ReimbursementApprovalService approvalService;
+
     @BeforeEach
     void setUpMockMvc() {
         mockMvc = MockMvcBuilders.webAppContextSetup(webContext).build();
+        // 提交即启动报销审批；按「财务审批」职责解析审批人（REV-EXP-47）
+        employeeService.createEmployee("F9001", "报销审批人", null, null);
+        dutyService.assign(DutyCode.financeApproval, "F9001");
     }
 
     // 主流程：空草稿 → 登记消费 → 收票准入 → 整单保存 → 一次提交（步骤 1–6）。
@@ -190,7 +202,7 @@ class ReimbursementFilingControllerTest {
     // V5：驳回回草稿（保留明细与占用），修改事由后重提 → 同一申请新轮次、不重复开户。
     @Test
     void revisesRejectedFilingOnSameApplication() throws Exception {
-        // 1. 整单提交后由审批侧驳回（审批登记归步骤 11，此处直接驱动报销单）
+        // 1. 整单提交后由审批侧驳回（审批登记见步骤 11 工作台）
         String costCenter = "CC-FILE-3";
         MockHttpSession session = sessionOf(newClaimant("F1003", "王五", "6222-F1003", costCenter));
         long filingId = createFiling(session, "直报住宿", costCenter);
@@ -208,7 +220,7 @@ class ReimbursementFilingControllerTest {
                 .andExpect(status().isOk());
         ReimbursementOrder order = orderDAO.findById(filingId);
         long applicationId = order.getSourceApplication().getId();
-        order.reject("验收审批人", new Date(), "补充事由");
+        approvalService.pendingApprovalOf(order).pendingApproval_reject("补充事由");
 
         // 2. 详情呈现驳回结论；修改事由与材料后重提 → 同一申请、轮次 2、账户仍为一户
         mockMvc.perform(get(BASE + "/" + filingId).session(session))
@@ -309,7 +321,7 @@ class ReimbursementFilingControllerTest {
                 .andExpect(status().isOk());
         ReimbursementOrder rejected = orderDAO.findById(filingId);
         long firstApplicationId = rejected.getSourceApplication().getId();
-        rejected.reject("验收审批人", new Date(), "行程变更");
+        approvalService.pendingApprovalOf(rejected).pendingApproval_reject("行程变更");
         mockMvc.perform(get(BASE + "/" + filingId).session(session))
                 .andExpect(jsonPath("$.status").value("rejected"));
 

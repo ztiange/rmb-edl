@@ -9,18 +9,30 @@ import java.util.Map;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import edu.fudan.langlab.domain.security.User;
+import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
+import rmb.app.auth.SessionSystemUserService;
+import rmb.app.common.ApiRejection;
+import rmb.domain.fundexecution.BankStatement;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
+import rmb.domain.fundexecution.FundConfirmationService;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.FundSourceRef;
+import rmb.domain.organization.Employee;
+import rmb.domain.organization.EmployeeUser;
 
-// 待办理资金安排（步骤 5，UC-01-01 步骤 7；UC-13-02 列表）：备用金申请生效后自动形成的放款安排，
-// 出纳承接办理。本步骤只呈现待办理事实；办理声明与放款登记归后续步骤。
+// 资金安排（步骤 7，UC-01-01 步骤 7–8、UC-13-02 §7.1）：
+// 待办理 → 出纳声明「已办理」→ 进入待匹配列表；匹配候选按对方账号与基准日期取已入库流水。
+// 声明只登记事实，不动账、不改写流水；匹配成立后由确认端点联动放款登记。
 @RestController
 @RequestMapping("/api/fundexecution/arrangements")
 public class FundArrangementController {
@@ -30,8 +42,31 @@ public class FundArrangementController {
             BigDecimal amount, String currency, Date matchingDate) {
     }
 
+    public record PendingMatchArrangementDto(Long id, Long sourceId, String sourceType, String sourceDescription,
+            String fundDirection, String fundDirectionLabel, String counterpartyAccount,
+            BigDecimal amount, String currency, Date matchingDate, String declaredBy, Date declaredAt,
+            String voucherNo) {
+    }
+
+    public record CandidateStatementDto(Long id, String bankRef, Date occurredAt, BigDecimal amount,
+            String currency, String fundDirection, String fundDirectionLabel, String counterpartyName,
+            String rawContent) {
+    }
+
+    public record DeclareRequest(String voucherNo) {
+    }
+
     @Autowired
     private FundArrangementDAO arrangementDAO;
+
+    @Autowired
+    private FundConfirmationService confirmationService;
+
+    @Autowired
+    private SessionSystemUserService systemUserService;
+
+    @Autowired
+    private IObjectFactory objectFactory;
 
     @GetMapping("/pending")
     @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.HANDLE_ARRANGEMENT)
@@ -39,12 +74,69 @@ public class FundArrangementController {
     public Map<String, Object> pending() {
         List<PendingArrangementDto> items = new ArrayList<>();
         for (FundArrangement arrangement : arrangementDAO.pendingArrangements()) {
-            items.add(toDto(arrangement));
+            items.add(toPendingDto(arrangement));
         }
         return Map.of("items", items, "total", items.size());
     }
 
-    private PendingArrangementDto toDto(FundArrangement arrangement) {
+    // 待匹配列表：已声明「已办理」且尚未匹配的安排（UC-13-02 §7.1 进入条件）
+    @GetMapping("/pending-match")
+    @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.HANDLE_ARRANGEMENT)
+    @Transactional(readOnly = true)
+    public Map<String, Object> pendingMatch() {
+        List<PendingMatchArrangementDto> items = new ArrayList<>();
+        for (FundArrangement arrangement : arrangementDAO.declaredArrangements()) {
+            items.add(toPendingMatchDto(arrangement));
+        }
+        return Map.of("items", items, "total", items.size());
+    }
+
+    // 步骤 8：网银办理后声明「已办理」，凭证号可选；声明人取当前员工流程身份
+    @PostMapping("/{id}/declare")
+    @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.HANDLE_ARRANGEMENT)
+    @Transactional
+    public PendingMatchArrangementDto declare(@PathVariable long id, @RequestBody(required = false) DeclareRequest req) {
+        Employee employee = currentEmployee();
+        FundArrangement arrangement = requireArrangement(id);
+        String voucherNo = req == null || req.voucherNo() == null ? null : req.voucherNo().trim();
+        arrangement.declare(employee.getName(), new Date(), voucherNo == null || voucherNo.isEmpty() ? null : voucherNo);
+        return toPendingMatchDto(arrangement);
+    }
+
+    // 候选流水（UC-13-02 步骤 2）：同一对方账号、同一基准日期且未被有效匹配占用的已入库流水，方向不预筛
+    @GetMapping("/{id}/candidates")
+    @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.HANDLE_ARRANGEMENT)
+    @Transactional(readOnly = true)
+    public Map<String, Object> candidates(@PathVariable long id) {
+        FundArrangement arrangement = requireArrangement(id);
+        if (!Boolean.TRUE.equals(arrangement.isDeclared())) {
+            throw ApiRejection.badRequest("ARRANGEMENT_NOT_DECLARED", "安排尚未声明已办理，不能发起匹配");
+        }
+        List<CandidateStatementDto> items = new ArrayList<>();
+        for (BankStatement statement : confirmationService.candidatesFor(arrangement)) {
+            items.add(toCandidateDto(statement));
+        }
+        return Map.of("items", items, "total", items.size());
+    }
+
+    private Employee currentEmployee() {
+        User user = systemUserService.getCurrentUser();
+        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
+            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
+                    "当前账号未绑定员工流程身份，不能办理资金安排");
+        }
+        return employeeUser.getEmployee();
+    }
+
+    private FundArrangement requireArrangement(long id) {
+        FundArrangement arrangement = objectFactory.get(FundArrangement.class, id);
+        if (arrangement == null) {
+            throw ApiRejection.notFound("ARRANGEMENT_NOT_FOUND", "资金安排不存在");
+        }
+        return arrangement;
+    }
+
+    private PendingArrangementDto toPendingDto(FundArrangement arrangement) {
         FundSourceRef source = arrangement.getSource();
         return new PendingArrangementDto(
                 arrangement.getId(),
@@ -57,6 +149,37 @@ public class FundArrangementController {
                 arrangement.getAmount() == null ? null : arrangement.getAmount().getAmount(),
                 arrangement.getAmount() == null ? null : arrangement.getAmount().getCurrency(),
                 arrangement.getMatchingDate());
+    }
+
+    private PendingMatchArrangementDto toPendingMatchDto(FundArrangement arrangement) {
+        FundSourceRef source = arrangement.getSource();
+        return new PendingMatchArrangementDto(
+                arrangement.getId(),
+                source == null ? null : source.getId(),
+                source == null ? null : source.getSource(),
+                source == null ? null : source.getDescription(),
+                arrangement.getFundDirection() == null ? null : arrangement.getFundDirection().name(),
+                directionLabelOf(arrangement.getFundDirection()),
+                arrangement.getCounterpartyAccount(),
+                arrangement.getAmount() == null ? null : arrangement.getAmount().getAmount(),
+                arrangement.getAmount() == null ? null : arrangement.getAmount().getCurrency(),
+                arrangement.getMatchingDate(),
+                arrangement.getDeclaredBy(),
+                arrangement.getDeclaredAt(),
+                arrangement.getVoucherNo());
+    }
+
+    private CandidateStatementDto toCandidateDto(BankStatement statement) {
+        return new CandidateStatementDto(
+                statement.getId(),
+                statement.getBankRef(),
+                statement.getOccurredAt(),
+                statement.getAmount() == null ? null : statement.getAmount().getAmount(),
+                statement.getAmount() == null ? null : statement.getAmount().getCurrency(),
+                statement.getFundDirection() == null ? null : statement.getFundDirection().name(),
+                directionLabelOf(statement.getFundDirection()),
+                statement.getCounterpartyName(),
+                statement.getRawContent());
     }
 
     private String directionLabelOf(FundDirection direction) {

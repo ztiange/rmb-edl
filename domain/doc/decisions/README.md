@@ -85,6 +85,7 @@
 | [REV-EXP-44：收票归入报销与填报材料准备衔接](2026-11-21-reimbursement-material-preparation.md) | 部分替代 UC2-T1 的需求组织与入口安排 |
 | [REV-EXP-45：直报整单填报与一次提交](2026-11-21-direct-report-unified-submission.md) | 直报不再单独办理事由登记，新建 UC-02-03 承载整单填写与一次提交；申请生效、开户与报销单提交同成败；提交前及驳回后可随整单修改事由、归属与收款资料 |
 | [REV-EXP-46：直报填报草稿的并存、作废与录入边界](2026-11-21-direct-draft-concurrency-and-entry-scope.md) | 允许同一员工并存多份直报草稿；作废后不在原申请上重建；不暂存未保存输入；收款账户只读；权限点归 `reimbursement:fileDirect`；本期一票一行、单张收票 |
+| [REV-EXP-47：报销审批由本系统流程承载](2026-11-21-reimbursement-approval-internal.md) | 报销单提交即启动单节点审批流程，按「财务审批」职责解析审批人；整单批准/驳回、意见必填；办理需 `reimbursement:approveFiling`；替代外置审批口径 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 

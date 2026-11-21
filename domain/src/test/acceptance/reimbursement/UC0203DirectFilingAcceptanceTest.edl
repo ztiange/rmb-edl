@@ -5,6 +5,8 @@ package rmb.domain.reimbursement {
     import rmb.domain.Money
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
     import rmb.domain.authorder.ExpenseApplicationDAO
     import rmb.domain.evidence.CompanyRegistrationDAO
     import rmb.domain.evidence.Invoice
@@ -29,6 +31,8 @@ package rmb.domain.reimbursement {
         inject lineDAO : ReimbursementLineDAO
         inject accountDAO : ExpenseCurrentAccountDAO
         inject applicationDAO : ExpenseApplicationDAO
+        inject dutyService : DutyConfigurationService
+        inject approvalService : ReimbursementApprovalService
 
         // 主流程：草稿内准备消费与票据，一次提交后申请生效、账户为零余额、报销单提交（UC-02-03 §5、§7）。
         test-op submitsWholeFilingAtomically() : void {
@@ -133,7 +137,7 @@ package rmb.domain.reimbursement {
             reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('300')))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             val firstApplicationId := rebOrder.sourceApplication.getId()
-            rebOrder.reject('验收审批人', new Date(), '行程变更')
+            rejectOrder(rebOrder, '行程变更')
             assertTrue(rebOrder.isDraft)
 
             // 2. 作废驳回后的草稿 → 终态并释放占用；原申请与账户保留，报销单不可再提交
@@ -227,7 +231,7 @@ package rmb.domain.reimbursement {
             reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('600')))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             val applicationId := rebOrder.sourceApplication.getId()
-            rebOrder.reject('验收审批人', new Date(), '补充事由')
+            rejectOrder(rebOrder, '补充事由')
             assertTrue(rebOrder.isDraft)
 
             // 2. 修改事由与材料后重提 → 同一申请新增方案，账户沿用，轮次增加
@@ -337,6 +341,14 @@ package rmb.domain.reimbursement {
         private op seedEmployee(employee : Employee, costCenter : String, accountNo : String) : void {
             employeeDAO.updateReceivingAccount(employee.employeeId, accountNo, employee.name)
             assignmentDAO.grant(employee.employeeId, costCenter)
+            // 报销审批按「财务审批」职责解析；测试以填报人本人担任审批人（REV-EXP-47）
+            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
+        }
+
+        private op rejectOrder(filing : ReimbursementOrder, reason : String) : void {
+            val approval := approvalService.pendingApprovalOf(filing)
+            assertNotNull(approval)
+            approval.pendingApproval_reject(reason)
         }
 
         private op registerEntry(employee : Employee, amount : BigDecimal) : ExpenseEntry {

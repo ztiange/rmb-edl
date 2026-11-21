@@ -61,7 +61,8 @@ public class SessionSystemUserService implements ISystemUserService {
         // 会话失效归 AuthController.logout；平台无 logout 调用点
     }
 
-    private String currentAccountId() {
+    // 会话账号标识：权限判定的入参口径（RBAC 以 accountId 授权），业务留痕不取此值。
+    public String currentAccountId() {
         // 非请求线程（定时 / 批处理）没有会话 → 身份为空
         if (!(RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs)) {
             return null;

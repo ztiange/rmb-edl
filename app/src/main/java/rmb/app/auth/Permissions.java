@@ -37,11 +37,17 @@ public final class Permissions {
     // 直报填报（模块 02，UC-02-03、REV-EXP-46）：整单填报归报销，原登记直报事由不再绑菜单
     public static final String FILE_DIRECT = "fileDirect";
 
+    // 报销审批（模块 02，UC-02-02、REV-EXP-47）：与填报分离，按「财务审批」职责解析审批人
+    public static final String APPROVE_FILING = "approveFiling";
+
     // 资金办理（模块 13，UC-01-01 步骤 7–8）：出纳承接待办理安排
     public static final String HANDLE_ARRANGEMENT = "handleArrangement";
 
     // 银行流水导入（模块 13，UC-13-01、REV-EXP-43）：与办理安排分开授权
     public static final String IMPORT_STATEMENTS = "importStatements";
+
+    // 解除资金匹配（模块 13，UC-13-02 V7）：匹配被收付登记使用后不得解除，由领域校验
+    public static final String RELEASE_MATCH = "releaseMatch";
 
     // 流程职责配置（模块 11，UC-11-05、REV-ORG-08）
     public static final String CONFIGURE_DUTY = "configureDuty";

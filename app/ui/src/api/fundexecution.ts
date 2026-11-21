@@ -76,6 +76,90 @@ export const statementImportApi = {
   batches: () => api.get<StatementBatchPage>('/api/fundexecution/statements/batches'),
 };
 
+// 待匹配资金安排（步骤 7，UC-13-02 §7.1）：已声明「已办理」、尚未匹配的安排。
+export interface PendingMatchArrangementItem {
+  id: number;
+  sourceId: number | null;
+  sourceType: string | null;
+  sourceDescription: string | null;
+  fundDirection: string | null;
+  fundDirectionLabel: string | null;
+  counterpartyAccount: string | null;
+  amount: number | null;
+  currency: string | null;
+  matchingDate: string | null;
+  declaredBy: string | null;
+  declaredAt: string | null;
+  voucherNo: string | null;
+}
+
+// 匹配候选流水：对方账号与基准日期一致、未被有效匹配占用（UC-13-02 步骤 2）
+export interface CandidateStatementItem {
+  id: number;
+  bankRef: string;
+  occurredAt: string;
+  amount: number | null;
+  currency: string | null;
+  fundDirection: string | null;
+  fundDirectionLabel: string | null;
+  counterpartyName: string | null;
+  rawContent: string | null;
+}
+
+export interface MatchedStatementItem {
+  id: number;
+  bankRef: string;
+  occurredAt: string;
+  amount: number | null;
+  currency: string | null;
+  fundDirection: string | null;
+  fundDirectionLabel: string | null;
+}
+
+export interface MatchItem {
+  id: number;
+  arrangementId: number | null;
+  sourceDescription: string | null;
+  fundDirection: string | null;
+  fundDirectionLabel: string | null;
+  counterpartyAccount: string | null;
+  arrangementAmount: number | null;
+  currency: string | null;
+  netAmount: number | null;
+  statements: MatchedStatementItem[];
+  matchedBy: string | null;
+  matchedAt: string | null;
+}
+
+export interface PendingMatchArrangementPage {
+  items: PendingMatchArrangementItem[];
+  total: number;
+}
+
+export interface MatchPage {
+  items: MatchItem[];
+  total: number;
+}
+
+export interface CandidateStatementPage {
+  items: CandidateStatementItem[];
+  total: number;
+}
+
+export const fundConfirmationApi = {
+  declare: (id: number, voucherNo: string | null) =>
+    api.post<PendingMatchArrangementItem>(`/api/fundexecution/arrangements/${id}/declare`, { voucherNo }),
+  pendingMatch: () => api.get<PendingMatchArrangementPage>('/api/fundexecution/arrangements/pending-match'),
+  candidates: (id: number) =>
+    api.get<CandidateStatementPage>(`/api/fundexecution/arrangements/${id}/candidates`),
+  autoMatch: (arrangementId: number) =>
+    api.post<MatchItem>('/api/fundexecution/matches/auto', { arrangementId }),
+  manualMatch: (arrangementId: number, statementIds: number[]) =>
+    api.post<MatchItem>('/api/fundexecution/matches/manual', { arrangementId, statementIds }),
+  activeMatches: () => api.get<MatchPage>('/api/fundexecution/matches/active'),
+  release: (id: number) => api.post<MatchItem>(`/api/fundexecution/matches/${id}/release`),
+};
+
 function fileForm(file: File): FormData {
   const form = new FormData();
   form.append('file', file);

@@ -248,6 +248,11 @@ package rmb.domain.fundexecution {
         op totalCount() : Integer {
             #[from BankStatement as s].list.size
         }
+
+        // 匹配候选的取数入口：按对方账号取全部已入库流水，日期与占用由确认服务判定。
+        op findAllForCounterparty(counterpartyAccount : String) : Iterable<BankStatement> {
+            #[from BankStatement as s where s.counterpartyAccount = {counterpartyAccount}].list
+        }
     }
 
     entity-dao MatchGroupDAO for MatchGroup {
@@ -262,6 +267,11 @@ package rmb.domain.fundexecution {
 
         op historyForArrangement(arrangement : FundArrangement) : Iterable<MatchGroup> {
             #[from MatchGroup as m where m.arrangement = {arrangement}].list
+        }
+
+        // 已匹配清单：当前有效的匹配组（UC-13-02 列表与解除入口）。
+        op activeMatches() : Iterable<MatchGroup> {
+            #[from MatchGroup as m].list.filter[it.isActive]
         }
     }
 
@@ -411,6 +421,21 @@ package rmb.domain.fundexecution {
     // 执行确认（UC-13-02）：以流水匹配证实消费方登记的「已办理」，只产出「已匹配」。
     service FundConfirmationService {
         inject matchGroupDAO : MatchGroupDAO
+        inject statementDAO : BankStatementDAO
+
+        // 候选（步骤 2）：对方账号与基准日期一致、且未被任何有效匹配组占用的已入库流水；
+        // 方向不预筛，组内可含不同方向流水，净额条件由 confirm 校验（§7.2）。
+        op candidatesFor(arrangement : FundArrangement) : java.util.List<BankStatement> {
+            Assert(arrangement !== null, '资金安排不能为空')
+            val result := new java.util.ArrayList<BankStatement>()
+            val baseDate := dayOf(arrangement.matchingDate)
+            for (statement : statementDAO.findAllForCounterparty(arrangement.counterpartyAccount)) {
+                if (dayOf(statement.occurredAt) == baseDate && !matchGroupDAO.existsActiveForStatement(statement)) {
+                    result.add(statement)
+                }
+            }
+            result
+        }
 
         op confirm(statements : java.util.List<BankStatement>, arrangements : java.util.List<FundArrangement>, confirmedBy : String, confirmedAt : Date) : MatchGroup {
             Assert(statements !== null && !statements.isEmpty, '至少选择一笔流水')
@@ -465,7 +490,7 @@ package rmb.domain.fundexecution {
 
         op release(matchedGroup : MatchGroup, releasedBy : String, releasedAt : Date) : MatchGroup {
             Assert(matchedGroup !== null && matchedGroup.isActive, '只有有效匹配组可以解除')
-            Assert(rbacService.isAllowed(releasedBy, 'fund-execution', 'release-match'), '没有解除资金匹配权限')
+            Assert(rbacService.isAllowed(releasedBy, 'fundexecution', 'releaseMatch'), '没有解除资金匹配权限')
             Assert(!matchUsagePort.isUsed(matchedGroup.getId()), '匹配已用于收付登记，不能解除')
             matchedGroup.release(releasedBy, releasedAt)
             matchedGroup.arrangement.restoreMatching()

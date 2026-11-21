@@ -148,10 +148,10 @@ package rmb.domain.fundexecution {
             val account := accountService.provisionAccount(accountId)
             accountService.resetPassword(account, 'temp-pass-1')
             accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
-            val resource := rbacService.findResource('fund-execution')
-            val selectedResource := if (resource === null) rbacService.createResource('fund-execution', '资金执行') else resource
-            val existingAction := rbacService.findAction('fund-execution', 'release-match')
-            val selectedAction := if (existingAction === null) selectedResource.createAction('release-match', '解除资金匹配') else existingAction
+            val resource := rbacService.findResource('fundexecution')
+            val selectedResource := if (resource === null) rbacService.createResource('fundexecution', '资金执行') else resource
+            val existingAction := rbacService.findAction('fundexecution', 'releaseMatch')
+            val selectedAction := if (existingAction === null) selectedResource.createAction('releaseMatch', '解除资金匹配') else existingAction
             val role := rbacService.createRole('role-' + accountId, '资金匹配办理人')
             rbacService.grantPermission(role, selectedAction)
             rbacService.assignRole(account, role)

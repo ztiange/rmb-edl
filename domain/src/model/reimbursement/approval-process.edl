@@ -1,0 +1,114 @@
+package rmb.domain.reimbursement {
+
+    import java.math.BigDecimal
+    import java.util.Date
+    import edu.fudan.langlab.domain.organization.Party
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.IProcessDutyCatalog
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 报销审批流程（REV-EXP-47）：每轮提交对应一个流程实例；单节点按「财务审批」职责解析审批人。
+    // 批准即公司认账（既有批准事件编排），驳回回同一报销单草稿，修改后重提产生新实例。
+    process ReimbursementApproval '报销审批' {
+
+        filing : ReimbursementOrder
+        applicantId : String
+        purpose : String
+        costCenter : String
+        amount : BigDecimal
+        currency : String
+        roundNo : Integer
+        dutyCode : DutyCode
+        outcome : String
+        submittedAt : Date
+
+        inject dutyCatalog : IProcessDutyCatalog
+
+        // 按职责码取唯一责任人；未指定即启动失败，不返回候选或默认责任人（WF-R3）
+        op resolveApprover() : Party {
+            dutyCatalog.actorFor(dutyCode)
+        }
+
+        actor approver {
+            resolveApprover()
+        }
+
+        activity pendingApproval() '待审批'
+
+        start(filing : ReimbursementOrder, applicant : Employee) : pendingApproval {
+            Assert(filing !== null && filing.isSubmitted, '报销单不在待审批状态')
+            Assert(applicant !== null, '申请人不能为空')
+            this.filing := filing
+            this.applicantId := applicant.employeeId
+            this.purpose := filing.purpose
+            this.costCenter := filing.costCenter
+            var BigDecimal total = BigDecimal.ZERO
+            for (line : filing.lines) {
+                total = total.add(line.reimburseAmount.amount)
+            }
+            this.amount := total
+            this.currency := filing.currency
+            this.roundNo := filing.roundNo
+            this.dutyCode := DutyCode.financeApproval
+            this.outcome := 'PENDING'
+            this.submittedAt := filing.submittedAt
+        } log-message {
+            '提交报销审批'
+        }
+
+        decision pendingApproval by approver {
+            initializer {}
+
+            branch approve(comment : String) '批准' {
+                this.outcome := 'APPROVED'
+                this.filing.approve(dutyCatalog.assigneeOf(dutyCode).name, new Date())
+                forward end
+            } log-message {
+                comment
+            }
+
+            branch reject(comment : String) '驳回' {
+                this.outcome := 'REJECTED'
+                this.filing.reject(dutyCatalog.assigneeOf(dutyCode).name, new Date(), comment)
+                forward end
+            } log-message {
+                comment
+            }
+        } task-message {
+            '报销单待审批'
+        }
+    }
+
+    // 编排入口：报销单提交事件按当前轮次启动审批；历史轮次的流程实例不被覆盖。
+    service ReimbursementApprovalService {
+        inject dutyCatalog : IProcessDutyCatalog
+
+        // 提交前预检：财务审批职责未指定时先拒绝，避免已提交状态留下无待办流程（REV-EXP-47）。
+        op ensureApproverAvailable() : void {
+            dutyCatalog.assigneeOf(DutyCode.financeApproval)
+        }
+
+        op startApproval(filing : ReimbursementOrder, applicant : Employee) : ReimbursementApproval {
+            Assert(filing !== null && filing.isSubmitted, '报销单不在待审批状态')
+            Assert(applicant !== null, '申请人不能为空')
+            Assert(pendingApprovalOf(filing) === null, '该报销单已有待审批流程')
+            val approval := create ReimbursementApproval()
+            approval.^start(filing, applicant)
+            approval
+        }
+
+        // 待办判定以「仍未出结果」为准；按责任人过滤归应用层。
+        op pendingApprovalOf(filing : ReimbursementOrder) : ReimbursementApproval {
+            #[from ReimbursementApproval as p where p.filing = {filing} and p.outcome = 'PENDING'].uniqueResult
+        }
+
+        op approvalsOf(filing : ReimbursementOrder) : Iterable<ReimbursementApproval> {
+            #[from ReimbursementApproval as p where p.filing = {filing}].list
+        }
+
+        op pendingApprovals() : Iterable<ReimbursementApproval> {
+            #[from ReimbursementApproval as p where p.outcome = 'PENDING'].list
+        }
+    }
+}

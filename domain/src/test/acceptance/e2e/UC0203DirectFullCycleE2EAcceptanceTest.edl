@@ -6,6 +6,8 @@ package rmb.domain.authorder {
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.DutyConfigurationService
     import rmb.domain.accessctl.AccountService
     import rmb.domain.accessctl.RbacService
     import rmb.domain.authorder.integration.ExpenseApplicationService
@@ -24,6 +26,7 @@ package rmb.domain.authorder {
     import rmb.domain.reimbursement.ExpenseEntryDAO
     import rmb.domain.reimbursement.ReimbursementLineDAO
     import rmb.domain.reimbursement.RecognitionTransactionDAO
+    import rmb.domain.reimbursement.ReimbursementApprovalService
     import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
     import rmb.domain.external.QuotaRuleFixtureDAO
@@ -58,6 +61,8 @@ package rmb.domain.authorder {
         inject budgetDAO : BudgetFixtureDAO
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
+        inject dutyService : DutyConfigurationService
+        inject approvalService : ReimbursementApprovalService
 
         // 直报从开通账号、整单填报、消费票据、报销认账到补付等待与结清的完整闭环，
         // 补付安排以报销单为来源且事由沿申请定格（UC-02-03 主流程、UC-02-02 主流程与 V8、REV-EXP-37）。
@@ -80,7 +85,9 @@ package rmb.domain.authorder {
             accountService.assignRole(empAccount, employeeRole)
             assertTrue(rbacService.isAllowed('e2e-dir-emp', 'reimbursement', 'fill-report'))
 
-            // 3. 准备员工主数据与预算事实（UC-02-03 §3）
+            // 3. 准备员工主数据与预算事实，并指定财务审批责任人（UC-02-03 §3、REV-EXP-47）
+            val approver := employeeDAO.^create('E2E-DIR-APP', '直报端到端审批人')
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
             employeeDAO.updateReceivingAccount(employee.employeeId, '6222-E2E-DIR', employee.name)
             assignmentDAO.grant(employee.employeeId, 'CC-E2E-DIR')
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
@@ -104,8 +111,10 @@ package rmb.domain.authorder {
             val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
 
-            // 6. 批准认账 → 公司欠款 800、预算消耗，补付安排以报销单为来源，事由快照沿申请定格（UC-02-02 步骤 5–9、REV-EXP-37）
-            rebOrder.approve('端到端财务', new Date())
+            // 6. 财务审批人批准认账 → 公司欠款 800、预算消耗，补付安排以报销单为来源，事由快照沿申请定格（UC-02-02 步骤 5–9、REV-EXP-37）
+            val approval := approvalService.pendingApprovalOf(rebOrder)
+            assertNotNull(approval)
+            approval.pendingApproval_approve('同意报销')
             assertTrue(rebOrder.isEffective)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-800')))
             assertNotNull(recognitionDAO.findByReport(rebOrder.getId()))

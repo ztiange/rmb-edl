@@ -178,3 +178,37 @@ export const invoicesApi = {
   recheck: (id: number, payload: InvoicePayload) =>
     api.post<InvoiceItem>(`${invoiceBase}/${id}/recheck`, payload),
 };
+
+// 报销审批（UC-02-02 步骤 5–6、REV-EXP-47）：每个提交轮次一个系统流程实例，
+// 按「财务审批」职责呈现本人待办；整单批准即认账，驳回回同一报销单草稿。
+export interface PendingFilingApproval {
+  id: number;
+  filingId: number;
+  applicantId: string;
+  applicantName: string | null;
+  purpose: string;
+  costCenter: string;
+  costCenterName: string | null;
+  amount: number;
+  currency: string;
+  roundNo: number;
+  dutyCode: string;
+  dutyLabel: string;
+  submittedAt: string;
+  outcome: string;
+}
+
+export interface PendingFilingApprovalPage {
+  items: PendingFilingApproval[];
+  total: number;
+}
+
+const approvalBase = '/api/reimbursement/approvals';
+
+export const reimbursementApprovalsApi = {
+  list: () => api.get<PendingFilingApprovalPage>(approvalBase),
+  approve: (id: number, comment: string) =>
+    api.post<PendingFilingApproval>(`${approvalBase}/${id}/approve`, { comment }),
+  reject: (id: number, comment: string) =>
+    api.post<PendingFilingApproval>(`${approvalBase}/${id}/reject`, { comment }),
+};

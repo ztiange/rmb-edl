@@ -34,9 +34,11 @@ package rmb.domain.authorder {
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
     import rmb.domain.reimbursement.ExpenseEntry
     import rmb.domain.reimbursement.ExpenseEntryDAO
+    import rmb.domain.reimbursement.ReimbursementOrder
     import rmb.domain.reimbursement.ReimbursementOrderDAO
     import rmb.domain.reimbursement.ReimbursementLineDAO
     import rmb.domain.reimbursement.RecognitionTransactionDAO
+    import rmb.domain.reimbursement.ReimbursementApprovalService
 
     test-case UC0202ReimbursementSettlementAcceptanceTest {
         inject employeeDAO : EmployeeDAO
@@ -55,6 +57,7 @@ package rmb.domain.authorder {
         inject orderDAO : ReimbursementOrderDAO
         inject lineDAO : ReimbursementLineDAO
         inject recognitionDAO : RecognitionTransactionDAO
+        inject rebApprovalService : ReimbursementApprovalService
         inject accountDAO : ExpenseCurrentAccountDAO
         inject arrangementDAO : FundArrangementDAO
         inject statementDAO : BankStatementDAO
@@ -88,21 +91,31 @@ package rmb.domain.authorder {
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(replacementInvoice.getId()))
 
-            // 3. 整单提交后申请生效、开户与报销单提交同时成立；驳回 → 同一报销单回草稿，明细与征召占用保留
+            // 3. 整单提交后申请生效、开户与报销单提交同时成立，并启动报销审批；驳回 → 同一报销单回草稿，明细与征召占用保留
+            val approver := employeeDAO.^create('UC0202-DIRECT-A', '直报审批人')
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
-            rebOrder.reject('验收审批人', new Date(), '补充材料')
+            assertEquals(1, rebApprovalService.approvalsOf(rebOrder).size)
+            rejectOrder(rebOrder)
+            val rejectedApproval := rebApprovalService.approvalsOf(rebOrder).get(0)
+            assertEquals('REJECTED', rejectedApproval.outcome)
+            assertNull(rebApprovalService.pendingApprovalOf(rebOrder))
             assertTrue(rebOrder.isDraft)
             assertEquals(1, rebOrder.lines.size)
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertNull(recognitionDAO.findByReport(rebOrder.getId()))
             assertNull(consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1'))
 
-            // 4. 整单重提并批准 → 新轮次认账 800，形成公司欠款、预算消耗及以报销单为来源的补付安排
+            // 4. 整单重提并批准 → 新轮次新增审批实例并认账 800，形成公司欠款、预算消耗及以报销单为来源的补付安排
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertEquals(2, rebOrder.roundNo)
-            rebOrder.approve('验收财务', new Date())
+            assertEquals(2, rebApprovalService.approvalsOf(rebOrder).size)
+            assertEquals(2, rebApprovalService.pendingApprovalOf(rebOrder).roundNo)
+            approveOrder(rebOrder)
+            assertEquals('APPROVED', rebApprovalService.approvalsOf(rebOrder).get(1).outcome)
+            assertNull(rebApprovalService.pendingApprovalOf(rebOrder))
             assertTrue(rebOrder.isEffective)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-800')))
             assertNotNull(recognitionDAO.findByReport(rebOrder.getId()))
@@ -166,7 +179,7 @@ package rmb.domain.authorder {
 
             // 3. 提交并批准 1867 元 → 中间张结清，余额 3133，未形成收付安排，备用金未经济结清
             order1.submit('示例公司', '91310000TEST', new Date())
-            order1.approve('验收财务', new Date())
+            approveOrder(order1)
             assertTrue(order1.isSettled)
             assertEquals(4, order1.lines.size)
             assertEquals(2, order1.lines.get(2).claimedInvoices.size)
@@ -192,7 +205,7 @@ package rmb.domain.authorder {
             val balancedOrder := reimbursementService.createOrder(employee, balancedApplication)
             reimbursementService.addLine(balancedOrder, balancedEntry, newArrayList(balancedInvoice))
             balancedOrder.submit('示例公司', '91310000TEST', new Date())
-            balancedOrder.approve('验收财务', new Date())
+            approveOrder(balancedOrder)
             assertEquals(0, balancedAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(balancedOrder.isSettled)
             assertTrue(balancedApplication.effectiveProposal.advanceForm.isEconomicallySettled)
@@ -205,7 +218,7 @@ package rmb.domain.authorder {
             val supplementOrder := reimbursementService.createOrder(employee, supplementApplication)
             reimbursementService.addLine(supplementOrder, supplementEntry, newArrayList(supplementInvoice))
             supplementOrder.submit('示例公司', '91310000TEST', new Date())
-            supplementOrder.approve('验收财务', new Date())
+            approveOrder(supplementOrder)
             assertTrue(supplementOrder.isEffective)
             assertEquals(0, supplementAccount.balance.amount.compareTo(new BigDecimal('-500')))
             val supplement := arrangementDAO.findUnmatchedPaymentBySource(supplementApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
@@ -247,7 +260,9 @@ package rmb.domain.authorder {
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
 
-            // 3. 删行换成足额票据后重提 → 同一报销单按原轮次正常提交，不引入同票跨行分摊
+            // 3. 删行换成足额票据并指定财务审批后重提 → 同一报销单按原轮次正常提交，不引入同票跨行分摊
+            val approver := employeeDAO.^create('UC0202-GATE-A', '票面门禁审批人')
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
             val replacementInvoice := admitInvoice(employee, '04430202G2', new BigDecimal('128'))
             reimbursementService.removeLine(rebOrder, line)
             reimbursementService.addLine(rebOrder, entry, newArrayList(replacementInvoice))
@@ -304,6 +319,51 @@ package rmb.domain.authorder {
             reimbursementService.addLine(thirdOrder, entry, newArrayList(invoice))
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+        }
+
+        // 财务审批职责未指定时提交被拒绝：不成立申请、不开户、不启动审批；指定后同一草稿可提交并进入待审批（UC-02-02 V4、REV-EXP-47）。
+        test-op blocksDirectSubmitWhenApproverUnassigned() : void {
+            // 1. 准备可受理的直报草稿与材料，但不指定财务审批责任人
+            val employee := employeeDAO.^create('UC0202-NODUTY', '未指定审批人')
+            seedEmployee(employee, 'CC-UC0202N', '6222-UC0202N')
+            val entry := registerEntry(employee, new BigDecimal('100'))
+            val invoice := admitInvoice(employee, '04430202N', new BigDecimal('100'))
+            val rebOrder := reimbursementService.createDirectFiling(employee, '未指定审批人直报', 'CC-UC0202N')
+            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+
+            // 2. 尝试提交 → 应被拒绝，草稿、占用及未开户事实保持，不产生审批实例
+            try {
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                fail('unassigned finance approval duty must block submit')
+            } catch (e : Exception) {
+            }
+            assertTrue(rebOrder.isDraft)
+            assertNull(rebOrder.sourceApplication)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+            assertEquals(0, rebApprovalService.approvalsOf(rebOrder).size)
+            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+
+            // 3. 指定财务审批责任人后重提 → 提交生效并启动待审批实例
+            val approver := employeeDAO.^create('UC0202-NODUTY-A', '补指定审批人')
+            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            assertTrue(rebOrder.isSubmitted)
+            assertEquals(1, rebApprovalService.approvalsOf(rebOrder).size)
+            assertNotNull(rebApprovalService.pendingApprovalOf(rebOrder))
+        }
+
+        private op approveOrder(filing : ReimbursementOrder) : void {
+            val approval := rebApprovalService.pendingApprovalOf(filing)
+            assertNotNull(approval)
+            approval.pendingApproval_approve('同意报销')
+            return
+        }
+
+        private op rejectOrder(filing : ReimbursementOrder) : void {
+            val approval := rebApprovalService.pendingApprovalOf(filing)
+            assertNotNull(approval)
+            approval.pendingApproval_reject('补充材料')
+            return
         }
 
         private op disbursedApplication(employee : Employee, approver : Employee, amount : BigDecimal, bankRef : String) : ExpenseApplication {

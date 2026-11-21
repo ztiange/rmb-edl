@@ -63,8 +63,11 @@ class AppPermissionCatalogTest {
         assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE));
         assertNotNull(rbacService.findAction(Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT));
         assertNotNull(rbacService.findAction(Permissions.DUTY, Permissions.CONFIGURE_DUTY));
-        // 直报填报归 module-02（UC-02-03、REV-EXP-46）
+        // 直报填报归 module-02（UC-02-03、REV-EXP-46）；报销审批与填报分开授权（REV-EXP-47）
         assertNotNull(rbacService.findAction(Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT));
+        assertNotNull(rbacService.findAction(Permissions.REIMBURSEMENT, Permissions.APPROVE_FILING));
+        // 解除资金匹配（UC-13-02 V7）：与办理安排分开授权
+        assertNotNull(rbacService.findAction(Permissions.FUNDEXECUTION, Permissions.RELEASE_MATCH));
 
         // 2. 动作码与库内码完全一致
         assertEquals(Permissions.CONFIGURE,
@@ -156,8 +159,12 @@ class AppPermissionCatalogTest {
         assertTrue(Boolean.TRUE.equals(catalogService.bootstrapExpenseApprover(approverId)));
         assertTrue(Boolean.TRUE.equals(
                 accountService.isAllowed(approver, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(approver, Permissions.REIMBURSEMENT, Permissions.APPROVE_FILING)));
         assertFalse(Boolean.TRUE.equals(
                 accountService.isAllowed(approver, Permissions.AUTHORDER, Permissions.APPLY_ADVANCE)));
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(approver, Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT)));
         assertFalse(Boolean.TRUE.equals(
                 accountService.isAllowed(approver, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT)));
 
@@ -167,6 +174,8 @@ class AppPermissionCatalogTest {
         assertTrue(Boolean.TRUE.equals(catalogService.bootstrapCashier(cashierId)));
         assertTrue(Boolean.TRUE.equals(
                 accountService.isAllowed(cashier, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(cashier, Permissions.FUNDEXECUTION, Permissions.RELEASE_MATCH)));
         assertFalse(Boolean.TRUE.equals(
                 accountService.isAllowed(cashier, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)));
 

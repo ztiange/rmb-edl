@@ -84,24 +84,26 @@ package rmb.domain.authorder {
             accountService.resetPassword(cashierAccount, 'temp-pass-1')
             assertTrue(empAccount.isPasswordChangeRequired)
 
-            // 2. 配置解除资金匹配权限并分配角色（UC-12-01 步骤 1–5）
-            val resource := rbacService.createResource('fund-execution', '资金执行')
-            val releaseAction := resource.createAction('release-match', '解除资金匹配')
+            // 2. 配置解除资金匹配权限并分配角色（UC-12-01 步骤 1–5；目录已由升级链登记，按存在复用）
+            val resource := rbacService.findResource('fundexecution')
+            val selectedResource := if (resource === null) rbacService.createResource('fundexecution', '资金执行') else resource
+            val existingAction := rbacService.findAction('fundexecution', 'releaseMatch')
+            val releaseAction := if (existingAction === null) selectedResource.createAction('releaseMatch', '解除资金匹配') else existingAction
             val cashierRole := rbacService.createRole('e2e-adv-cashier-role', '资金匹配办理人')
             rbacService.grantPermission(cashierRole, releaseAction)
             accountService.assignRole(empAccount, cashierRole)
             accountService.assignRole(cashierAccount, cashierRole)
 
             // 3. 待首改门禁：拥有角色与授权也不获得业务动作通行权（UC-12-01 §7、UC-12-03 V3）
-            assertFalse(rbacService.isAllowed('e2e-adv-emp', 'fund-execution', 'release-match'))
+            assertFalse(rbacService.isAllowed('e2e-adv-emp', 'fundexecution', 'releaseMatch'))
 
             // 4. 员工与出纳凭临时密码首改转正常，认证放行，权限即时生效（UC-12-02 流程 A、UC-12-03 步骤 1–3）
             accountService.changePassword(empAccount, 'temp-pass-1', 'new-pass-1')
             accountService.changePassword(cashierAccount, 'temp-pass-1', 'new-pass-1')
             assertNotNull(accountService.authenticate('e2e-adv-emp', 'new-pass-1'))
             assertNull(accountService.authenticate('e2e-adv-emp', 'wrong-pass-1'))
-            assertTrue(rbacService.isAllowed('e2e-adv-emp', 'fund-execution', 'release-match'))
-            assertTrue(rbacService.isAllowed('e2e-adv-cashier', 'fund-execution', 'release-match'))
+            assertTrue(rbacService.isAllowed('e2e-adv-emp', 'fundexecution', 'releaseMatch'))
+            assertTrue(rbacService.isAllowed('e2e-adv-cashier', 'fundexecution', 'releaseMatch'))
 
             // 5. 准备员工主数据与预算事实；审批责任人经流程职责分配，不混入授权角色（UC-01-01 §3、REV-ORG-01D）
             seedFixtures(employee, 'CC-E2E-ADV', '6222-E2E-ADV', new BigDecimal('10000'))

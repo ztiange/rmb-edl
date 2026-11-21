@@ -14,6 +14,7 @@ import EmployeesPage from './pages/EmployeesPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import PendingArrangementsPage from './pages/PendingArrangementsPage';
+import ReimbursementApprovalsPage from './pages/ReimbursementApprovalsPage';
 import RolesPage from './pages/RolesPage';
 import StatementImportPage from './pages/StatementImportPage';
 
@@ -21,6 +22,7 @@ import StatementImportPage from './pages/StatementImportPage';
 const PAGES: Record<string, ReactNode> = {
   '/': <HomePage />,
   '/reimbursement/direct-filings': <DirectFilingsPage />,
+  '/reimbursement/approvals': <ReimbursementApprovalsPage />,
   '/authorder/advance-applications': <AdvanceApplicationsPage />,
   '/authorder/approvals': <ApprovalsPage />,
   '/fundexecution/arrangements': <PendingArrangementsPage />,
