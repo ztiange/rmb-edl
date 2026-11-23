@@ -2,9 +2,12 @@ package rmb.domain.authorder {
 
     import java.math.BigDecimal
     import java.util.Date
+    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.workflow.ProcessManager
     import rmb.domain.Money
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.EmployeeUser
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
@@ -28,6 +31,7 @@ package rmb.domain.authorder {
         inject applicationService : ExpenseApplicationService
         inject dutyDAO : DutyAssignmentDAO
         inject approvalService : ExpenseApplicationApprovalService
+        inject processManager : ProcessManager
         inject accountDAO : ExpenseCurrentAccountDAO
         inject disbursementDAO : DisbursementTransactionDAO
         inject arrangementDAO : FundArrangementDAO
@@ -61,6 +65,13 @@ package rmb.domain.authorder {
             val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             assertNotNull(approval)
             assertEquals('PENDING', approval.outcome)
+            // 审批流程实例定格本轮提交快照，审批待办据此展示并计算停留时长（UC-01-01 §2、WF 快照口径）
+            assertEquals('出差调研', approval.purpose)
+            assertEquals('CC-UC0101', approval.costCenter)
+            assertEquals(0, approval.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('CNY', approval.currency)
+            assertEquals(1, approval.roundNo)
+            assertNotNull(approval.submittedAt)
 
             // 3. 审批人批准 → 申请生效并形成以待放款申请为来源的付款安排，尚无往来账户与发放交易
             approval.pendingApproval_approve('同意备用金申请')
@@ -175,6 +186,12 @@ package rmb.domain.authorder {
 
             // 3. 新轮审批批准 → 两轮流程均可查询，生效内容取新方案
             val secondApproval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            // 第二轮实例按本轮方案定格快照：轮次递增、事由取修订后内容（UC-01-01 §2、V3）
+            assertEquals(2, secondApproval.roundNo)
+            assertEquals('补充事由后重提', secondApproval.purpose)
+            assertEquals(0, secondApproval.amount.compareTo(new BigDecimal('800')))
+            assertEquals(1, firstApproval.roundNo)
+            assertEquals('原始事由', firstApproval.purpose)
             secondApproval.pendingApproval_approve('同意重提申请')
             assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
             assertEquals('补充事由后重提', application.effectiveProposal.purpose)
@@ -331,11 +348,63 @@ package rmb.domain.authorder {
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
         }
 
+        // 任务驱动：提交后审批任务归财务审批人；批准销办后转为出纳待办理，声明销办后转为匹配待办，匹配成立后待办全部消除（UC-01-01 主流程 4–10、UC-11-05、UC-13-02 §7.1）。
+        test-op surfacesApprovalAndCashierTasksUntilEachIsHandled() : void {
+            // 1. 准备可受理申请与财务审批、出纳职责；尚未提交时审批待办与出纳待办均为空
+            val applicant := employeeDAO.^create('UC0101-TASK', '待办申请人')
+            val approver := employeeDAO.^create('UC0101-TASK-A', '待办审批人')
+            val cashier := employeeDAO.^create('UC0101-TASK-C', '待办出纳')
+            seedFixtures(applicant, 'CC-UC0101T', '6222-UC0101T', new BigDecimal('10000'))
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.cashier, cashier.employeeId)
+            assertEquals(0, approvalService.pendingApprovals.size)
+            assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0101T'])
+
+            // 2. 提交申请 → 审批待办成立：待审批列表可查，归属唯一责任人是财务审批人
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '任务驱动事由', 'CC-UC0101T', money(new BigDecimal('1000')))
+            application.submit(applicant, new Date())
+            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            assertNotNull(approval)
+            assertTrue(approvalService.pendingApprovals.exists[it == approval])
+            assertEquals(approver, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
+            assertEquals(approver.employeeId, ownerUserId(approval))
+            // 审批未完成时尚无放款安排，出纳侧不出现待办
+            assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0101T'])
+
+            // 3. 审批人批准 → 审批待办销办；放款安排形成，出纳待办理任务出现
+            approval.pendingApproval_approve('同意备用金申请')
+            assertTrue(approval.isFinished)
+            assertFalse(approvalService.pendingApprovals.exists[it == approval])
+            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertNotNull(arrangement)
+            assertTrue(arrangement.isPending)
+            assertTrue(arrangementDAO.pendingArrangements.exists[it == arrangement])
+            assertEquals(cashier, dutyDAO.requireAssigneeOf(DutyCode.cashier))
+
+            // 4. 出纳声明已办理 → 待办理销办，匹配待办出现
+            arrangement.declare(cashier.name, new Date())
+            assertFalse(arrangementDAO.pendingArrangements.exists[it == arrangement])
+            assertTrue(arrangementDAO.declaredArrangements.exists[it == arrangement])
+
+            // 5. 流水匹配成立 → 匹配待办销办，安排进入已匹配终态
+            matchArrangement(arrangement, 'B-UC0101-TASK', 'COMPANY-UC0101T')
+            assertFalse(arrangementDAO.declaredArrangements.exists[it == arrangement])
+            assertTrue(arrangement.isMatched)
+        }
+
         private op seedFixtures(employee : Employee, costCenter : String, accountNo : String, budgetAvailable : BigDecimal) : void {
             employeeDAO.updateReceivingAccount(employee.employeeId, accountNo, employee.name)
             assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
+        }
+
+        // 待办归属的登录标识：从流程实例当前令牌取得唯一责任人（TSKUserOwner → 员工平台身份）。
+        private op ownerUserId(approval : ExpenseApplicationApproval) : String {
+            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKUserOwner
+            val user := owner.user as EmployeeUser
+            user.userid
         }
 
         private op money(amount : BigDecimal) : Money {
