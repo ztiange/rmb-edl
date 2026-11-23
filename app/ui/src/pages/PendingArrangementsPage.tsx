@@ -2,6 +2,7 @@ import { PageContainer } from '@ant-design/pro-components';
 import { Alert, Button, Empty, Modal, Popconfirm, Space, Table, Tabs, Tag, Typography, message } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useSearchParams } from "react-router-dom";
 import {
   fundConfirmationApi,
   pendingArrangementsApi,
@@ -30,42 +31,52 @@ function renderSource(typeLabel: string | null, description: string | null) {
 // 待办理 → 声明「已办理」进入待匹配 → 自动匹配优先、失败转人工 → 已匹配可解除（权限 + 未被收付登记使用）。
 export default function PendingArrangementsPage() {
   const queryClient = useQueryClient();
-  const [declareTarget, setDeclareTarget] = useState<PendingArrangementItem | null>(null);
-  const [matchTarget, setMatchTarget] = useState<PendingMatchArrangementItem | null>(null);
-  const [selectedStatementIds, setSelectedStatementIds] = useState<number[]>([]);
+  // tab 由 URL 决定：待办卡片按「待办理 / 待匹配」直接跳到对应页签，切页签同步地址便于回退与分享
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab =
+    searchParams.get("tab") === "pending-match" ? "pending-match" : "pending";
+  const [declareTarget, setDeclareTarget] =
+    useState<PendingArrangementItem | null>(null);
+  const [matchTarget, setMatchTarget] =
+    useState<PendingMatchArrangementItem | null>(null);
+  const [selectedStatementIds, setSelectedStatementIds] = useState<number[]>(
+    [],
+  );
   const [matchError, setMatchError] = useState<string | null>(null);
 
   const pendingQuery = useQuery({
-    queryKey: ['pending-arrangements'],
+    queryKey: ["pending-arrangements"],
     queryFn: () => pendingArrangementsApi.list(),
   });
   const pendingMatchQuery = useQuery({
-    queryKey: ['pending-match-arrangements'],
+    queryKey: ["pending-match-arrangements"],
     queryFn: () => fundConfirmationApi.pendingMatch(),
   });
   const activeMatchesQuery = useQuery({
-    queryKey: ['active-matches'],
+    queryKey: ["active-matches"],
     queryFn: () => fundConfirmationApi.activeMatches(),
   });
   const candidatesQuery = useQuery({
-    queryKey: ['match-candidates', matchTarget?.id],
+    queryKey: ["match-candidates", matchTarget?.id],
     queryFn: () => fundConfirmationApi.candidates(matchTarget!.id),
     enabled: matchTarget !== null,
   });
 
   const refreshAll = async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ['pending-arrangements'] }),
-      queryClient.invalidateQueries({ queryKey: ['pending-match-arrangements'] }),
-      queryClient.invalidateQueries({ queryKey: ['active-matches'] }),
-      queryClient.invalidateQueries({ queryKey: ['advance-applications'] }),
+      queryClient.invalidateQueries({ queryKey: ["pending-arrangements"] }),
+      queryClient.invalidateQueries({
+        queryKey: ["pending-match-arrangements"],
+      }),
+      queryClient.invalidateQueries({ queryKey: ["active-matches"] }),
+      queryClient.invalidateQueries({ queryKey: ["advance-applications"] }),
     ]);
   };
 
   const declareMutation = useMutation({
     mutationFn: (id: number) => fundConfirmationApi.declare(id),
     onSuccess: async () => {
-      message.success('已登记办理声明，安排进入待匹配列表');
+      message.success("已登记办理声明，安排进入待匹配列表");
       setDeclareTarget(null);
       await refreshAll();
     },
@@ -73,9 +84,12 @@ export default function PendingArrangementsPage() {
   });
 
   const autoMatchMutation = useMutation({
-    mutationFn: (arrangementId: number) => fundConfirmationApi.autoMatch(arrangementId),
+    mutationFn: (arrangementId: number) =>
+      fundConfirmationApi.autoMatch(arrangementId),
     onSuccess: async (match) => {
-      message.success(`自动匹配成立，净额 ${formatMoney(match.netAmount, match.currency)}`);
+      message.success(
+        `自动匹配成立，净额 ${formatMoney(match.netAmount, match.currency)}`,
+      );
       closeMatchDialog();
       await refreshAll();
     },
@@ -86,9 +100,14 @@ export default function PendingArrangementsPage() {
 
   const manualMatchMutation = useMutation({
     mutationFn: (payload: { arrangementId: number; statementIds: number[] }) =>
-      fundConfirmationApi.manualMatch(payload.arrangementId, payload.statementIds),
+      fundConfirmationApi.manualMatch(
+        payload.arrangementId,
+        payload.statementIds,
+      ),
     onSuccess: async (match) => {
-      message.success(`匹配成立，净额 ${formatMoney(match.netAmount, match.currency)}`);
+      message.success(
+        `匹配成立，净额 ${formatMoney(match.netAmount, match.currency)}`,
+      );
       closeMatchDialog();
       await refreshAll();
     },
@@ -98,7 +117,7 @@ export default function PendingArrangementsPage() {
   const releaseMutation = useMutation({
     mutationFn: (id: number) => fundConfirmationApi.release(id),
     onSuccess: async () => {
-      message.success('匹配已解除，安排恢复待匹配');
+      message.success("匹配已解除，安排恢复待匹配");
       await refreshAll();
     },
     onError: (error) => message.error(errorText(error)),
@@ -119,25 +138,39 @@ export default function PendingArrangementsPage() {
   return (
     <PageContainer
       header={{
-        title: '资金办理与执行确认',
-        subTitle: '出纳声明「已办理」后以银行流水确认，匹配成立后系统登记备用金放款',
+        title: "资金办理与执行确认",
+        subTitle:
+          "出纳声明「已办理」后以银行流水确认，匹配成立后系统登记备用金放款",
       }}
     >
       <Tabs
+        activeKey={activeTab}
+        onChange={(key) =>
+          setSearchParams(key === "pending" ? {} : { tab: key }, {
+            replace: true,
+          })
+        }
         items={[
           {
-            key: 'pending',
-            label: '待办理',
+            key: "pending",
+            label: "待办理",
             children: (
-              <Space direction="vertical" size={16} style={{ width: '100%' }}>
-                <Alert type="info" showIcon message="网银办理完成后，对安排声明「已办理」；凭证信息以银行流水为准" />
+              <Space direction="vertical" size={16} style={{ width: "100%" }}>
+                <Alert
+                  type="info"
+                  showIcon
+                  message="网银办理完成后，对安排声明「已办理」；凭证信息以银行流水为准"
+                />
                 {pendingQuery.isError && (
                   <Alert
                     type="error"
                     showIcon
                     message={errorText(pendingQuery.error)}
                     action={
-                      <Button size="small" onClick={() => pendingQuery.refetch()}>
+                      <Button
+                        size="small"
+                        onClick={() => pendingQuery.refetch()}
+                      >
                         重试
                       </Button>
                     }
@@ -147,48 +180,60 @@ export default function PendingArrangementsPage() {
                   rowKey="id"
                   loading={pendingQuery.isLoading}
                   dataSource={pendingQuery.data?.items ?? []}
-                  locale={{ emptyText: <Empty description="当前没有待办理的放款安排" /> }}
+                  locale={{
+                    emptyText: <Empty description="当前没有待办理的放款安排" />,
+                  }}
                   pagination={false}
-                  scroll={{ x: 'max-content' }}
+                  scroll={{ x: "max-content" }}
                   columns={[
                     {
-                      title: '资金来源',
-                      key: 'source',
+                      title: "资金来源",
+                      key: "source",
                       width: 360,
-                      render: (_: unknown, record) => renderSource(record.sourceTypeLabel, record.sourceDescription),
+                      render: (_: unknown, record) =>
+                        renderSource(
+                          record.sourceTypeLabel,
+                          record.sourceDescription,
+                        ),
                     },
                     {
-                      title: '资金方向',
-                      dataIndex: 'fundDirectionLabel',
+                      title: "资金方向",
+                      dataIndex: "fundDirectionLabel",
                       width: 180,
-                      render: (value: string | null) => (value ? <Tag color="blue">{value}</Tag> : '-'),
+                      render: (value: string | null) =>
+                        value ? <Tag color="blue">{value}</Tag> : "-",
                     },
                     {
-                      title: '收款账户',
-                      dataIndex: 'counterpartyAccount',
+                      title: "收款账户",
+                      dataIndex: "counterpartyAccount",
                       width: 200,
-                      render: (value: string | null) => value ?? '-',
+                      render: (value: string | null) => value ?? "-",
                     },
                     {
-                      title: '安排金额',
-                      dataIndex: 'amount',
+                      title: "安排金额",
+                      dataIndex: "amount",
                       width: 160,
-                      align: 'right',
-                      render: (value: number | null, record) => formatMoney(value, record.currency),
+                      align: "right",
+                      render: (value: number | null, record) =>
+                        formatMoney(value, record.currency),
                     },
                     {
-                      title: '形成时间',
-                      dataIndex: 'matchingDate',
+                      title: "形成时间",
+                      dataIndex: "matchingDate",
                       width: 180,
                       render: (value: string | null) => formatDate(value),
                     },
                     {
-                      title: '操作',
-                      key: 'actions',
+                      title: "操作",
+                      key: "actions",
                       width: 120,
-                      fixed: 'right',
+                      fixed: "right",
                       render: (_: unknown, record) => (
-                        <Button type="link" size="small" onClick={() => setDeclareTarget(record)}>
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() => setDeclareTarget(record)}
+                        >
                           声明已办理
                         </Button>
                       ),
@@ -199,10 +244,10 @@ export default function PendingArrangementsPage() {
             ),
           },
           {
-            key: 'pending-match',
-            label: '待匹配',
+            key: "pending-match",
+            label: "待匹配",
             children: (
-              <Space direction="vertical" size={16} style={{ width: '100%' }}>
+              <Space direction="vertical" size={16} style={{ width: "100%" }}>
                 <Alert
                   type="info"
                   showIcon
@@ -214,7 +259,10 @@ export default function PendingArrangementsPage() {
                     showIcon
                     message={errorText(pendingMatchQuery.error)}
                     action={
-                      <Button size="small" onClick={() => pendingMatchQuery.refetch()}>
+                      <Button
+                        size="small"
+                        onClick={() => pendingMatchQuery.refetch()}
+                      >
                         重试
                       </Button>
                     }
@@ -224,52 +272,65 @@ export default function PendingArrangementsPage() {
                   rowKey="id"
                   loading={pendingMatchQuery.isLoading}
                   dataSource={pendingMatchQuery.data?.items ?? []}
-                  locale={{ emptyText: <Empty description="当前没有待匹配的资金安排" /> }}
+                  locale={{
+                    emptyText: <Empty description="当前没有待匹配的资金安排" />,
+                  }}
                   pagination={false}
-                  scroll={{ x: 'max-content' }}
+                  scroll={{ x: "max-content" }}
                   columns={[
                     {
-                      title: '资金来源',
-                      key: 'source',
+                      title: "资金来源",
+                      key: "source",
                       width: 360,
-                      render: (_: unknown, record) => renderSource(record.sourceTypeLabel, record.sourceDescription),
+                      render: (_: unknown, record) =>
+                        renderSource(
+                          record.sourceTypeLabel,
+                          record.sourceDescription,
+                        ),
                     },
                     {
-                      title: '资金方向',
-                      dataIndex: 'fundDirectionLabel',
+                      title: "资金方向",
+                      dataIndex: "fundDirectionLabel",
                       width: 180,
-                      render: (value: string | null) => (value ? <Tag color="blue">{value}</Tag> : '-'),
+                      render: (value: string | null) =>
+                        value ? <Tag color="blue">{value}</Tag> : "-",
                     },
                     {
-                      title: '对方账户',
-                      dataIndex: 'counterpartyAccount',
+                      title: "对方账户",
+                      dataIndex: "counterpartyAccount",
                       width: 200,
-                      render: (value: string | null) => value ?? '-',
+                      render: (value: string | null) => value ?? "-",
                     },
                     {
-                      title: '安排金额',
-                      dataIndex: 'amount',
+                      title: "安排金额",
+                      dataIndex: "amount",
                       width: 160,
-                      align: 'right',
-                      render: (value: number | null, record) => formatMoney(value, record.currency),
+                      align: "right",
+                      render: (value: number | null, record) =>
+                        formatMoney(value, record.currency),
                     },
                     {
-                      title: '声明',
-                      key: 'declaration',
+                      title: "声明",
+                      key: "declaration",
                       width: 220,
                       render: (_: unknown, record) => (
                         <Typography.Text type="secondary">
-                          {record.declaredBy ?? '-'} · {formatDate(record.declaredAt)}
+                          {record.declaredBy ?? "-"} ·{" "}
+                          {formatDate(record.declaredAt)}
                         </Typography.Text>
                       ),
                     },
                     {
-                      title: '操作',
-                      key: 'actions',
+                      title: "操作",
+                      key: "actions",
                       width: 100,
-                      fixed: 'right',
+                      fixed: "right",
                       render: (_: unknown, record) => (
-                        <Button type="link" size="small" onClick={() => openMatchDialog(record)}>
+                        <Button
+                          type="link"
+                          size="small"
+                          onClick={() => openMatchDialog(record)}
+                        >
                           匹配
                         </Button>
                       ),
@@ -280,10 +341,10 @@ export default function PendingArrangementsPage() {
             ),
           },
           {
-            key: 'matched',
-            label: '已匹配',
+            key: "matched",
+            label: "已匹配",
             children: (
-              <Space direction="vertical" size={16} style={{ width: '100%' }}>
+              <Space direction="vertical" size={16} style={{ width: "100%" }}>
                 <Alert
                   type="info"
                   showIcon
@@ -295,7 +356,10 @@ export default function PendingArrangementsPage() {
                     showIcon
                     message={errorText(activeMatchesQuery.error)}
                     action={
-                      <Button size="small" onClick={() => activeMatchesQuery.refetch()}>
+                      <Button
+                        size="small"
+                        onClick={() => activeMatchesQuery.refetch()}
+                      >
                         重试
                       </Button>
                     }
@@ -305,72 +369,90 @@ export default function PendingArrangementsPage() {
                   rowKey="id"
                   loading={activeMatchesQuery.isLoading}
                   dataSource={activeMatchesQuery.data?.items ?? []}
-                  locale={{ emptyText: <Empty description="当前没有有效的匹配组" /> }}
+                  locale={{
+                    emptyText: <Empty description="当前没有有效的匹配组" />,
+                  }}
                   pagination={false}
-                  scroll={{ x: 'max-content' }}
+                  scroll={{ x: "max-content" }}
                   columns={[
                     {
-                      title: '资金来源',
-                      key: 'source',
+                      title: "资金来源",
+                      key: "source",
                       width: 360,
-                      render: (_: unknown, record) => renderSource(record.sourceTypeLabel, record.sourceDescription),
+                      render: (_: unknown, record) =>
+                        renderSource(
+                          record.sourceTypeLabel,
+                          record.sourceDescription,
+                        ),
                     },
                     {
-                      title: '资金方向',
-                      dataIndex: 'fundDirectionLabel',
+                      title: "资金方向",
+                      dataIndex: "fundDirectionLabel",
                       width: 180,
-                      render: (value: string | null) => (value ? <Tag color="blue">{value}</Tag> : '-'),
+                      render: (value: string | null) =>
+                        value ? <Tag color="blue">{value}</Tag> : "-",
                     },
                     {
-                      title: '对方账户',
-                      dataIndex: 'counterpartyAccount',
+                      title: "对方账户",
+                      dataIndex: "counterpartyAccount",
                       width: 200,
-                      render: (value: string | null) => value ?? '-',
+                      render: (value: string | null) => value ?? "-",
                     },
                     {
-                      title: '安排金额',
-                      dataIndex: 'arrangementAmount',
+                      title: "安排金额",
+                      dataIndex: "arrangementAmount",
                       width: 150,
-                      align: 'right',
-                      render: (value: number | null, record) => formatMoney(value, record.currency),
+                      align: "right",
+                      render: (value: number | null, record) =>
+                        formatMoney(value, record.currency),
                     },
                     {
-                      title: '匹配净额',
-                      dataIndex: 'netAmount',
+                      title: "匹配净额",
+                      dataIndex: "netAmount",
                       width: 150,
-                      align: 'right',
-                      render: (value: number | null, record) => formatMoney(value, record.currency),
+                      align: "right",
+                      render: (value: number | null, record) =>
+                        formatMoney(value, record.currency),
                     },
                     {
-                      title: '流水',
-                      key: 'statements',
+                      title: "流水",
+                      key: "statements",
                       width: 260,
                       render: (_: unknown, record) => (
                         <Space direction="vertical" size={0}>
                           {record.statements.map((statement) => (
-                            <Typography.Text key={statement.id} type="secondary" style={{ fontSize: 12 }}>
-                              {statement.bankRef} · {formatMoney(statement.amount, statement.currency)} ·{' '}
-                              {statement.fundDirectionLabel}
+                            <Typography.Text
+                              key={statement.id}
+                              type="secondary"
+                              style={{ fontSize: 12 }}
+                            >
+                              {statement.bankRef} ·{" "}
+                              {formatMoney(
+                                statement.amount,
+                                statement.currency,
+                              )}{" "}
+                              · {statement.fundDirectionLabel}
                             </Typography.Text>
                           ))}
                         </Space>
                       ),
                     },
                     {
-                      title: '确认',
-                      key: 'matched',
+                      title: "确认",
+                      key: "matched",
                       width: 220,
                       render: (_: unknown, record) => (
                         <Typography.Text type="secondary">
-                          {record.matchedBy ?? '-'} · {formatDate(record.matchedAt)}
+                          {record.matchedBy ?? "-"} ·{" "}
+                          {formatDate(record.matchedAt)}
                         </Typography.Text>
                       ),
                     },
                     {
-                      title: '操作',
-                      key: 'actions',
+                      title: "操作",
+                      key: "actions",
                       width: 120,
-                      fixed: 'right',
+                      fixed: "right",
                       render: (_: unknown, record) => (
                         <Access permission={PERM.releaseMatch}>
                           <Popconfirm
@@ -380,7 +462,12 @@ export default function PendingArrangementsPage() {
                             cancelText="取消"
                             onConfirm={() => releaseMutation.mutate(record.id)}
                           >
-                            <Button type="link" size="small" danger loading={releaseMutation.isPending}>
+                            <Button
+                              type="link"
+                              size="small"
+                              danger
+                              loading={releaseMutation.isPending}
+                            >
                               解除匹配
                             </Button>
                           </Popconfirm>
@@ -410,10 +497,13 @@ export default function PendingArrangementsPage() {
           }
         }}
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <Typography.Text>
-            {declareTarget?.sourceDescription ?? '-'} ·{' '}
-            {formatMoney(declareTarget?.amount ?? null, declareTarget?.currency ?? null)}
+            {declareTarget?.sourceDescription ?? "-"} ·{" "}
+            {formatMoney(
+              declareTarget?.amount ?? null,
+              declareTarget?.currency ?? null,
+            )}
           </Typography.Text>
           <Typography.Text type="secondary">
             声明只登记办理事实与声明人、时间；凭证信息以银行流水为准，无需手输凭证号。
@@ -432,7 +522,10 @@ export default function PendingArrangementsPage() {
         onCancel={closeMatchDialog}
         onOk={() => {
           if (matchTarget) {
-            manualMatchMutation.mutate({ arrangementId: matchTarget.id, statementIds: selectedStatementIds });
+            manualMatchMutation.mutate({
+              arrangementId: matchTarget.id,
+              statementIds: selectedStatementIds,
+            });
           }
         }}
         footer={(_, { OkBtn, CancelBtn }) => (
@@ -454,11 +547,15 @@ export default function PendingArrangementsPage() {
           </Space>
         )}
       >
-        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+        <Space direction="vertical" size={12} style={{ width: "100%" }}>
           <Typography.Text>
-            {matchTarget?.sourceDescription ?? '-'} · {matchTarget?.fundDirectionLabel ?? '-'} ·{' '}
-            {formatMoney(matchTarget?.amount ?? null, matchTarget?.currency ?? null)} · 对方账户{' '}
-            {matchTarget?.counterpartyAccount ?? '-'}
+            {matchTarget?.sourceDescription ?? "-"} ·{" "}
+            {matchTarget?.fundDirectionLabel ?? "-"} ·{" "}
+            {formatMoney(
+              matchTarget?.amount ?? null,
+              matchTarget?.currency ?? null,
+            )}{" "}
+            · 对方账户 {matchTarget?.counterpartyAccount ?? "-"}
           </Typography.Text>
           <Typography.Text type="secondary">
             净额＝同方向流水合计－反方向流水合计，须等于安排金额；流水按原金额全额计入
@@ -481,38 +578,43 @@ export default function PendingArrangementsPage() {
             size="small"
             loading={candidatesQuery.isLoading}
             dataSource={candidatesQuery.data?.items ?? []}
-            locale={{ emptyText: <Empty description="没有同对方账号、同基准日期的可用流水" /> }}
+            locale={{
+              emptyText: (
+                <Empty description="没有同对方账号、同基准日期的可用流水" />
+              ),
+            }}
             pagination={false}
             rowSelection={{
               selectedRowKeys: selectedStatementIds,
               onChange: (keys) => setSelectedStatementIds(keys as number[]),
             }}
             columns={[
-              { title: '流水号', dataIndex: 'bankRef', width: 160 },
+              { title: "流水号", dataIndex: "bankRef", width: 160 },
               {
-                title: '交易日期',
-                dataIndex: 'occurredAt',
+                title: "交易日期",
+                dataIndex: "occurredAt",
                 width: 170,
                 render: (value: string) => formatDate(value),
               },
               {
-                title: '方向',
-                dataIndex: 'fundDirectionLabel',
+                title: "方向",
+                dataIndex: "fundDirectionLabel",
                 width: 170,
-                render: (value: string | null) => value ?? '-',
+                render: (value: string | null) => value ?? "-",
               },
               {
-                title: '金额',
-                dataIndex: 'amount',
+                title: "金额",
+                dataIndex: "amount",
                 width: 130,
-                align: 'right',
-                render: (value: number | null, record) => formatMoney(value, record.currency),
+                align: "right",
+                render: (value: number | null, record) =>
+                  formatMoney(value, record.currency),
               },
               {
-                title: '对方户名',
-                dataIndex: 'counterpartyName',
+                title: "对方户名",
+                dataIndex: "counterpartyName",
                 ellipsis: true,
-                render: (value: string | null) => value ?? '-',
+                render: (value: string | null) => value ?? "-",
               },
             ]}
           />

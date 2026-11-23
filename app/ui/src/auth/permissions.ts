@@ -45,11 +45,10 @@ export interface NavRoute {
 }
 
 export const NAV_ROUTES: readonly NavRoute[] = [
-  { path: '/', name: '首页', permission: null },
+  // 统一待办入口：审批、资金办理与资金匹配同一页面；无相关权限的账号落在空态说明
+  { path: '/', name: '待办', permission: null },
   { path: '/reimbursement/direct-filings', name: '直报填报', permission: PERM.fileDirect },
   { path: '/reimbursement/advance-filings', name: '备用金填报', permission: PERM.fileAdvance },
-  // 任务驱动审批工作台：统一备用金审批与报销审批，持有任一审批权限即可进入
-  { path: '/workflow/tasks', name: '审批工作台', permission: [PERM.approveAdvance, PERM.approveFiling] },
   { path: '/authorder/advance-applications', name: '备用金申请', permission: PERM.applyAdvance },
   { path: '/authorder/advance-settlements', name: '备用金结清', permission: PERM.settleAdvance },
   { path: '/fundexecution/arrangements', name: '资金办理', permission: PERM.handleArrangement },

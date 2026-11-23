@@ -1,7 +1,7 @@
 import {
   AccountBookOutlined,
-  AuditOutlined,
   BankOutlined,
+  CarryOutOutlined,
   CloudUploadOutlined,
   FileTextOutlined,
   LogoutOutlined,
@@ -9,7 +9,7 @@ import {
   SolutionOutlined,
   TeamOutlined,
   UserOutlined,
-} from '@ant-design/icons';
+} from "@ant-design/icons";
 import { ProLayout } from '@ant-design/pro-components';
 import { Button, Dropdown, Result, Space, Spin } from 'antd';
 import type { ReactNode } from 'react';
@@ -19,15 +19,15 @@ import { NAV_ROUTES, type Permission } from '../auth/permissions';
 
 // 菜单图标按路由声明：侧栏折叠时只显示图标，缺图标会退化成名称首字
 const MENU_ICONS: Record<string, ReactNode> = {
-  '/reimbursement/direct-filings': <FileTextOutlined />,
-  '/workflow/tasks': <AuditOutlined />,
-  '/authorder/advance-applications': <AccountBookOutlined />,
-  '/fundexecution/arrangements': <BankOutlined />,
-  '/fundexecution/statement-import': <CloudUploadOutlined />,
-  '/organization/employees': <TeamOutlined />,
-  '/organization/duties': <SolutionOutlined />,
-  '/accessctl/roles': <SafetyCertificateOutlined />,
-  '/accessctl/accounts': <UserOutlined />,
+  "/": <CarryOutOutlined />,
+  "/reimbursement/direct-filings": <FileTextOutlined />,
+  "/authorder/advance-applications": <AccountBookOutlined />,
+  "/fundexecution/arrangements": <BankOutlined />,
+  "/fundexecution/statement-import": <CloudUploadOutlined />,
+  "/organization/employees": <TeamOutlined />,
+  "/organization/duties": <SolutionOutlined />,
+  "/accessctl/roles": <SafetyCertificateOutlined />,
+  "/accessctl/accounts": <UserOutlined />,
 };
 
 // 主布局：登录守卫 → 待首改分流 → 权限闸门。

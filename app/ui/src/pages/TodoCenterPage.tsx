@@ -1,0 +1,450 @@
+import { PageContainer } from '@ant-design/pro-components';
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  Empty,
+  Form,
+  Input,
+  Modal,
+  Popconfirm,
+  Segmented,
+  Space,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState, type ReactNode } from 'react';
+import { useNavigate } from 'react-router-dom';
+import {
+  fundConfirmationApi,
+  pendingArrangementsApi,
+  type PendingArrangementItem,
+  type PendingMatchArrangementItem,
+} from '../api/fundexecution';
+import {
+  decideApprovalTask,
+  fetchApprovalTasks,
+  type ApprovalKind,
+  type ApprovalTask,
+  type TaskAction,
+} from '../api/workflow';
+import { useAuth } from '../auth/AuthContext';
+import { PERM } from '../auth/permissions';
+import { errorText, formatDate, formatElapsed, formatMoney } from '../utils/format';
+
+type Category = 'approval' | 'arrangement' | 'match';
+
+const CATEGORY_LABEL: Record<Category, string> = {
+  approval: '审批',
+  arrangement: '资金办理',
+  match: '资金匹配',
+};
+
+const SUBJECT: Record<ApprovalKind, string> = {
+  advance: '备用金申请审批',
+  reimbursement: '报销审批',
+};
+
+// 破坏性/跨主体后果放在动作旁（UI 纪律 §2.4）：批准与驳回的业务影响按流程类型呈现
+const CONSEQUENCE: Record<ApprovalKind, Record<string, string>> = {
+  advance: {
+    approve: '批准按原申请金额全额通过，申请随即生效并形成放款安排，转入出纳待办理',
+    reject: '驳回释放本轮预算占用，申请退回可修订后重新提交',
+  },
+  reimbursement: {
+    approve: '整单批准后报销单即认账：冲减往来、消耗预算，差额方向形成补付安排',
+    reject: '驳回后报销单回草稿，明细与征召占用保留，可修改后重提新轮次',
+  },
+};
+
+const OK_TEXT: Record<ApprovalKind, Record<string, string>> = {
+  advance: { approve: '全额批准', reject: '驳回' },
+  reimbursement: { approve: '批准并认账', reject: '驳回' },
+};
+
+// 统一待办条目：三类待办同一入口，卡片按办理类型表达不同的关键信息（审批看事由与金额，
+// 资金办理看收款账户与金额，资金匹配看流水口径与声明人），动作区各自承载该类型的办理动作。
+type TodoEntry =
+  | { key: string; category: 'approval'; since: string | null; record: ApprovalTask }
+  | { key: string; category: 'arrangement'; since: string | null; record: PendingArrangementItem }
+  | { key: string; category: 'match'; since: string | null; record: PendingMatchArrangementItem };
+
+// 排序：跨类型唯一可比的维度是等待时长，等待最久的排最前；无时间的条目排末尾。
+function sortByWaiting(entries: TodoEntry[]): TodoEntry[] {
+  return [...entries].sort((a, b) => {
+    if (!a.since) {
+      return 1;
+    }
+    if (!b.since) {
+      return -1;
+    }
+    return a.since.localeCompare(b.since);
+  });
+}
+
+// 卡片骨架固定：类型标签 + 主体 + 关键字段 + 时间与停留 + 动作；差异只在字段与动作内容。
+function TodoCard(props: {
+  subject: string;
+  subjectColor: string;
+  badge: string;
+  title: string;
+  meta: { label: string; value: ReactNode }[];
+  sinceLabel: string;
+  since: string | null;
+  actions: ReactNode;
+  extra?: ReactNode;
+}) {
+  return (
+    <Card size="small" styles={{ body: { padding: '14px 16px' } }}>
+      <Space direction="vertical" size={6} style={{ width: '100%' }}>
+        <Space size={8} wrap>
+          <Tag color={props.subjectColor} style={{ marginInlineEnd: 0 }}>
+            {props.subject}
+          </Tag>
+          <Tag color="gold" bordered={false} style={{ marginInlineEnd: 0 }}>
+            {props.badge}
+          </Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            已等待 {formatElapsed(props.since)}
+          </Typography.Text>
+        </Space>
+        <Typography.Text strong ellipsis style={{ width: '100%' }} title={props.title}>
+          {props.title}
+        </Typography.Text>
+        <Space size={24} wrap>
+          {props.meta.map((item) => (
+            <Typography.Text key={item.label} type="secondary" style={{ fontSize: 13 }}>
+              {item.label}：{item.value}
+            </Typography.Text>
+          ))}
+        </Space>
+        <Space size={12} wrap style={{ justifyContent: 'space-between', width: '100%' }}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {props.sinceLabel} {formatDate(props.since)}
+          </Typography.Text>
+          <Space size={8} wrap>
+            {props.actions}
+          </Space>
+        </Space>
+        {props.extra}
+      </Space>
+    </Card>
+  );
+}
+
+// 统一待办入口：本人名下在办的审批任务（流程任务表归属）、出纳待办理与待匹配安排。
+// 三类待办分开加载、分开报错——某一类失败不影响其余待办可见，避免统一入口整页变空；
+// 审批动作由任务类型声明（actions），办理仍受各端点业务权限门禁（REV-ORG-08：职责指定不赋权）。
+export default function TodoCenterPage() {
+  const { can } = useAuth();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const advanceEnabled = can(PERM.approveAdvance);
+  const filingEnabled = can(PERM.approveFiling);
+  const approvalEnabled = advanceEnabled || filingEnabled;
+  const fundEnabled = can(PERM.handleArrangement);
+
+  const [filter, setFilter] = useState<'all' | Category>('all');
+  const [decision, setDecision] = useState<{ action: TaskAction; record: ApprovalTask } | null>(null);
+  const [matchError, setMatchError] = useState<{ id: number; text: string } | null>(null);
+  const [form] = Form.useForm<{ comment: string }>();
+
+  const approvalsQuery = useQuery({
+    queryKey: ['todo', 'approvals', advanceEnabled, filingEnabled],
+    queryFn: () => fetchApprovalTasks({ advance: advanceEnabled, reimbursement: filingEnabled }),
+    enabled: approvalEnabled,
+  });
+  const pendingQuery = useQuery({
+    queryKey: ['todo', 'arrangements'],
+    queryFn: () => pendingArrangementsApi.list(),
+    enabled: fundEnabled,
+  });
+  const matchQuery = useQuery({
+    queryKey: ['todo', 'matches'],
+    queryFn: () => fundConfirmationApi.pendingMatch(),
+    enabled: fundEnabled,
+  });
+
+  const refreshTodo = async () => {
+    await queryClient.invalidateQueries({ queryKey: ['todo'] });
+  };
+
+  const decideMutation = useMutation({
+    mutationFn: ({ record, action, comment }: { record: ApprovalTask; action: string; comment: string }) =>
+      decideApprovalTask(record.kind, record.id, action, comment),
+    onSuccess: async (_data, vars) => {
+      setDecision(null);
+      form.resetFields();
+      // 批准会形成放款/补付安排，出纳待办随之出现，故整组刷新而不只刷审批
+      await refreshTodo();
+      message.success(vars.action === 'approve' ? `已批准${SUBJECT[vars.record.kind]}` : `已驳回${SUBJECT[vars.record.kind]}`);
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  const declareMutation = useMutation({
+    mutationFn: (id: number) => fundConfirmationApi.declare(id),
+    onSuccess: async () => {
+      message.success('已登记办理声明，该安排转入资金匹配待办');
+      await refreshTodo();
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  const autoMatchMutation = useMutation({
+    mutationFn: (id: number) => fundConfirmationApi.autoMatch(id),
+    onSuccess: async (match) => {
+      setMatchError(null);
+      message.success(`自动匹配成立，净额 ${formatMoney(match.netAmount, match.currency)}`);
+      await refreshTodo();
+    },
+    onError: (error, id) => setMatchError({ id, text: `${errorText(error)}；请到资金办理页人工选择流水` }),
+  });
+
+  const openDecision = (action: TaskAction, record: ApprovalTask) => {
+    form.resetFields();
+    setDecision({ action, record });
+  };
+
+  const submitDecision = async () => {
+    if (!decision) {
+      return;
+    }
+    const values = await form.validateFields();
+    decideMutation.mutate({ record: decision.record, action: decision.action.action, comment: values.comment.trim() });
+  };
+
+  const entries: TodoEntry[] = [
+    ...(approvalsQuery.data ?? []).map(
+      (record): TodoEntry => ({ key: record.key, category: 'approval', since: record.submittedAt, record }),
+    ),
+    ...(pendingQuery.data?.items ?? []).map(
+      (record): TodoEntry => ({ key: `arrangement:${record.id}`, category: 'arrangement', since: record.matchingDate, record }),
+    ),
+    ...(matchQuery.data?.items ?? []).map(
+      (record): TodoEntry => ({ key: `match:${record.id}`, category: 'match', since: record.declaredAt, record }),
+    ),
+  ];
+  const sorted = sortByWaiting(entries);
+  const visible = filter === 'all' ? sorted : sorted.filter((entry) => entry.category === filter);
+  const countOf = (category: Category) => entries.filter((entry) => entry.category === category).length;
+
+  const failures: { label: string; error: unknown; retry: () => void }[] = [];
+  if (approvalsQuery.isError) {
+    failures.push({ label: '审批待办', error: approvalsQuery.error, retry: () => void approvalsQuery.refetch() });
+  }
+  if (fundEnabled && pendingQuery.isError) {
+    failures.push({ label: '待办理安排', error: pendingQuery.error, retry: () => void pendingQuery.refetch() });
+  }
+  if (fundEnabled && matchQuery.isError) {
+    failures.push({ label: '待匹配安排', error: matchQuery.error, retry: () => void matchQuery.refetch() });
+  }
+
+  const loading =
+    (approvalEnabled && approvalsQuery.isLoading) || (fundEnabled && (pendingQuery.isLoading || matchQuery.isLoading));
+  const filterOptions = [
+    { label: `全部 ${entries.length}`, value: 'all' },
+    ...(['approval', 'arrangement', 'match'] as Category[])
+      .filter((category) => countOf(category) > 0)
+      .map((category) => ({ label: `${CATEGORY_LABEL[category]} ${countOf(category)}`, value: category })),
+  ];
+
+  const renderEntry = (entry: TodoEntry) => {
+    if (entry.category === 'approval') {
+      const record = entry.record;
+      return (
+        <TodoCard
+          key={entry.key}
+          subject={SUBJECT[record.kind]}
+          subjectColor={record.kind === 'advance' ? 'geekblue' : 'purple'}
+          badge="待我审批"
+          title={record.purpose ?? '未填写公务事由'}
+          meta={[
+            { label: '申请人', value: `${record.applicantName ?? '-'}（${record.applicantId}）` },
+            { label: '费用归属', value: record.costCenterName ?? '-' },
+            { label: '金额', value: formatMoney(record.amount, record.currency) },
+            ...(record.roundNo && record.roundNo > 1 ? [{ label: '轮次', value: `第 ${record.roundNo} 轮` }] : []),
+          ]}
+          sinceLabel="提交于"
+          since={record.submittedAt}
+          actions={record.actions.map((action) => (
+            <Button
+              key={action.action}
+              size="small"
+              type={action.action === 'approve' ? 'primary' : 'default'}
+              danger={action.action === 'reject'}
+              onClick={() => openDecision(action, record)}
+            >
+              {action.label}
+            </Button>
+          ))}
+        />
+      );
+    }
+    if (entry.category === 'arrangement') {
+      const record = entry.record;
+      return (
+        <TodoCard
+          key={entry.key}
+          subject={record.sourceTypeLabel ?? '资金安排'}
+          subjectColor="blue"
+          badge="待我办理"
+          title={record.sourceDescription ?? '资金安排'}
+          meta={[
+            { label: '收款账户', value: record.counterpartyAccount ?? '-' },
+            { label: '金额', value: formatMoney(record.amount, record.currency) },
+            { label: '方向', value: record.fundDirectionLabel ?? '-' },
+          ]}
+          sinceLabel="安排形成于"
+          since={record.matchingDate}
+          actions={[
+            <Popconfirm
+              key="declare"
+              title="确认已完成网银办理？"
+              description="登记后该安排转入资金匹配待办，等待流水确认"
+              okText="确认已办理"
+              cancelText="取消"
+              onConfirm={() => declareMutation.mutate(record.id)}
+            >
+              <Button
+                size="small"
+                type="primary"
+                loading={declareMutation.isPending && declareMutation.variables === record.id}
+              >
+                登记已办理
+              </Button>
+            </Popconfirm>,
+            <Button key="detail" size="small" onClick={() => navigate('/fundexecution/arrangements?tab=pending')}>
+              查看明细
+            </Button>,
+          ]}
+        />
+      );
+    }
+    const record = entry.record;
+    return (
+      <TodoCard
+        key={entry.key}
+        subject={record.sourceTypeLabel ?? '资金安排'}
+        subjectColor="cyan"
+        badge="待我匹配"
+        title={record.sourceDescription ?? '资金安排'}
+        meta={[
+          { label: '对方账号', value: record.counterpartyAccount ?? '-' },
+          { label: '金额', value: formatMoney(record.amount, record.currency) },
+          { label: '声明人', value: record.declaredBy ?? '-' },
+        ]}
+        sinceLabel="声明于"
+        since={record.declaredAt}
+        actions={[
+          <Button
+            key="auto"
+            size="small"
+            type="primary"
+            loading={autoMatchMutation.isPending && autoMatchMutation.variables === record.id}
+            onClick={() => autoMatchMutation.mutate(record.id)}
+          >
+            自动匹配
+          </Button>,
+          <Button key="manual" size="small" onClick={() => navigate('/fundexecution/arrangements?tab=pending-match')}>
+            人工匹配
+          </Button>,
+        ]}
+        extra={
+          matchError && matchError.id === record.id ? (
+            <Alert type="warning" showIcon message={matchError.text} style={{ marginTop: 4 }} />
+          ) : undefined
+        }
+      />
+    );
+  };
+
+  return (
+    <PageContainer
+      header={{
+        title: '待办',
+        subTitle: '需要我处理的事项：审批、资金办理与资金匹配；按等待时长倒序，等待最久的最先处理',
+      }}
+    >
+      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+        {!approvalEnabled && !fundEnabled && (
+          <Card size="small">
+            <Empty description="当前账号没有审批或资金办理权限，不会产生待办" />
+          </Card>
+        )}
+        {failures.map((failure) => (
+          <Alert
+            key={failure.label}
+            type="error"
+            showIcon
+            message={`${failure.label}加载失败：${errorText(failure.error)}`}
+            action={
+              <Button size="small" onClick={failure.retry}>
+                重试
+              </Button>
+            }
+          />
+        ))}
+        {entries.length > 0 && (
+          <Segmented value={filter} onChange={(value) => setFilter(value as 'all' | Category)} options={filterOptions} />
+        )}
+        {loading && entries.length === 0 && <Card size="small" loading />}
+        {!loading && entries.length === 0 && failures.length === 0 && (approvalEnabled || fundEnabled) && (
+          <Card size="small">
+            <Empty description="当前没有需要我处理的待办" />
+          </Card>
+        )}
+        {visible.map((entry) => renderEntry(entry))}
+      </Space>
+
+      <Modal
+        title={decision ? `${decision.action.label}${SUBJECT[decision.record.kind]}` : ''}
+        open={decision !== null}
+        okText={decision ? OK_TEXT[decision.record.kind][decision.action.action] ?? decision.action.label : ''}
+        okButtonProps={{ danger: decision?.action.action === 'reject' }}
+        confirmLoading={decideMutation.isPending}
+        destroyOnHidden
+        onOk={submitDecision}
+        onCancel={() => {
+          setDecision(null);
+          form.resetFields();
+        }}
+      >
+        {decision && (
+          <Space direction="vertical" size={16} style={{ width: '100%' }}>
+            <Descriptions column={1} size="small" bordered>
+              <Descriptions.Item label="申请人">
+                {decision.record.applicantName ?? '-'}（{decision.record.applicantId}）
+              </Descriptions.Item>
+              <Descriptions.Item label="公务事由">{decision.record.purpose ?? '-'}</Descriptions.Item>
+              <Descriptions.Item label="费用归属">{decision.record.costCenterName ?? '-'}</Descriptions.Item>
+              <Descriptions.Item label="金额">
+                {formatMoney(decision.record.amount, decision.record.currency)}
+              </Descriptions.Item>
+              {decision.record.roundNo && (
+                <Descriptions.Item label="提交轮次">第 {decision.record.roundNo} 轮</Descriptions.Item>
+              )}
+            </Descriptions>
+            <Alert
+              type={decision.action.action === 'approve' ? 'success' : 'warning'}
+              showIcon
+              message={CONSEQUENCE[decision.record.kind][decision.action.action]}
+            />
+            <Form form={form} layout="vertical" preserve={false}>
+              <Form.Item
+                name="comment"
+                label="审批意见"
+                rules={[{ required: decision.action.commentRequired, whitespace: true, message: '请填写审批意见' }]}
+              >
+                <Input.TextArea autoFocus rows={3} maxLength={200} showCount />
+              </Form.Item>
+            </Form>
+          </Space>
+        )}
+      </Modal>
+    </PageContainer>
+  );
+}

@@ -45,8 +45,8 @@ public class AdvanceApprovalController {
 
     public record PendingApprovalDto(Long id, String applicantId, String applicantName,
             String purpose, String costCenter, String costCenterName,
-            BigDecimal amount, String currency, String dutyCode, String dutyLabel,
-            Date submittedAt, String outcome, Long taskId, List<TaskAction> actions) {
+            BigDecimal amount, String currency, Integer roundNo, String dutyCode, String dutyLabel,
+                    Date submittedAt, String outcome, Long taskId, List<TaskAction> actions) {
     }
 
     @Autowired
@@ -134,19 +134,29 @@ public class AdvanceApprovalController {
         AdvanceApplicationForm form = approval.getForm();
         ApplicationProposal proposal = form == null ? null : form.getApplication().getCurrentProposal();
         ExpenseApplication application = form == null ? null : form.getApplication();
+        // 待办卡片取流程实例的提交时快照（workflow-integration §1）：驳回修订后 currentProposal 已换成
+        // 新草稿，回查单据会显示下一轮内容；快照缺失的早期实例才回退到方案与形式。
+        String purpose = approval.getPurpose() != null ? approval.getPurpose()
+                : proposal == null ? null : proposal.getPurpose();
+        String currency = approval.getCurrency() != null ? approval.getCurrency()
+                : form == null || form.getAmount() == null ? null : form.getAmount().getCurrency();
+        Integer roundNo = approval.getRoundNo() != null ? approval.getRoundNo()
+                : proposal == null ? null : proposal.getSequenceNo();
+        Date submittedAt = approval.getSubmittedAt() != null ? approval.getSubmittedAt() : approval.getStartDate();
         return new PendingApprovalDto(
                 approval.getId(),
                 approval.getApplicantId(),
                 applicantNameOf(application),
-                proposal == null ? null : proposal.getPurpose(),
-                approval.getCostCenter(),
+                purpose,
+                        approval.getCostCenter(),
                 proposal == null ? null : proposal.getCostCenterName(),
                 approval.getAmount(),
-                form == null || form.getAmount() == null ? null : form.getAmount().getCurrency(),
+                currency,
+                        roundNo,
                 approval.getDutyCode() == null ? null : approval.getDutyCode().name(),
                 dutyLabelOf(approval.getDutyCode()),
-                approval.getStartDate(),
-                approval.getOutcome(),
+                submittedAt,
+                        approval.getOutcome(),
                 task == null ? null : task.getId(),
                 TaskAction.APPROVAL);
     }

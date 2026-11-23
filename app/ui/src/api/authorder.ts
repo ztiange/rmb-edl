@@ -74,6 +74,8 @@ export interface PendingApprovalItem {
   costCenterName: string | null;
   amount: number;
   currency: string | null;
+  // 提交轮次与提交时间取流程实例的提交时快照（workflow-integration §1）
+  roundNo: number | null;
   dutyCode: string;
   dutyLabel: string;
   submittedAt: string | null;

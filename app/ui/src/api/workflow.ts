@@ -40,7 +40,7 @@ function fromAdvance(item: PendingApprovalItem): ApprovalTask {
     costCenterName: item.costCenterName,
     amount: item.amount,
     currency: item.currency,
-    roundNo: null,
+    roundNo: item.roundNo,
     dutyLabel: item.dutyLabel,
     submittedAt: item.submittedAt,
     actions: item.actions,
