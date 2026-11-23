@@ -48,12 +48,15 @@ cd domain
 1. 环境变量 `COMPILER` 指定的路径；
 2. 工程内的 `tools/edl-compiler.jar`——把 jar 放进这里可以锁定版本，适合 CI 或独立分发；
 3. 上层目录的 `lang-edl/cli/target/edl-compiler.jar`（本工程还在编译器仓库里时用本地最新构建）；
-4. 与本地运行时模型同源的 `~/Projects/lang-edl-v5/lang-edl/cli/target/edl-compiler.jar`；
+4. 与依赖运行时同源的 `~/Projects/lang-edl-v5/lang-edl/cli/target/edl-compiler.jar`；
 5. 已安装的 EDL VS Code 扩展里的 `/resources/edl-compiler.jar`（取版本号最大的扩展）。
 
-模型中的 `ProcessActor` 等实体继承运行时 `UserActor` / `Party`，构建脚本会自动查找相邻编译器仓库的
-`edl-runtime` 模型目录；不在默认位置时可用 `EDL_RUNTIME_DIR` 指向 `edl-runtime` 根目录。
-运行时模型与编译器必须同源：扩展内置编译器可能落后于本地运行时（如缺少 `IUpgrader.getSteps`），
+模型中的 `ProcessActor` 等实体继承运行时 `UserActor` / `Party`。这些运行时概念的**模型与实现都由 maven 依赖提供**：
+`edl.common` 与 `edldomain` 把各自的 `.edl` 打进 jar，编译器直接索引 classpath 里的模型即可解析父类型，
+本工程只生成自己的 `rmb/**`。`build.sh` 会断言生成目录与 `rmb` jar 中都不含 `edu/fudan/langlab` 类，
+避免运行时实现被重复生成、与依赖 jar 形成两份同名类。
+
+编译器必须与依赖的运行时版本同源：扩展内置编译器可能落后（如缺少 `IUpgrader.getSteps`），
 所以第 4 项优先于扩展。
 
 生成的 Java 源码位于 `domain/target/edl-gen/`，EDL 模型单元测试与验收测试源码位于 `domain/target/test-edl-gen/`。

@@ -242,7 +242,7 @@
   - 补付方向（V2）的页面级走查未执行：备用金填报路径已联通，条件已具备；领域验收（UC-01-03 V2）与 `FundConfirmationControllerTest` 已覆盖认账形成补付安排与匹配登记结清，页面走查列入步骤 13 遗留清单。
   - 结清页在约 1440 宽视口下需表内横向滚动（`scroll={{ x: 'max-content' }}`，操作列固定右侧），与其余列表页一并留待步骤 13 统一检查。
   - 走查工具：新增开发免密快捷登录（`/api/auth/dev/*`，仅 `!prod` 且 `app.dev.quick-login` 开启，口令规则与首次改密不变），走查不再需要手动输入口令；正式环境不受影响。
-  - domain 构建与 lang-edl 迁移的衔接：lang-edl 工作区正在把实体 `signal` 声明迁移为 `event`（2026-11-21 22:26 起的本地编译器构建不再接受 `signal`，运行时模型已随迁改写），本工程模型尚未迁移。过渡期复跑 domain 的方法：`git archive HEAD` 把 lang-edl-v5 迁移前提交导出到临时目录构建 cli（`mvn package -DskipTests`），再以 `COMPILER=<该 jar> EDL_RUNTIME_DIR=<临时目录>/edl-runtime` 运行 `domain/build.sh`，2026-11-22 以此复跑 147 项全通过。lang-edl 迁移提交后统一迁移本工程实体事件声明并切回默认编译器。
+  - domain 构建与 lang-edl 迁移的衔接：lang-edl 工作区正在把实体 `signal` 声明迁移为 `event`（2026-11-21 22:26 起的本地编译器构建不再接受 `signal`，运行时模型已随迁改写），本工程模型尚未迁移。过渡期复跑 domain 的方法：`git archive HEAD` 把 lang-edl-v5 迁移前提交导出到临时目录构建 cli（`mvn package -DskipTests`），再以 `COMPILER=<该 jar> EDL_RUNTIME_DIR=<临时目录>/edl-runtime` 运行 `domain/build.sh`，2026-11-22 以此复跑 147 项全通过。lang-edl 迁移提交后统一迁移本工程实体事件声明并切回默认编译器。（2026-11-23 勘误：`domain/build.sh` 已改为直接索引依赖 jar 内嵌的运行时模型，不再接受 `EDL_RUNTIME_DIR`，本工程只生成 `rmb/**`；上述过渡方法仅适用于当时的构建脚本。）
 
 ### 步骤 13：完整流程 UI 回归
 

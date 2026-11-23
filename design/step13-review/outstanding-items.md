@@ -34,8 +34,8 @@
 
 | 编号 | 事项 | 现状 | 处理 |
 |---|---|---|---|
-| E-1 | lang-edl `signal`→`event` 迁移未做 | 7 个模型文件（organization、expenseaccount、fundexecution、evidence、authorder、accessctl、reimbursement）仍用 `signal`；上游默认编译器已不接受 | 上游迁移提交后统一迁移本工程实体事件声明并切回默认编译器（步骤 12 遗留④） |
-| E-2 | `domain/tools` 固定工具链去留 | 本地放置 `edl-compiler.jar` 与 `edl-runtime`（同源 lang-edl-v5 d92cf0f）以复现构建 | E-1 完成后移除并按默认查找顺序构建 |
+| E-1 | lang-edl `signal`→`event` 迁移未做 | 2026-11-23 核对：7 个模型文件已无 `signal` 声明，按默认查找顺序的编译器构建 domain 151 项全通过 | 迁移已完成，待确认后核销 |
+| E-2 | `domain/tools` 固定工具链去留 | 运行时模型与实现已改由 maven 依赖 jar（`edl.common` / `edldomain`）提供（2026-11-23），`tools/` 只需 `edl-compiler.jar`；编译器仍为 `1.0.0-SNAPSHOT`，无版本锚点 | 锚定编译器版本（jar + 来源 commit / sha256）后按默认查找顺序构建 |
 
 ## 5. 已核销（备查）
 
