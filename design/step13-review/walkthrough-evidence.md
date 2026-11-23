@@ -17,9 +17,9 @@
 | 日志 | `app/data/walkthrough/logs/case1.jsonl`（14 step-ok）、`case2.jsonl`（24 step-ok；仅登录前 `/api/auth/me` 两条 401 属预期） |
 | 账号 | E1001 张三（报销经办，本 case 的申请人/借款员工）、E1002 李四（费用审批人 + 出纳） |
 
-重建数据步骤（非幂等，重跑必须换库）：停 8085 → 归档 `app/data/walk2db.*` → 归档旧截图/日志 → 启动新库 → 跑脚本。本轮归档位置：`app/data/archive/case2-db-consistency/`、`app/data/archive/case2-shots-before-purpose-fix/`。
+重建数据步骤（非幂等，重跑必须换库）：停 8085 → 归档 `app/data/walk2db.*` → 归档旧截图/日志 → 启动新库 → 跑脚本。本轮归档目录已随后续清理于 2026-11-23 移除。
 
-**未触碰** `app/data/demo-db`（M1–M7 历史证据）；本轮无提交。
+**清理说明**：2026-11-23 按用户要求删除前序验证内容——M1–M7 演示产物（`app/data/demo`）、失败轮次归档（`app/data/archive`）、`demo-db`/`devdb` 与旧日志；仅保留最后两轮走查证据（下方截图、脚本、日志）与[两份 slide](deck/s13-direct-reimbursement.pdf)（[直报](deck/s13-direct-reimbursement.pdf)、[备用金多次冲账](deck/s13-advance-multi-settlement.pdf)）。本轮当时无提交。
 
 截图根目录：图 1 `app/data/walkthrough/shots/case1/`，图 2 `app/data/walkthrough/shots/case2/`。下表「证据」列按 `NN-名称.png` 引用。
 
@@ -124,7 +124,7 @@
 
 | 编号 | 现象 | 判定与处理 |
 |---|---|---|
-| O1 | 备用金报销单在审批工作台的列表与批准弹窗中，公务事由/费用归属显示 `-`（旧截图 26/27/32）。 | **真实缺陷，已修复。** 审批快照取 `filing.purpose`/`filing.costCenterName`，而备用金报销单不在单上冗余这两项。`ReimbursementApprovalController.toDto` 现按直报/填报详情的既有做法，回查申请生效方案补齐；重建 jar、换全新库重跑图 2，26/27/32 已显示「步骤13 走查：备用金差旅 1000 / 研发中心-平台组」。旧证据归档于 `app/data/archive/case2-shots-before-purpose-fix/`。 |
+| O1 | 备用金报销单在审批工作台的列表与批准弹窗中，公务事由/费用归属显示 `-`（旧截图 26/27/32）。 | **真实缺陷，已修复。** 审批快照取 `filing.purpose`/`filing.costCenterName`，而备用金报销单不在单上冗余这两项。`ReimbursementApprovalController.toDto` 现按直报/填报详情的既有做法，回查申请生效方案补齐；重建 jar、换全新库重跑图 2，26/27/32 已显示「步骤13 走查：备用金差旅 1000 / 研发中心-平台组」。旧证据归档于 `app/data/archive/case2-shots-before-purpose-fix/`（已随 2026-11-23 清理删除）。 |
 | O2 | 备用金报销单批准后状态为「已结清」，直报为「已认账」→ 补付后「已结清」。 | 符合 V5 分次冲账：备用金报销单认账即本张结清、借款留余额；非缺陷。文档与活动图措辞已可对应。 |
 | O3 | 资金方向标签为「付款（企业→对方）」「收款（对方→企业）」，活动图用「补付」「退款」。 | 语义一致，标签更明确收付双方；不修改。 |
 | O4 | 退款发起/声明入口只在「备用金结清」页，出纳端无发起入口。 | 符合已裁决：退款发起＝借款员工或财务，声明＝借款员工本人，出纳只匹配；M4 出纳端入口本期暂缓。 |

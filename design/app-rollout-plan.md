@@ -147,7 +147,7 @@
   - app：`AdvanceApplicationController`（列表 / 表单前置信息 / 建档 / 详情 / 修改 / 提交 / 修订重提 / 作废，均需 `authorder:applyAdvance`）、`AdvanceApprovalController`（待办 / 详情 / 批准 / 驳回，均需 `authorder:approveAdvance`）、`FundArrangementController`（`GET /api/fundexecution/arrangements/pending`，需 `fundexecution:handleArrangement`）、`DutyConfigurationController`（目录 / 分配，需 `duty:configureDuty`）；`SessionSystemUserService` 改用 `ProcessActor` 身份桥；开发种子补流程职责、额度与预算。
   - ui：备用金申请、审批工作台、待办理安排、流程职责配置四页；菜单与路由守卫共用权限声明；直报列表按申请类别隔离，备用金单据不再出现在直报页。
 - **验收记录**：2026-11-20 实测 `domain/build.sh` 全量 134 项、`app` 52 项（`mvn -o test`）全部通过。本步直接相关：`AdvanceApplicationControllerTest` 7 项（提交→审批→形成待办理安排、驳回释放预算并修订重提、预算或额度超限阻断、财务审批未指定时阻断、材料与收款账户缺失拒绝、本人办理与草稿作废、仅被指定审批人可见可办）、`DutyConfigurationControllerTest` 2 项、`AppPermissionCatalogTest` 5 项、`UC1105ProcessDutyConfigurationAcceptanceTest` 5 项、`DutyConfigurationTest` 5 项、`UC0101AdvanceApplicationAcceptanceTest` 7 项、`UC0101AdvanceFullCycleE2EAcceptanceTest`、`UC1302FundConfirmationAcceptanceTest` 2 项。
-- **遗留**：① 步骤 5 的浏览器走查与 curl 冒烟已补做并留档（2026-11-20）：`app/data/demo/walkthrough-step5.js` 产出 `shots-step5/` 13 张截图，覆盖主路径（E1001 建单 3000 → 提交受理 → E1002 全额批准 → 待办理安排 3000.00）与两条失败路径（5 万超单笔上限被拒、E1002 直链越权 403 无权限页）；`app/data/demo/smoke-step5.sh` 与 `smoke-step5.log` 留 API 冒烟证据，HTTP 200/400/403 均符合预期。步骤 4 已有走查记录，不在本项范围；② 办理声明与放款登记归步骤 7，V8 只呈现等待态；③ V6（预算系统不可用）、V11（终止放款）仍待裁决；④ 步骤 4 记录的「app 99 项」与本次实测 52 项口径不一致。**已核对闭合**：99 ＝ 28 ＋ `UpgradeChainConvergenceTest` 57（已随 `c5e61a4` 删除）＋ 旧版 `UpgradeChainIntegrationTest` 14；52 ＝ 28 ＋ 现集成测试 10 ＋ 本步 9（`AdvanceApplicationControllerTest` 7、`DutyConfigurationControllerTest` 2）＋ 步骤 6 的 3 ＋ 权限目录与直报测试各增 1。
+- **遗留**：① 步骤 5 的浏览器走查与 curl 冒烟已补做并留档（2026-11-20）：`app/data/demo/walkthrough-step5.js` 产出 `shots-step5/` 13 张截图，覆盖主路径（E1001 建单 3000 → 提交受理 → E1002 全额批准 → 待办理安排 3000.00）与两条失败路径（5 万超单笔上限被拒、E1002 直链越权 403 无权限页）；`app/data/demo/smoke-step5.sh` 与 `smoke-step5.log` 留 API 冒烟证据，HTTP 200/400/403 均符合预期（该目录已随 2026-11-23 清理删除，结论保留本记录）。步骤 4 已有走查记录，不在本项范围；② 办理声明与放款登记归步骤 7，V8 只呈现等待态；③ V6（预算系统不可用）、V11（终止放款）仍待裁决；④ 步骤 4 记录的「app 99 项」与本次实测 52 项口径不一致。**已核对闭合**：99 ＝ 28 ＋ `UpgradeChainConvergenceTest` 57（已随 `c5e61a4` 删除）＋ 旧版 `UpgradeChainIntegrationTest` 14；52 ＝ 28 ＋ 现集成测试 10 ＋ 本步 9（`AdvanceApplicationControllerTest` 7、`DutyConfigurationControllerTest` 2）＋ 步骤 6 的 3 ＋ 权限目录与直报测试各增 1。
 
 ### 步骤 6：流水批量导入
 
@@ -249,7 +249,7 @@
 - **可见结果**：以 spec 的两条旅程样本在界面上完整走通「账号开通 → 授权 → 授权申请 → 票据 → 报销 → 资金 → 结清」，并补齐应用层自动化测试缺口；另以**一条端到端全链 case** 从头到尾跑通借款到结清（2026-11-22 确认）。
 - **范围**：旅程样本回归、权限矩阵走查（各角色可见与可做）、失败路径抽样；端到端全链 case：建档授权 → 备用金申请 → 审批 → 放款 → 消费/收票 → 报销冲备用金 → 审批认账 → 余额方向分流 → 退款/补付 → 匹配 → 经济结清。前置为步骤 10 的备用金填报路径与已裁决改造（任务驱动审批工作台、删除声明凭证号、UI 溢出与退款声明门禁、退款安排入口）。
 - **活动图先行**：端到端正常路径活动图以 **spec 已确认用例**为依据绘制（不按现有功能反推，避免把实现缺陷固化为正常流程），review 通过后作为 case 与差距清单的蓝图，再与实现对照、差距即待修项；仅正常场景，变体与失败路径仍由自动化验收承担。
-- **测试用库**：全新种子库（空列表、`DEV-INV-0001` 未占用）；`demo-db` 保留为 M1–M7 历史走查证据，不重置（2026-11-22 确认）。
+- **测试用库**：全新种子库（空列表、`DEV-INV-0001` 未占用）。M1–M7 演示产物（`app/data/demo`、`demo-db`、旧轮次归档与日志）已于 2026-11-23 按用户要求清理，仅保留最后两轮走查证据（`app/data/walkthrough`、`walk2db`）与两份 slide。
 - **节奏**：剩余任务（步骤 10 备用金填报路径、已裁决改造、步骤 13/14）**批量一次完成**，不再逐步骤停等人工确认——现行步骤过于局部化，难以保证端到端一致（2026-11-22 用户裁决，取代此前「保留一步一确认」）。domain 回照与自动化测试仍随每次变更执行；统一验收门为「端到端正常路径活动图 review + 全新种子库全链 case 走查」。
 - **不在范围**：新建尚未确认的需求；以单条 happy-path 替代变体/失败路径的自动化验收。
 - **验收**：全链 case 每步可观察结果与 spec 一致；两条旅程样本、权限矩阵与失败抽样通过；遗留 TODO 清单成文。
