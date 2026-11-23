@@ -55,7 +55,7 @@ package  rmb.domain.organization{
             state onjob "在职"
             state resigned "离职"
 
-            signal resign
+            command resign
 
             start() {
                 next state onjob

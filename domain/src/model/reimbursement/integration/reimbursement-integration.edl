@@ -23,7 +23,6 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.expenseaccount.ExpenseApplicationRef
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
-    import rmb.domain.expenseaccount.CurrentAccountTransaction
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
@@ -424,13 +423,7 @@ package rmb.domain.reimbursement.integration {
     // 往来结算不反向依赖费用授权；应用编排按账户保存的费用申请标识回查申请。
     service LoanSettlementService {
         op onAccountBalanced(account : ExpenseCurrentAccount) : void {
-            val application := ref-resolve account.application as ExpenseApplication
-            if (application !== null && application.category == ExpenseApplicationCategory.advance) {
-                val proposal := application.effectiveProposal
-                if (proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed) {
-                    proposal.advanceForm.markEconomicallySettled()
-                }
-            }
+            account.application.markEconomicallySettled()
         }
     }
 
@@ -463,7 +456,7 @@ package rmb.domain.reimbursement.integration {
 
         // 提交受理成功即建立本系统报销审批流程（REV-EXP-47）：审批人按「财务审批」职责解析，
         // 未指定则提交整体回滚，不保留「已提交但无待办」。
-        on submit(companyName : String, companyTaxpayerNo : String, submittedAt : Date) {
+        on submitted(companyName : String, companyTaxpayerNo : String, submittedAt : Date) {
             val rebOrder := ^entity
             if (rebOrder.isSubmitted) {
                 val applicant := ref-resolve rebOrder.applicant as Employee
@@ -472,7 +465,7 @@ package rmb.domain.reimbursement.integration {
             }
         }
 
-        on approve(approvedBy : String, approvedAt : Date) {
+        on approved(approvedBy : String, approvedAt : Date) {
             val rebOrder := ^entity
             val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), rebOrder.sourceApplication.getSource())
             Assert(account !== null, '往来账户不存在，无法认账')
@@ -514,23 +507,19 @@ package rmb.domain.reimbursement.integration {
             }
         }
 
-        // 生成的事件接口要求每个状态机信号都有实现；本监听器只编排 approve，其余置空。
-        on replaceLines() {}
-        on abandon(abandonedBy : String, abandonedAt : Date, reason : String) {}
-        on reject(rejectedBy : String, rejectedAt : Date, reason : String) {}
-        on settle(settledAt : Date) {}
     }
 
     // 账户收付归零时完成备用金经济结清；认账产生的零余额由报销认账编排区分中间张与平账。
     entity-events-listener AccountBalanceEvents for ExpenseCurrentAccount {
         inject loanSettlementService : LoanSettlementService
 
-        on postTransaction(transaction : CurrentAccountTransaction, amount : Money, occurredAt : Date) {
-            if (!(transaction instanceof RecognitionTransaction) && ^entity.balance.amount.signum() == 0) {
+        // 载荷只带交易标识：认账交易产生的零余额由报销认账编排区分中间张与平账。
+        on transactionPosted(transactionId : Long) {
+            val entry := ^entity.entries.findFirst[it.transaction.getId() == transactionId]
+            if (entry !== null && !(entry.transaction instanceof RecognitionTransaction)
+                    && ^entity.balance.amount.signum() == 0) {
                 loanSettlementService.onAccountBalanced(^entity)
             }
         }
-
-        on close(voucherNo : String, closedAt : Date) {}
     }
 }

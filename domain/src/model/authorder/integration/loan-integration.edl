@@ -5,7 +5,6 @@ package rmb.domain.authorder.integration {
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.authorder.AdvanceApplicationForm
-    import rmb.domain.authorder.ApplicationForm
     import rmb.domain.authorder.DirectApplicationForm
     import rmb.domain.authorder.DisbursementTransaction
     import rmb.domain.authorder.DisbursementTransactionDAO
@@ -37,6 +36,10 @@ package rmb.domain.authorder.integration {
     ref-binding ExpenseApplicationRefFromExpenseApplication for ExpenseApplicationRef {
         from ExpenseApplication {
             description : currentProposal.purpose
+
+            command markEconomicallySettled() {
+                ^entity.markAdvanceEconomicallySettled()
+            }
         }
     }
 
@@ -328,12 +331,12 @@ package rmb.domain.authorder.integration {
         }
     }
 
-    // 备用金形式提交即进入审批、批准后形成首次放款安排；状态机触发事件，跨模块事实由编排层落地。
+    // 备用金形式提交即进入审批、批准后形成首次放款安排；跨模块事实由编排层按业务事件落地。
     entity-events-listener AdvanceApplicationFormEvents for AdvanceApplicationForm {
         inject fundService : ExpenseApplicationFundService
         inject approvalService : ExpenseApplicationApprovalService
 
-        on approve(approvedAt : Date) {
+        on approved(approvedAt : Date) {
             val application := ^entity.application
             if (application !== null && ^entity.isAwaitingFund) {
                 fundService.arrangeAdvancePayment(application)
@@ -342,7 +345,7 @@ package rmb.domain.authorder.integration {
 
         // 提交受理成功的同时建立审批流程并确定审批人（UC-01-01 §7、REV-ORG-08）：
         // 同一事务内完成；启动失败则提交整体回滚，不保留「已提交但无待办」。
-        on submitForApproval(submittedAt : Date) {
+        on submittedForApproval(submittedAt : Date) {
             val application := ^entity.application
             if (application !== null && ^entity.isPending) {
                 val applicant := ref-resolve application.applicant
@@ -350,18 +353,13 @@ package rmb.domain.authorder.integration {
                 approvalService.startApproval(^entity, applicant)
             }
         }
-
-        on reject(rejectedAt : Date) {}
-        on markDisbursed(disbursedAt : Date) {}
-        on markEconomicallySettled() {}
-        on abandon(abandonedAt : Date) {}
     }
 
     // 直报形式登记生效时开立零余额往来账户；驳回后修订复用首次开户，不重复开立。
     entity-events-listener DirectApplicationFormEvents for DirectApplicationForm {
         inject accountDAO : ExpenseCurrentAccountDAO
 
-        on activate(activatedAt : Date) {
+        on activated(activatedAt : Date) {
             val application := ^entity.application
             if (application !== null && ^entity.isEffective
                     && accountDAO.findByApplication(application.getId(), typeof(ExpenseApplication).getName()) === null) {
@@ -369,7 +367,5 @@ package rmb.domain.authorder.integration {
                     ExpenseAccountSourceType.direct, activatedAt, 'CNY')
             }
         }
-
-        on abandon(abandonedAt : Date) {}
     }
 }

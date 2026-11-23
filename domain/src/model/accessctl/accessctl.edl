@@ -23,11 +23,11 @@ package rmb.domain.accessctl {
             state inactive "停用"
             state terminated "终止"
 
-            signal changePassword
-            signal resetPassword
-            signal activate
-            signal deactivate
-            signal terminate
+            command changePassword
+            command resetPassword
+            command activate
+            command deactivate
+            command terminate
 
             start() {
                 next state passwordChangeRequired
@@ -85,8 +85,8 @@ package rmb.domain.accessctl {
             state active "启用"
             state disabled "停用"
 
-            signal enable
-            signal disable
+            command enable
+            command disable
 
             start() {
                 next state active
@@ -146,8 +146,8 @@ package rmb.domain.accessctl {
             state active "启用"
             state disabled "停用"
 
-            signal enable
-            signal disable
+            command enable
+            command disable
 
             start() {
                 next state active

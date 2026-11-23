@@ -9,6 +9,8 @@ package rmb.domain.expenseaccount {
     // 图 05 以“费用申请标识：文本”表达该关联键；EDL 用 ref-contract 承载 id、source 与事由快照。
     ref-contract ExpenseApplicationRef {
         description : String
+        // 平账写穿：消费方请求提供方完成备用金经济结清（UC2-T11）。
+        command markEconomicallySettled()
     }
 
     // 账户来源分类：一份费用申请对应一个往来账户。
@@ -46,12 +48,14 @@ package rmb.domain.expenseaccount {
 
         part entries : Entry[*] opposite account
 
+        event transactionPosted(transactionId : Long)
+
         domain-behavior Lifecycle {
             state open "进行中"
             state closed "已关闭"
 
-            signal postTransaction
-            signal close
+            command postTransaction
+            command close
 
             start() {
                 next state open
@@ -68,6 +72,7 @@ package rmb.domain.expenseaccount {
                     createAndAddtoEntries(amount, occurredAt, transaction)
                     balance.amount := balance.amount.add(amount.amount)
                     next state -
+                    emit transactionPosted(transaction.getId())
                 }
 
                 // 关闭是被动动作：不判断余额与关闭时点，前置条件归调用方；已关闭状态未声明 close，再次关闭由状态机默认拒绝。

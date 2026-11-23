@@ -42,6 +42,9 @@ package rmb.domain.authorder {
         required receivingAccount : ReceivingAccount
         disbursedAt : Date
 
+        event submittedForApproval(submittedAt : Date)
+        event approved(approvedAt : Date)
+
         inject quotaPort : QuotaPolicyPort
         inject outstandingPort : OutstandingLoanPort
         inject budgetPort : BudgetPort
@@ -168,12 +171,12 @@ package rmb.domain.authorder {
             state economicallySettled "经济结清"
             state abandoned "已作废"
 
-            signal submitForApproval
-            signal approve
-            signal reject
-            signal markDisbursed
-            signal markEconomicallySettled
-            signal abandon
+            command submitForApproval
+            command approve
+            command reject
+            command markDisbursed
+            command markEconomicallySettled
+            command abandon
 
             start() {
                 next state draft
@@ -183,6 +186,7 @@ package rmb.domain.authorder {
                 input submitForApproval(submittedAt : Date) {
                     Assert(submittedAt !== null, '提交时间不能为空')
                     next state pending
+                    emit submittedForApproval(submittedAt)
                 }
 
                 input abandon(abandonedAt : Date) {
@@ -195,6 +199,7 @@ package rmb.domain.authorder {
                 input approve(approvedAt : Date) {
                     Assert(approvedAt !== null, '批准时间不能为空')
                     next state awaitingFund
+                    emit approved(approvedAt)
                 }
 
                 input reject(rejectedAt : Date) {
@@ -223,6 +228,8 @@ package rmb.domain.authorder {
     // 直报形式：事由、费用归属及收款账户在保存时形成快照，独立承载登记生效与作废状态。
     entity DirectApplicationForm extends ApplicationForm {
         required receivingAccount : ReceivingAccount
+
+        event activated(activatedAt : Date)
 
         override acceptsApplication(application : ExpenseApplication) : Boolean {
             application !== null && application.category == ExpenseApplicationCategory.direct
@@ -270,8 +277,8 @@ package rmb.domain.authorder {
             state effective "已登记生效"
             state abandoned "已作废"
 
-            signal activate
-            signal abandon
+            command activate
+            command abandon
 
             start() {
                 next state draft
@@ -281,6 +288,7 @@ package rmb.domain.authorder {
                 input activate(activatedAt : Date) {
                     Assert(activatedAt !== null, '登记时间不能为空')
                     next state effective
+                    emit activated(activatedAt)
                 }
 
                 input abandon(abandonedAt : Date) {
@@ -361,6 +369,16 @@ package rmb.domain.authorder {
         abandonedBy : String
         abandonedAt : Date
         abandonReason : String
+
+        // UC2-T11：往来账户平账后完成备用金形式经济结清；非备用金或未放款时无动作。
+        op markAdvanceEconomicallySettled() : void {
+            if (this.category == ExpenseApplicationCategory.advance) {
+                val proposal := this.effectiveProposal
+                if (proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed) {
+                    proposal.advanceForm.markEconomicallySettled()
+                }
+            }
+        }
 
         // 方案生效是两种形式共享的单据级事实；状态迁移仍由具体形式判断。
         op markEffective(proposal : ApplicationProposal, effectiveAt : Date) : void {

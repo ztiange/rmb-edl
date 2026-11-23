@@ -66,9 +66,9 @@ package rmb.domain.evidence {
             state rejected "被拒"
             state admitted "已准入"
 
-            signal replaceFace
-            signal admit
-            signal reject
+            command replaceFace
+            command admit
+            command reject
 
             start() {
                 next state received

@@ -57,9 +57,9 @@ package rmb.domain.fundexecution {
             state declared "已办理"
             state matched "已匹配"
 
-            signal declare
-            signal markMatched
-            signal restoreMatching
+            command declare
+            command markMatched
+            command restoreMatching
 
             start() {
                 next state pending
@@ -136,7 +136,7 @@ package rmb.domain.fundexecution {
             state active "有效"
             state released "已解除"
 
-            signal release
+            command release
 
             start() {
                 next state active
