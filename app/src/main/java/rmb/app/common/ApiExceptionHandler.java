@@ -9,6 +9,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.servlet.resource.NoResourceFoundException;
 
 import com.uniquesoft.gwt.shared.validation.ValidationException;
 import com.uniquesoft.gwt.shared.validation.ValidationErrorItem;
@@ -37,6 +38,12 @@ public class ApiExceptionHandler {
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, String>> onBadBody(HttpMessageNotReadableException e) {
         return ResponseEntity.badRequest().body(Map.of("code", "BAD_REQUEST", "message", "请求体缺失或格式错误"));
+    }
+
+    // 未命中的 /api 路径由静态资源处理器抛 NoResourceFoundException：这是路由不存在而非服务器错误
+    @ExceptionHandler(NoResourceFoundException.class)
+    public ResponseEntity<Map<String, String>> onNotFound(NoResourceFoundException e) {
+        return ResponseEntity.status(404).body(Map.of("code", "NOT_FOUND", "message", "接口不存在"));
     }
 
     @ExceptionHandler(Exception.class)

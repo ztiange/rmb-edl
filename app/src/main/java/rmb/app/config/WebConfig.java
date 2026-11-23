@@ -21,10 +21,10 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addInterceptors(InterceptorRegistry registry) {
-        // 登录端点公开；其余 /api 一律过门禁
+        // 登录端点公开；开发免密登录自行校验 CSRF 头。其余 /api 一律过门禁
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/auth/login");
+                .excludePathPatterns("/api/auth/login", "/api/auth/dev/**");
     }
 
     // SPA 静态资源 + 前端路由回退：非 /api 的未命中路径回退 index.html

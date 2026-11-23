@@ -491,7 +491,7 @@ package rmb.domain.reimbursement {
         private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ExpenseCurrentAccount {
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             val form := application.effectiveProposal.advanceForm
-            arrangement.declare('出纳A', new Date(), 'V-' + bankRef)
+            arrangement.declare('出纳A', new Date())
             val row := new BankStatementRow
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(form.receivingAccount.accountNo)
@@ -508,7 +508,7 @@ package rmb.domain.reimbursement {
 
         // 差额收付匹配：出纳声明已办理 → 按方向导入流水（付款出账/退款入账）→ 执行确认已匹配。
         private op matchArrangement(arrangement : FundArrangement, bankRef : String, companyAccount : String) : void {
-            arrangement.declare('出纳A', new Date(), 'V-' + bankRef)
+            arrangement.declare('出纳A', new Date())
             val row := new BankStatementRow
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(arrangement.counterpartyAccount)

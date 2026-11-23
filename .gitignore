@@ -10,3 +10,6 @@ spike-boot/
 
 # Git worktrees
 .worktrees/
+
+# 本机固定 EDL 工具链（编译器与运行时模型副本，不入库；见 domain/build.sh 注释）
+domain/tools/

@@ -20,7 +20,7 @@
 | [既有裁决导入](2026-11-14-import.md) | 原术语表的 22 条记录，保留 N1/N3/C1/R1–R4、UC2-T1–T12、UC2-N1/N2、UC1-N1；原记录见[快照](../history/2026-11-14-migration.md#glossary) |
 | [DOC-20261114-01：需求与历史分离](2026-11-14-document-history.md) | 本轮确认的文档分工和只追加维护规则 |
 | [REV-EXP-07：消费登记与放款声明术语](2026-11-14-expense-terminology.md) | 统一两个用例的登记、声明与确认结果措辞，保留既有业务要求 |
-| [CUR-20261114-01：全局币种政策](2026-11-14-currency-policy.md) | 集中既有币种约束，确认异币流水不得导入；混合文件的批次处理仍待评审 |
+| [CUR-20261114-01：全局币种政策](2026-11-14-currency-policy.md) | 集中既有币种约束，确认异币流水不得导入；混合文件的批次处理由 [REV-EXP-30](2026-11-15-fund-execution-review.md) 关闭 |
 | [UC1-S1：拆分费用申请用例](2026-11-14-expense-use-case-split.md) | UC-01-01 备用金申请、UC-01-02 直报事由登记；统一单据概念及未决事项保留 |
 | [REV-EXP-08A：等待及重试保留预算](2026-11-14-budget-waiting.md) | 放款等待与失败后重试保留占用；终止处理及术语表调整仍待讨论 |
 | [REV-EXP-08B：预算术语精简](2026-11-14-budget-definitions.md) | 预算与冻结只定义概念，生命周期改为用例引用；终止处理仍待评审 |
@@ -86,6 +86,9 @@
 | [REV-EXP-45：直报整单填报与一次提交](2026-11-21-direct-report-unified-submission.md) | 直报不再单独办理事由登记，新建 UC-02-03 承载整单填写与一次提交；申请生效、开户与报销单提交同成败；提交前及驳回后可随整单修改事由、归属与收款资料 |
 | [REV-EXP-46：直报填报草稿的并存、作废与录入边界](2026-11-21-direct-draft-concurrency-and-entry-scope.md) | 允许同一员工并存多份直报草稿；作废后不在原申请上重建；不暂存未保存输入；收款账户只读；权限点归 `reimbursement:fileDirect`；本期一票一行、单张收票 |
 | [REV-EXP-47：报销审批由本系统流程承载](2026-11-21-reimbursement-approval-internal.md) | 报销单提交即启动单节点审批流程，按「财务审批」职责解析审批人；整单批准/驳回、意见必填；办理需 `reimbursement:approveFiling`；替代外置审批口径 |
+| [REV-EXP-48：流水导入的币种与解析失败口径](2026-11-23-statement-import-currency-and-parse-failure.md) | 保持仅人民币与整批拒绝；文件不带币种列、按 CNY 解析，模型拒绝非 CNY 行；解析失败按前置条件拒绝、不建批次；补充 CUR-20261114-01、关闭 REV-EXP-43 的 V2 待评审 |
+| [REV-EXP-49：外部预算与报销限额接口口径](2026-11-23-external-budget-and-limit-interface.md) | 报销限额来自外部费控系统、与预算桩同接口形态；预算桩消耗只登记事实不扣余额；本期不实现失败注入；限额数据口径与超标处置仍待确认 |
+| [REV-EXP-50：解除资金匹配默认由出纳角色持有](2026-11-23-release-match-default-role.md) | `fundexecution:releaseMatch` 默认授给「出纳」角色，角色分配仍归访问控制可调整；补充 REV-EXP-30 第 6 点 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 

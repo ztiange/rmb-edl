@@ -3,10 +3,8 @@ package rmb.app.reimbursement;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,24 +16,27 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import edu.fudan.langlab.domain.security.User;
+import edu.fudan.langlab.domain.task.TSKTask;
+import edu.fudan.langlab.domain.workflow.BusinessProcess;
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
-import rmb.domain.organization.DutyAssignment;
+import rmb.app.workflow.ApprovalTaskQuery;
+import rmb.app.workflow.TaskAction;
+import rmb.domain.authorder.ApplicationProposal;
+import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeUser;
 import rmb.domain.reimbursement.ReimbursementApproval;
-import rmb.domain.reimbursement.ReimbursementApprovalService;
 import rmb.domain.reimbursement.ReimbursementOrder;
 
-// 报销审批工作台（步骤 11，UC-02-02 步骤 5–6、REV-EXP-47）：
-// 每个提交轮次对应一个系统流程实例，按「财务审批」职责解析当前员工负责的待办。
-// 整单批准即公司认账（领域批准事件编排认账、预算与补付），驳回回同一报销单草稿；
-// 不支持调整核准金额。审批权限由 approveFiling 门禁，职责指定不赋权（REV-ORG-08）。
+// 报销审批工作台（步骤 11，UC-02-02 步骤 5–6、REV-EXP-47）：任务驱动——待办归属读流程启动时快照的
+// TSKTask，改派职责不移动在办任务（UC-11-05 V1、WF-R6）。整单批准即公司认账（领域批准事件编排认账、
+// 预算与补付），驳回回同一报销单草稿；不支持调整核准金额。办理仍由 approveFiling 权限门禁（REV-ORG-08）。
 @RestController
 @RequestMapping("/api/reimbursement/approvals")
 public class ReimbursementApprovalController {
@@ -46,14 +47,11 @@ public class ReimbursementApprovalController {
     public record PendingApprovalDto(Long id, Long filingId, String applicantId, String applicantName,
             String purpose, String costCenter, String costCenterName,
             BigDecimal amount, String currency, Integer roundNo, String dutyCode, String dutyLabel,
-            Date submittedAt, String outcome) {
+            Date submittedAt, String outcome, Long taskId, List<TaskAction> actions) {
     }
 
     @Autowired
-    private ReimbursementApprovalService approvalService;
-
-    @Autowired
-    private DutyConfigurationService dutyService;
+    private ApprovalTaskQuery taskQuery;
 
     @Autowired
     private SessionSystemUserService systemUserService;
@@ -61,17 +59,19 @@ public class ReimbursementApprovalController {
     @Autowired
     private IObjectFactory objectFactory;
 
+    @Autowired
+    private ExpenseApplicationDAO applicationDAO;
+
     @GetMapping
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.APPROVE_FILING)
     @Transactional(readOnly = true)
     public Map<String, Object> list() {
-        Employee employee = currentEmployee();
-        Map<DutyCode, Employee> assignees = assignees();
         List<PendingApprovalDto> items = new ArrayList<>();
-        for (ReimbursementApproval approval : approvalService.pendingApprovals()) {
-            Employee assignee = assignees.get(approval.getDutyCode());
-            if (assignee != null && Objects.equals(assignee.getId(), employee.getId())) {
-                items.add(toDto(approval));
+        for (TSKTask task : taskQuery.myProcessingTasks()) {
+            BusinessProcess process = ApprovalTaskQuery.processOf(task);
+            if (process instanceof ReimbursementApproval approval
+                    && "PENDING".equals(approval.getOutcome())) {
+                items.add(toDto(approval, task));
             }
         }
         return Map.of("items", items, "total", items.size());
@@ -81,7 +81,7 @@ public class ReimbursementApprovalController {
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.APPROVE_FILING)
     @Transactional(readOnly = true)
     public PendingApprovalDto detail(@PathVariable long id) {
-        return toDto(requireAssigned(id, currentEmployee()));
+        return toDto(requireOwned(id), null);
     }
 
     @PostMapping("/{id}/approve")
@@ -89,9 +89,9 @@ public class ReimbursementApprovalController {
     @Transactional
     public PendingApprovalDto approve(@PathVariable long id, @RequestBody DecisionRequest req) {
         String comment = requireComment(req);
-        ReimbursementApproval approval = requireAssigned(id, currentEmployee());
+        ReimbursementApproval approval = requireOwned(id);
         approval.pendingApproval_approve(comment);
-        return toDto(approval);
+        return toDto(approval, null);
     }
 
     @PostMapping("/{id}/reject")
@@ -99,9 +99,9 @@ public class ReimbursementApprovalController {
     @Transactional
     public PendingApprovalDto reject(@PathVariable long id, @RequestBody DecisionRequest req) {
         String comment = requireComment(req);
-        ReimbursementApproval approval = requireAssigned(id, currentEmployee());
+        ReimbursementApproval approval = requireOwned(id);
         approval.pendingApproval_reject(comment);
-        return toDto(approval);
+        return toDto(approval, null);
     }
 
     private Employee currentEmployee() {
@@ -113,22 +113,11 @@ public class ReimbursementApprovalController {
         return employeeUser.getEmployee();
     }
 
-    private Map<DutyCode, Employee> assignees() {
-        Map<DutyCode, Employee> assignees = new HashMap<>();
-        for (DutyAssignment assignment : dutyService.assignments()) {
-            assignees.put(assignment.getCode(), assignment.getAssignee());
-        }
-        return assignees;
-    }
-
-    // 非本人职责或已出结论的审批按不存在处理，不暴露他人待办与历史结论
-    private ReimbursementApproval requireAssigned(long id, Employee employee) {
+    // 非本人名下在办任务或已出结论的审批按不存在处理，不暴露他人待办与历史结论
+    private ReimbursementApproval requireOwned(long id) {
+        currentEmployee();
         ReimbursementApproval approval = objectFactory.get(ReimbursementApproval.class, id);
-        if (approval == null || !"PENDING".equals(approval.getOutcome())) {
-            throw ApiRejection.notFound("APPROVAL_NOT_FOUND", "审批任务不存在");
-        }
-        Employee assignee = assignees().get(approval.getDutyCode());
-        if (assignee == null || !Objects.equals(assignee.getId(), employee.getId())) {
+        if (approval == null || !"PENDING".equals(approval.getOutcome()) || !taskQuery.owns(approval)) {
             throw ApiRejection.notFound("APPROVAL_NOT_FOUND", "审批任务不存在");
         }
         return approval;
@@ -142,23 +131,37 @@ public class ReimbursementApprovalController {
         return comment;
     }
 
-    private PendingApprovalDto toDto(ReimbursementApproval approval) {
+    private PendingApprovalDto toDto(ReimbursementApproval approval, TSKTask task) {
         ReimbursementOrder filing = approval.getFiling();
+        String purpose = approval.getPurpose();
+        String costCenterName = filing == null ? null : filing.getCostCenterName();
+        // 备用金报销单不在单上冗余事由与归属名，审批视图回查申请生效方案（同 AdvanceFilingController.toDto）
+        if (filing != null && filing.getSourceApplication() != null
+                && (purpose == null || costCenterName == null)) {
+            ExpenseApplication application = applicationDAO.findById(filing.getSourceApplication().getId());
+            ApplicationProposal proposal = application == null ? null : application.getEffectiveProposal();
+            if (proposal != null) {
+                purpose = purpose == null ? proposal.getPurpose() : purpose;
+                costCenterName = costCenterName == null ? proposal.getCostCenterName() : costCenterName;
+            }
+        }
         return new PendingApprovalDto(
                 approval.getId(),
                 filing == null ? null : filing.getId(),
                 approval.getApplicantId(),
                 filing == null || filing.getApplicant() == null ? null : filing.getApplicant().getName(),
-                approval.getPurpose(),
+                purpose,
                 approval.getCostCenter(),
-                filing == null ? null : filing.getCostCenterName(),
+                costCenterName,
                 approval.getAmount(),
                 approval.getCurrency(),
                 approval.getRoundNo(),
                 approval.getDutyCode() == null ? null : approval.getDutyCode().name(),
                 dutyLabelOf(approval.getDutyCode()),
                 approval.getSubmittedAt(),
-                approval.getOutcome());
+                approval.getOutcome(),
+                task == null ? null : task.getId(),
+                TaskAction.APPROVAL);
     }
 
     private String dutyLabelOf(DutyCode code) {

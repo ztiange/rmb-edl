@@ -6,6 +6,7 @@ export interface PendingArrangementItem {
   id: number;
   sourceId: number | null;
   sourceType: string | null;
+  sourceTypeLabel: string | null;
   sourceDescription: string | null;
   fundDirection: string | null;
   fundDirectionLabel: string | null;
@@ -81,6 +82,7 @@ export interface PendingMatchArrangementItem {
   id: number;
   sourceId: number | null;
   sourceType: string | null;
+  sourceTypeLabel: string | null;
   sourceDescription: string | null;
   fundDirection: string | null;
   fundDirectionLabel: string | null;
@@ -90,7 +92,6 @@ export interface PendingMatchArrangementItem {
   matchingDate: string | null;
   declaredBy: string | null;
   declaredAt: string | null;
-  voucherNo: string | null;
 }
 
 // 匹配候选流水：对方账号与基准日期一致、未被有效匹配占用（UC-13-02 步骤 2）
@@ -119,6 +120,7 @@ export interface MatchedStatementItem {
 export interface MatchItem {
   id: number;
   arrangementId: number | null;
+  sourceTypeLabel: string | null;
   sourceDescription: string | null;
   fundDirection: string | null;
   fundDirectionLabel: string | null;
@@ -147,8 +149,8 @@ export interface CandidateStatementPage {
 }
 
 export const fundConfirmationApi = {
-  declare: (id: number, voucherNo: string | null) =>
-    api.post<PendingMatchArrangementItem>(`/api/fundexecution/arrangements/${id}/declare`, { voucherNo }),
+  declare: (id: number) =>
+    api.post<PendingMatchArrangementItem>(`/api/fundexecution/arrangements/${id}/declare`),
   pendingMatch: () => api.get<PendingMatchArrangementPage>('/api/fundexecution/arrangements/pending-match'),
   candidates: (id: number) =>
     api.get<CandidateStatementPage>(`/api/fundexecution/arrangements/${id}/candidates`),

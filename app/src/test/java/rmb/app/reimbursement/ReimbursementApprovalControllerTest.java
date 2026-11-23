@@ -189,9 +189,7 @@ class ReimbursementApprovalControllerTest {
         // 6. 出纳声明已办理并导入等额出账流水 → 自动匹配成立，系统登记补付并使本张报销结清（步骤 10–12）
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + supplement.getId() + "/declare")
                         .session(cashier)
-                        .header(CSRF_HEADER, CSRF_VALUE)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"voucherNo\":\"V-R4001\"}"))
+                        .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isOk());
         importStatement("B-R4001-SUPPLEMENT", "6222-R4001", "800");
         mockMvc.perform(post(MATCH_BASE + "/auto")
@@ -235,6 +233,44 @@ class ReimbursementApprovalControllerTest {
         mockMvc.perform(get(APPROVAL_BASE).session(approver))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].roundNo").value(2));
+    }
+
+    // 任务归属快照：提交后改派「财务审批」职责，在办任务仍归原责任人，继任者看不到也办不了（UC-11-05 V1、WF-R6）。
+    @Test
+    void reassigningDutyDoesNotMoveInFlightTask() throws Exception {
+        // 1. 准备填报人、原审批人与继任审批人；职责先指定给原审批人
+        MockHttpSession claimant = sessionOf(newClaimant("R4021", "填报人", "6222-R4021"));
+        MockHttpSession original = sessionOf(newApprover("R4022", "原审批人"));
+        MockHttpSession successor = sessionOf(newApprover("R4023", "继任审批人"));
+        dutyService.assign(DutyCode.financeApproval, "R4022");
+        createAndSubmitFiling(claimant, "600");
+        long approvalId = approvalIdOf(original);
+
+        // 2. 改派职责给继任者：只影响之后的解析，不移动已在办任务
+        dutyService.assign(DutyCode.financeApproval, "R4023");
+
+        // 3. 继任者名下无此在办任务，办理按不存在处理；动作由任务类型声明
+        mockMvc.perform(get(APPROVAL_BASE).session(successor)).andExpect(jsonPath("$.total").value(0));
+        mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
+                        .session(successor)
+                        .header(CSRF_HEADER, CSRF_VALUE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"继任者尝试办理\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("APPROVAL_NOT_FOUND"));
+
+        // 4. 原责任人仍看到该待办（含声明的动作）并可批准
+        mockMvc.perform(get(APPROVAL_BASE).session(original))
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].actions[0].action").value("approve"))
+                .andExpect(jsonPath("$.items[0].actions[1].action").value("reject"));
+        mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
+                        .session(original)
+                        .header(CSRF_HEADER, CSRF_VALUE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"原责任人批准\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("APPROVED"));
     }
 
     private long createAndSubmitFiling(MockHttpSession claimant, String amount) throws Exception {

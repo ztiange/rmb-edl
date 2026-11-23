@@ -125,7 +125,7 @@ package rmb.domain.authorder {
             assertEquals('出差调研', payment.source.description)
 
             // 8. 出纳声明已办理，导入等额出账流水并确认匹配（UC-01-01 步骤 8–9、UC-13-01 步骤 1–4、UC-13-02 步骤 1–4）
-            payment.declare('e2e-adv-cashier', new Date(), 'V-E2E-ADV-PAY')
+            payment.declare('e2e-adv-cashier', new Date())
             matchArrangement(payment, 'B-E2E-ADV-PAY')
             assertTrue(payment.isMatched)
 
@@ -167,7 +167,7 @@ package rmb.domain.authorder {
             assertFalse(rebOrder.isSettled)
 
             // 14. 补付声明并匹配流水（UC-01-03 V2、UC-13-02 步骤 1–4）
-            supplement.declare('e2e-adv-cashier', new Date(), 'V-E2E-ADV-SUPPLEMENT')
+            supplement.declare('e2e-adv-cashier', new Date())
             matchArrangement(supplement, 'B-E2E-ADV-SUPPLEMENT')
             assertTrue(supplement.isMatched)
 

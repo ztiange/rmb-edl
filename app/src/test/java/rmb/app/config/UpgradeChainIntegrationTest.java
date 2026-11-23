@@ -42,10 +42,12 @@ class UpgradeChainIntegrationTest {
             "rmb.domain.accessctl.SeedFundImportCatalog",
             "rmb.domain.accessctl.SeedReimbursementCatalog",
             "rmb.domain.accessctl.SeedFundConfirmationCatalog",
-            "rmb.domain.accessctl.SeedReimbursementApprovalCatalog");
+            "rmb.domain.accessctl.SeedReimbursementApprovalCatalog",
+            "rmb.domain.accessctl.SeedAdvanceSettlementCatalog",
+            "rmb.domain.accessctl.SeedAdvanceFilingCatalog");
 
-    private static final String TARGET_VERSION = "V_0_8";
-    private static final int TARGET_STEPS = 17;
+    private static final String TARGET_VERSION = "V_0_10";
+    private static final int TARGET_STEPS = 21;
 
     @Test
     void freshDatabaseReachesTargetAndRepeatedRefreshDoesNotReplay() {
@@ -67,7 +69,7 @@ class UpgradeChainIntegrationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7})
+    @ValueSource(ints = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9})
     void restartUpgradesOnlyMissingSuffix(int completed) {
         String url = databaseUrl();
         preparePrefix(url, completed);
@@ -116,6 +118,7 @@ class UpgradeChainIntegrationTest {
             RbacService rbac = inspection.getBean(RbacService.class);
             assertNotNull(rbac.findAction("authorder", "registerDirect"));
             assertNull(rbac.findAction("authorder", "applyAdvance"));
+            assertNull(rbac.findAction("authorder", "settleAdvance"));
             assertNull(rbac.findAction("duty", "configureDuty"));
         }
         try (var restarted = openContext(url, false, false)) {
@@ -130,15 +133,15 @@ class UpgradeChainIntegrationTest {
     void unknownVersionRefusesStartupWithoutRunningUpgrades() {
         String url = databaseUrl();
         preparePrefix(url, 3);
-        jdbc(url).update("update upsystemupdatestatus set curVersion = ?", "V_0_9");
+        jdbc(url).update("update upsystemupdatestatus set curVersion = ?", "V_0_11");
         List<String> previousHistory = historyIds(jdbc(url));
 
         try (var context = configuredContext(url, false, false)) {
             RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
-            assertTrue(hasMessage(failure, "Unsupported database upgrade version V_0_9"));
+            assertTrue(hasMessage(failure, "Unsupported database upgrade version V_0_11"));
         }
 
-        assertEquals("V_0_9", version(jdbc(url)));
+        assertEquals("V_0_11", version(jdbc(url)));
         assertEquals(previousHistory, historyIds(jdbc(url)));
         try (var inspection = openContext(url, false, true)) {
             assertNull(inspection.getBean(RbacService.class).findAction("duty", "configureDuty"));
@@ -179,10 +182,13 @@ class UpgradeChainIntegrationTest {
         assertNotNull(rbac.findAction("authorder", "registerDirect"));
         assertNotNull(rbac.findAction("authorder", "applyAdvance"));
         assertNotNull(rbac.findAction("authorder", "approveAdvance"));
+        assertNotNull(rbac.findAction("authorder", "settleAdvance"));
+        assertNotNull(rbac.findAction("authorder", "settleAdvanceAny"));
         assertNotNull(rbac.findAction("fundexecution", "handleArrangement"));
         assertNotNull(rbac.findAction("fundexecution", "importStatements"));
         assertNotNull(rbac.findAction("duty", "configureDuty"));
         assertNotNull(rbac.findAction("reimbursement", "fileDirect"));
+        assertNotNull(rbac.findAction("reimbursement", "fileAdvance"));
         assertNotNull(rbac.findAction("reimbursement", "approveFiling"));
         assertNotNull(rbac.findAction("fundexecution", "releaseMatch"));
         assertNotNull(rbac.findRole("permission-admin"));

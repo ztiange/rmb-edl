@@ -3,15 +3,7 @@ import { Alert, Button, Empty, Form, Modal, Select, Space, Table, Tag, Typograph
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { dutiesApi, type DutyItem } from '../api/organization';
-import { ApiError } from '../api/client';
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
-
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
+import { errorText, formatDate } from '../utils/format';
 
 // 流程职责配置（步骤 5，UC-11-05、REV-ORG-08）：
 // 职责码随版本由代码声明（财务审批、出纳），运行期只做员工指定，不增删职责。

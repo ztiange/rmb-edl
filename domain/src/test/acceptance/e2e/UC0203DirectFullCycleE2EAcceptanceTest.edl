@@ -138,7 +138,7 @@ package rmb.domain.authorder {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-800')))
 
             // 8. 出纳声明已办理，导入等额出账流水并确认匹配（UC-02-03 步骤 7、UC-13-01 步骤 1–4、UC-13-02 步骤 1–4）
-            supplement.declare('端到端出纳', new Date(), 'V-E2E-DIR-SUPPLEMENT')
+            supplement.declare('端到端出纳', new Date())
             matchArrangement(supplement, 'B-E2E-DIR-SUPPLEMENT')
             assertTrue(supplement.isMatched)
 

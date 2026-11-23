@@ -4,13 +4,13 @@ import { Alert, Button, Empty, Space, Table, Tag, Upload, message } from 'antd';
 import type { UploadFile } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { ApiError } from '../api/client';
 import {
   statementImportApi,
   type StatementBatch,
   type StatementPreview,
   type StatementPreviewRow,
 } from '../api/fundexecution';
+import { errorText, formatDate, formatMoney } from '../utils/format';
 
 const KIND_TAGS: Record<string, { color: string; text: string }> = {
   newRow: { color: 'green', text: '可入库' },
@@ -22,22 +22,6 @@ const RESULT_TAGS: Record<string, { color: string; text: string }> = {
   stored: { color: 'green', text: '已入库' },
   rejected: { color: 'red', text: '整批拒绝' },
 };
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
-
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
-
-function formatMoney(value: number | null, currency: string | null): string {
-  if (value === null || value === undefined) {
-    return '-';
-  }
-  const amount = value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return currency ? `${amount} ${currency}` : amount;
-}
 
 // 银行流水批量导入（步骤 6，UC-13-01 步骤 1–4、V1、V3、V4、V5）：
 // 出纳上传网银导出的单 sheet Excel → 逐行预览分类（可入库 / 重复 / 异常）→ 确认导入

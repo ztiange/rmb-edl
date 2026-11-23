@@ -1,16 +1,27 @@
 import { LockOutlined, UserOutlined } from '@ant-design/icons';
-import { Alert, Button, Card, Form, Input, Typography, message } from 'antd';
+import { useQuery } from '@tanstack/react-query';
+import { Alert, Button, Card, Divider, Form, Input, Space, Typography, message } from 'antd';
 import { useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError } from '../api/client';
+import { devAuthApi } from '../api/auth';
 
 // 登录页（UC-12-01）：成功后按 passwordChangeRequired 分流到强制改密或首页。
+// 开发环境额外提供免密快捷登录（后端 !prod 才暴露，生产为 404，区域自动隐藏）。
 export default function LoginPage() {
-  const { session, login } = useAuth();
+  const { session, login, devLogin } = useAuth();
   const navigate = useNavigate();
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [quickPending, setQuickPending] = useState<string | null>(null);
+
+  const devAccountsQuery = useQuery({
+    queryKey: ['dev-accounts'],
+    queryFn: devAuthApi.accounts,
+    retry: false,
+    staleTime: Infinity,
+  });
 
   if (session && !session.passwordChangeRequired) {
     return <Navigate to="/" replace />;
@@ -30,6 +41,20 @@ export default function LoginPage() {
       setError(e instanceof ApiError ? e.message : '网络错误，请稍后重试');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const onQuickLogin = async (accountId: string) => {
+    setError(null);
+    setQuickPending(accountId);
+    try {
+      const result = await devLogin(accountId);
+      message.success(`已以 ${accountId} 登录`);
+      navigate(result.passwordChangeRequired ? '/change-password' : '/', { replace: true });
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : '网络错误，请稍后重试');
+    } finally {
+      setQuickPending(null);
     }
   };
 
@@ -61,6 +86,26 @@ export default function LoginPage() {
             </Button>
           </Form.Item>
         </Form>
+        {devAccountsQuery.isSuccess && devAccountsQuery.data.items.length > 0 && (
+          <>
+            <Divider plain style={{ fontSize: 12, color: 'rgba(0, 0, 0, 0.45)' }}>
+              开发快捷登录（免密）
+            </Divider>
+            <Space wrap size={8}>
+              {devAccountsQuery.data.items.map((item) => (
+                <Button
+                  key={item.accountId}
+                  size="small"
+                  loading={quickPending === item.accountId}
+                  disabled={quickPending !== null && quickPending !== item.accountId}
+                  onClick={() => void onQuickLogin(item.accountId)}
+                >
+                  {item.employeeName ? `${item.employeeName}（${item.accountId}）` : item.accountId}
+                </Button>
+              ))}
+            </Space>
+          </>
+        )}
       </Card>
     </div>
   );

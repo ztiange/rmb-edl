@@ -73,9 +73,12 @@ public class AuthController {
     @GetMapping("/me")
     public Map<String, Object> me(HttpServletRequest request) {
         Account account = (Account) request.getAttribute(AuthInterceptor.REQUEST_ACCOUNT);
+        // 开发免密会话已跳过首改门禁（AuthInterceptor），此处同步报告，避免前端又跳改密页
+        boolean mustChange = Boolean.TRUE.equals(account.isPasswordChangeRequired())
+                && !AuthInterceptor.isDevLogin(request);
         return Map.of(
                 "accountId", account.getAccountId(),
-                "passwordChangeRequired", Boolean.TRUE.equals(account.isPasswordChangeRequired()));
+                "passwordChangeRequired", mustChange);
     }
 
     @PostMapping("/change-password")

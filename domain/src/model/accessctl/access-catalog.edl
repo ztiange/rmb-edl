@@ -91,6 +91,16 @@ package rmb.domain.accessctl {
             if (fileDirectAction !== null) {
                 rbacService.grantPermission(role, fileDirectAction)
             }
+            // 备用金填报归 module-02（UC-02-02 步骤 1–4、V11）：与直报填报分开授权
+            val fileAdvanceAction := rbacService.findAction('reimbursement', 'fileAdvance')
+            if (fileAdvanceAction !== null) {
+                rbacService.grantPermission(role, fileAdvanceAction)
+            }
+            // 本人发起备用金结清（UC-01-03）
+            val settleAdvanceAction := rbacService.findAction('authorder', 'settleAdvance')
+            if (settleAdvanceAction !== null) {
+                rbacService.grantPermission(role, settleAdvanceAction)
+            }
             role
         }
 
@@ -107,6 +117,15 @@ package rmb.domain.accessctl {
             val approveFilingAction := rbacService.findAction('reimbursement', 'approveFiling')
             if (approveFilingAction !== null) {
                 rbacService.grantPermission(role, approveFilingAction)
+            }
+            // 财务发起备用金结清（UC-01-03）：可代借款人发起，也可办理本人借款
+            val settleAdvanceAction := rbacService.findAction('authorder', 'settleAdvance')
+            if (settleAdvanceAction !== null) {
+                rbacService.grantPermission(role, settleAdvanceAction)
+            }
+            val settleAdvanceAnyAction := rbacService.findAction('authorder', 'settleAdvanceAny')
+            if (settleAdvanceAnyAction !== null) {
+                rbacService.grantPermission(role, settleAdvanceAnyAction)
             }
             role
         }
@@ -321,6 +340,38 @@ package rmb.domain.accessctl {
 
         update seedExpenseApproverReimbursementPermission {
             catalog.ensureExpenseApproverRole()
+        }
+    }
+
+    // 备用金结清权限点（UC-01-03）：员工发起本人退款结清，财务代借款人发起；
+    // 声明仍由借款员工办理，补付与平账不由本权限发起。
+    upgrade SeedAdvanceSettlementCatalog from V_0_8 to V_0_9 {
+
+        inject catalog : AccessCatalogService
+
+        update registerAdvanceSettlementCatalog {
+            catalog.ensureAction('authorder', '费用申请', 'settleAdvance', '发起本人备用金结清')
+            catalog.ensureAction('authorder', '费用申请', 'settleAdvanceAny', '代借款人发起备用金结清')
+        }
+
+        update seedAdvanceSettlementRoles {
+            catalog.ensureExpenseClaimantRole()
+            catalog.ensureExpenseApproverRole()
+        }
+    }
+
+    // 备用金填报权限点（UC-02-02 步骤 1–4、V11）：引用已放款备用金申请整单填报归 module-02，
+    // 与直报填报分开授权；已有报销经办角色随升级获得备用金填报能力。
+    upgrade SeedAdvanceFilingCatalog from V_0_9 to V_0_10 {
+
+        inject catalog : AccessCatalogService
+
+        update registerAdvanceFilingCatalog {
+            catalog.ensureAction('reimbursement', '消费与报销', 'fileAdvance', '备用金填报')
+        }
+
+        update seedExpenseClaimantFileAdvance {
+            catalog.ensureExpenseClaimantRole()
         }
     }
 }

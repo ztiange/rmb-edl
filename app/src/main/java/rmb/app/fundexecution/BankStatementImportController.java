@@ -201,13 +201,7 @@ public class BankStatementImportController {
     }
 
     private String directionLabelOf(FundDirection direction) {
-        if (direction == null) {
-            return null;
-        }
-        return switch (direction) {
-            case payment -> "付款（企业→对方）";
-            case refund -> "收款（对方→企业）";
-        };
+        return FundDirectionLabels.labelOf(direction);
     }
 
     private String kindLabelOf(BankStatementRowKind kind) {

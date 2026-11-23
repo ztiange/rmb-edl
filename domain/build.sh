@@ -12,6 +12,10 @@ MVN_OPTS="${MVN_OPTS:-}"
 # 这样本工程放在仓库里、单独拷出去、或者在没有编译器的机器上都还能构建。
 # 注意：扩展内置编译器可能与本地 edl-runtime 版本不匹配（如缺少 IUpgrader.getSteps），
 # 优先使用与 RUNTIME_MODEL_DIRS 同源的那份。
+# 本工程当前仍需旧文法编译器（command/event/emit 与契约命令破坏性变更之前）：
+# 本机可在 tools/ 放置与运行时模型同源的 edl-compiler.jar 与 edl-runtime 副本
+# （同源 lang-edl-v5 d92cf0f，该目录不入库）；缺失时回退下面的默认查找顺序。
+# 上层 ~/Projects/lang-edl-v5 已演进到新文法，须待 EDL 模型完成 signal→event 迁移后再作为默认工具链。
 find_compiler() {
   if [[ -n "${COMPILER:-}" ]]; then
     echo "$COMPILER"
@@ -57,6 +61,7 @@ find_runtime_models() {
   local root
   for root in \
     "${EDL_RUNTIME_DIR:-}" \
+    "$PROJECT_DIR/tools/edl-runtime" \
     "$REPO_DIR/lang-edl-v5/edl-runtime" \
     "$REPO_DIR/edl-runtime" \
     "$HOME/Projects/lang-edl-v5/edl-runtime"; do

@@ -34,8 +34,15 @@ public final class Permissions {
     public static final String APPLY_ADVANCE = "applyAdvance";
     public static final String APPROVE_ADVANCE = "approveAdvance";
 
+    // 备用金结清（模块 01，UC-01-03）：本人发起与财务代发起分开授权，声明仍由借款员工办理
+    public static final String SETTLE_ADVANCE = "settleAdvance";
+    public static final String SETTLE_ADVANCE_ANY = "settleAdvanceAny";
+
     // 直报填报（模块 02，UC-02-03、REV-EXP-46）：整单填报归报销，原登记直报事由不再绑菜单
     public static final String FILE_DIRECT = "fileDirect";
+
+    // 备用金填报（模块 02，UC-02-02 步骤 1–4、V11）：引用已放款备用金申请整单填报，与直报填报分开授权
+    public static final String FILE_ADVANCE = "fileAdvance";
 
     // 报销审批（模块 02，UC-02-02、REV-EXP-47）：与填报分离，按「财务审批」职责解析审批人
     public static final String APPROVE_FILING = "approveFiling";

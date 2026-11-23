@@ -46,10 +46,9 @@ package rmb.domain.fundexecution {
         readonly required amount : Money
         readonly required matchingDate : Date
 
-        // 「已办理」声明：由消费方用例登记，凭证号可选。
+        // 「已办理」声明：由消费方用例登记声明人与时间；凭证信息以银行流水为准，不再手输凭证号。
         declaredBy : String
         declaredAt : Date
-        voucherNo : String
 
         matchGroup : MatchGroup
 
@@ -67,12 +66,11 @@ package rmb.domain.fundexecution {
             }
 
             on pending {
-                input declare(declaredBy : String, declaredAt : Date, voucherNo : String) {
+                input declare(declaredBy : String, declaredAt : Date) {
                     Assert(declaredBy !== null && declaredBy.trim.length > 0, '声明人不能为空')
                     Assert(declaredAt !== null, '声明时间不能为空')
                     this.declaredBy := declaredBy
                     this.declaredAt := declaredAt
-                    this.voucherNo := voucherNo
                     next state declared
                 }
             }
@@ -207,6 +205,13 @@ package rmb.domain.fundexecution {
         op findUnmatchedPaymentBySource(sourceId : Long, source : String) : FundArrangement {
             #[from FundArrangement as a where a.source.id = {sourceId}].list.findFirst[
                 it.source.getSource() == source && it.fundDirection == FundDirection.payment && !it.isMatched
+            ]
+        }
+
+        // 退款结清：放款后形成的退款安排（员工→企业），匹配成立后由应用编排登记退款交易。
+        op findRefundBySource(sourceId : Long, source : String) : FundArrangement {
+            #[from FundArrangement as a where a.source.id = {sourceId}].list.findFirst[
+                it.source.getSource() == source && it.fundDirection == FundDirection.refund
             ]
         }
 

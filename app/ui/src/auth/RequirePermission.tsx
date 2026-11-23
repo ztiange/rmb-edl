@@ -5,14 +5,14 @@ import { useAuth } from './AuthContext';
 import type { Permission } from './permissions';
 
 interface RequirePermissionProps {
-  permission: Permission | null;
+  permission: Permission | readonly Permission[] | null;
   children: ReactNode;
 }
 
 // 路由级权限守卫：与菜单、Access 共用 AuthContext.can 同一判定。
-// 加载失败（可重试）与无权限（不可恢复）必须区分，不能都显示 403。
+// 数组表示持有其一即可（统一审批工作台）；加载失败（可重试）与无权限（不可恢复）必须区分。
 export function RequirePermission({ permission, children }: RequirePermissionProps) {
-  const { can, permissionStatus, reloadPermissions } = useAuth();
+  const { can, canAny, permissionStatus, reloadPermissions } = useAuth();
   const navigate = useNavigate();
 
   if (permission === null) {
@@ -39,7 +39,10 @@ export function RequirePermission({ permission, children }: RequirePermissionPro
       />
     );
   }
-  if (!can(permission)) {
+  const allowed = Array.isArray(permission)
+    ? canAny(permission as readonly Permission[])
+    : can(permission as Permission);
+  if (!allowed) {
     return (
       <Result
         status="403"

@@ -76,7 +76,7 @@ package rmb.domain.authorder {
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
 
             // 4. 出纳声明已办理，资金执行以等额出账流水确认匹配
-            arrangement.declare('验收出纳', new Date(), 'V-UC0101')
+            arrangement.declare('验收出纳', new Date())
             assertTrue(arrangement.isDeclared)
             matchArrangement(arrangement, 'B-UC0101', 'COMPANY-001')
             assertTrue(arrangement.isMatched)
@@ -294,7 +294,7 @@ package rmb.domain.authorder {
                 fail('pending arrangement must not register disbursement')
             } catch (e : Exception) {
             }
-            arrangement.declare('验收出纳', new Date(), 'V-UC0101-RESUME')
+            arrangement.declare('验收出纳', new Date())
             try {
                 applicationService.registerDisbursement(application, new Date())
                 fail('declared but unmatched arrangement must not register disbursement')

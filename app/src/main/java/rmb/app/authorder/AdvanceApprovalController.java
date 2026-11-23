@@ -3,10 +3,8 @@ package rmb.app.authorder;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,25 +16,26 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import edu.fudan.langlab.domain.security.User;
+import edu.fudan.langlab.domain.task.TSKTask;
+import edu.fudan.langlab.domain.workflow.BusinessProcess;
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
+import rmb.app.workflow.ApprovalTaskQuery;
+import rmb.app.workflow.TaskAction;
 import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
-import rmb.domain.authorder.ExpenseApplicationApprovalService;
-import rmb.domain.organization.DutyAssignment;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeUser;
 
-// 备用金审批工作台（步骤 5，UC-01-01 步骤 5–6）：按「财务审批」职责解析当前员工负责的待办，
-// 只接受原样全额批准或驳回。职责指定回答「谁来做」，办理仍由 approveAdvance 权限门禁
-// （REV-ORG-08：指定不赋权）。驳回释放本轮预算占用由领域流程完成（V3）。
+// 备用金审批工作台（步骤 5，UC-01-01 步骤 5–6）：任务驱动——待办归属读流程启动时快照的 TSKTask，
+// 改派职责不移动在办任务（UC-11-05 V1、WF-R6）。只接受原样全额批准或驳回；办理仍由 approveAdvance
+// 权限门禁（REV-ORG-08：指定不赋权）。驳回释放本轮预算占用由领域流程完成（V3）。
 @RestController
 @RequestMapping("/api/authorder/advance-approvals")
 public class AdvanceApprovalController {
@@ -47,14 +46,11 @@ public class AdvanceApprovalController {
     public record PendingApprovalDto(Long id, String applicantId, String applicantName,
             String purpose, String costCenter, String costCenterName,
             BigDecimal amount, String currency, String dutyCode, String dutyLabel,
-            Date submittedAt, String outcome) {
+            Date submittedAt, String outcome, Long taskId, List<TaskAction> actions) {
     }
 
     @Autowired
-    private ExpenseApplicationApprovalService approvalService;
-
-    @Autowired
-    private DutyConfigurationService dutyService;
+    private ApprovalTaskQuery taskQuery;
 
     @Autowired
     private SessionSystemUserService systemUserService;
@@ -62,18 +58,17 @@ public class AdvanceApprovalController {
     @Autowired
     private IObjectFactory objectFactory;
 
-    // 待审批列表：只呈现本人按职责负责的流程实例，不暴露其他人的待办
+    // 待审批列表：只呈现本人名下在办的备用金审批任务（归属快照），不暴露他人待办
     @GetMapping
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
     @Transactional(readOnly = true)
     public Map<String, Object> list() {
-        Employee employee = currentEmployee();
-        Map<DutyCode, Employee> assignees = assignees();
         List<PendingApprovalDto> items = new ArrayList<>();
-        for (ExpenseApplicationApproval approval : approvalService.pendingApprovals()) {
-            Employee assignee = assignees.get(approval.getDutyCode());
-            if (assignee != null && Objects.equals(assignee.getId(), employee.getId())) {
-                items.add(toDto(approval));
+        for (TSKTask task : taskQuery.myProcessingTasks()) {
+            BusinessProcess process = ApprovalTaskQuery.processOf(task);
+            if (process instanceof ExpenseApplicationApproval approval
+                    && "PENDING".equals(approval.getOutcome())) {
+                items.add(toDto(approval, task));
             }
         }
         return Map.of("items", items, "total", items.size());
@@ -83,7 +78,7 @@ public class AdvanceApprovalController {
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
     @Transactional(readOnly = true)
     public PendingApprovalDto detail(@PathVariable long id) {
-        return toDto(requireAssigned(id, currentEmployee()));
+        return toDto(requireOwned(id), null);
     }
 
     // 批准：只接受全额批准，不接收核准金额（UC-01-01 §7）；通过后申请生效并形成放款安排
@@ -92,9 +87,9 @@ public class AdvanceApprovalController {
     @Transactional
     public PendingApprovalDto approve(@PathVariable long id, @RequestBody DecisionRequest req) {
         String comment = requireComment(req);
-        ExpenseApplicationApproval approval = requireAssigned(id, currentEmployee());
+        ExpenseApplicationApproval approval = requireOwned(id);
         approval.pendingApproval_approve(comment);
-        return toDto(approval);
+        return toDto(approval, null);
     }
 
     // 驳回：本轮预算占用全额释放，申请退回可修改状态；原方案与原流程保留（V3）
@@ -103,9 +98,9 @@ public class AdvanceApprovalController {
     @Transactional
     public PendingApprovalDto reject(@PathVariable long id, @RequestBody DecisionRequest req) {
         String comment = requireComment(req);
-        ExpenseApplicationApproval approval = requireAssigned(id, currentEmployee());
+        ExpenseApplicationApproval approval = requireOwned(id);
         approval.pendingApproval_reject(comment);
-        return toDto(approval);
+        return toDto(approval, null);
     }
 
     private Employee currentEmployee() {
@@ -117,23 +112,11 @@ public class AdvanceApprovalController {
         return employeeUser.getEmployee();
     }
 
-    // 当前指定表：职责码 → 员工；未指定的职责不出现在结果里，不兜底
-    private Map<DutyCode, Employee> assignees() {
-        Map<DutyCode, Employee> assignees = new HashMap<>();
-        for (DutyAssignment assignment : dutyService.assignments()) {
-            assignees.put(assignment.getCode(), assignment.getAssignee());
-        }
-        return assignees;
-    }
-
-    // 非本人职责或已出结论的审批按不存在处理：不暴露他人待办与已办结论
-    private ExpenseApplicationApproval requireAssigned(long id, Employee employee) {
+    // 非本人名下在办任务或已出结论的审批按不存在处理：不暴露他人待办与已办结论
+    private ExpenseApplicationApproval requireOwned(long id) {
+        currentEmployee();
         ExpenseApplicationApproval approval = objectFactory.get(ExpenseApplicationApproval.class, id);
-        if (approval == null || !"PENDING".equals(approval.getOutcome())) {
-            throw ApiRejection.notFound("APPROVAL_NOT_FOUND", "审批任务不存在");
-        }
-        Employee assignee = assignees().get(approval.getDutyCode());
-        if (assignee == null || !Objects.equals(assignee.getId(), employee.getId())) {
+        if (approval == null || !"PENDING".equals(approval.getOutcome()) || !taskQuery.owns(approval)) {
             throw ApiRejection.notFound("APPROVAL_NOT_FOUND", "审批任务不存在");
         }
         return approval;
@@ -147,7 +130,7 @@ public class AdvanceApprovalController {
         return comment;
     }
 
-    private PendingApprovalDto toDto(ExpenseApplicationApproval approval) {
+    private PendingApprovalDto toDto(ExpenseApplicationApproval approval, TSKTask task) {
         AdvanceApplicationForm form = approval.getForm();
         ApplicationProposal proposal = form == null ? null : form.getApplication().getCurrentProposal();
         ExpenseApplication application = form == null ? null : form.getApplication();
@@ -163,7 +146,9 @@ public class AdvanceApprovalController {
                 approval.getDutyCode() == null ? null : approval.getDutyCode().name(),
                 dutyLabelOf(approval.getDutyCode()),
                 approval.getStartDate(),
-                approval.getOutcome());
+                approval.getOutcome(),
+                task == null ? null : task.getId(),
+                TaskAction.APPROVAL);
     }
 
     // 申请人姓名取 ref 快照，不 join 员工档案（跨上下文引用只保存身份与快照）

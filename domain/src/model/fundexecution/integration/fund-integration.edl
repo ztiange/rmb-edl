@@ -21,17 +21,21 @@ package rmb.domain.fundexecution.integration {
     //   UC-01-01 审批通过后形成放款安排（步骤 6）；
     //   员工退回备用金时形成退款安排，金额可小于申请额。
     // 首次付款由 ExpenseApplicationFundService 从费用申请形成；本服务只处理放款后的退款。
+    // 退款安排以借款员工为对方：流水匹配按对方账号取数，员工退款入账时对方账号即原收款账户。
     service CashAdvanceFundService {
         inject fundArrangementDAO : FundArrangementDAO
 
-        op arrangeRefund(application : ExpenseApplication, companyAccount : String, amount : Money) : FundArrangement {
+        op arrangeRefund(application : ExpenseApplication, amount : Money) : FundArrangement {
             Assert(application !== null && application.category == ExpenseApplicationCategory.advance,
                 '只有备用金申请可形成退款安排')
             val proposal := application.effectiveProposal
             Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
                 '备用金尚未放款，不能形成退款安排')
             Assert(amount !== null && amount.amount.signum() > 0, '退款金额必须为正')
-            fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.refund, companyAccount, copy(amount))
+            val refundAccount := proposal.advanceForm.receivingAccount
+            Assert(refundAccount !== null && refundAccount.accountNo.trim.length > 0, '退款对方账号不能为空')
+            fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.refund,
+                refundAccount.accountNo, copy(amount))
         }
 
         // UC-01-03 V2：备用金认账后差额补付以原费用申请为业务来源，收款账号沿生效方案。

@@ -11,7 +11,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -37,23 +36,21 @@ import rmb.domain.organization.EmployeeUser;
 @RequestMapping("/api/fundexecution/arrangements")
 public class FundArrangementController {
 
-    public record PendingArrangementDto(Long id, Long sourceId, String sourceType, String sourceDescription,
+    public record PendingArrangementDto(Long id, Long sourceId, String sourceType, String sourceTypeLabel,
+            String sourceDescription,
             String fundDirection, String fundDirectionLabel, String counterpartyAccount,
             BigDecimal amount, String currency, Date matchingDate) {
     }
 
-    public record PendingMatchArrangementDto(Long id, Long sourceId, String sourceType, String sourceDescription,
+    public record PendingMatchArrangementDto(Long id, Long sourceId, String sourceType, String sourceTypeLabel,
+            String sourceDescription,
             String fundDirection, String fundDirectionLabel, String counterpartyAccount,
-            BigDecimal amount, String currency, Date matchingDate, String declaredBy, Date declaredAt,
-            String voucherNo) {
+            BigDecimal amount, String currency, Date matchingDate, String declaredBy, Date declaredAt) {
     }
 
     public record CandidateStatementDto(Long id, String bankRef, Date occurredAt, BigDecimal amount,
             String currency, String fundDirection, String fundDirectionLabel, String counterpartyName,
             String rawContent) {
-    }
-
-    public record DeclareRequest(String voucherNo) {
     }
 
     @Autowired
@@ -68,12 +65,17 @@ public class FundArrangementController {
     @Autowired
     private IObjectFactory objectFactory;
 
+    // 待办理清单只列出纳可声明的付款安排（放款 / 补付）；退款安排的办理声明归借款员工本人，
+    // 经备用金结清页办理后才进入待匹配（UC-01-03 步骤 5），不出现在出纳待办理列表。
     @GetMapping("/pending")
     @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.HANDLE_ARRANGEMENT)
     @Transactional(readOnly = true)
     public Map<String, Object> pending() {
         List<PendingArrangementDto> items = new ArrayList<>();
         for (FundArrangement arrangement : arrangementDAO.pendingArrangements()) {
+            if (arrangement.getFundDirection() != FundDirection.payment) {
+                continue;
+            }
             items.add(toPendingDto(arrangement));
         }
         return Map.of("items", items, "total", items.size());
@@ -91,15 +93,19 @@ public class FundArrangementController {
         return Map.of("items", items, "total", items.size());
     }
 
-    // 步骤 8：网银办理后声明「已办理」，凭证号可选；声明人取当前员工流程身份
+    // 步骤 8：网银办理后声明「已办理」，只登记声明人与时间；凭证信息以银行流水为准（声明人取当前员工流程身份）。
+    // 退款安排（员工→企业）的办理声明归借款员工本人，经备用金结清页办理（UC-01-03 步骤 5）；出纳只负责匹配，不代声明。
     @PostMapping("/{id}/declare")
     @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.HANDLE_ARRANGEMENT)
     @Transactional
-    public PendingMatchArrangementDto declare(@PathVariable long id, @RequestBody(required = false) DeclareRequest req) {
+    public PendingMatchArrangementDto declare(@PathVariable long id) {
         Employee employee = currentEmployee();
         FundArrangement arrangement = requireArrangement(id);
-        String voucherNo = req == null || req.voucherNo() == null ? null : req.voucherNo().trim();
-        arrangement.declare(employee.getName(), new Date(), voucherNo == null || voucherNo.isEmpty() ? null : voucherNo);
+        if (arrangement.getFundDirection() == FundDirection.refund) {
+            throw ApiRejection.forbidden("REFUND_DECLARATION_BY_OWNER_ONLY",
+                    "退款办理声明须由借款员工本人在备用金结清页办理，出纳不代声明");
+        }
+        arrangement.declare(employee.getName(), new Date());
         return toPendingMatchDto(arrangement);
     }
 
@@ -142,6 +148,7 @@ public class FundArrangementController {
                 arrangement.getId(),
                 source == null ? null : source.getId(),
                 source == null ? null : source.getSource(),
+                FundSourceLabels.labelOf(source == null ? null : source.getSource()),
                 source == null ? null : source.getDescription(),
                 arrangement.getFundDirection() == null ? null : arrangement.getFundDirection().name(),
                 directionLabelOf(arrangement.getFundDirection()),
@@ -157,6 +164,7 @@ public class FundArrangementController {
                 arrangement.getId(),
                 source == null ? null : source.getId(),
                 source == null ? null : source.getSource(),
+                FundSourceLabels.labelOf(source == null ? null : source.getSource()),
                 source == null ? null : source.getDescription(),
                 arrangement.getFundDirection() == null ? null : arrangement.getFundDirection().name(),
                 directionLabelOf(arrangement.getFundDirection()),
@@ -165,8 +173,7 @@ public class FundArrangementController {
                 arrangement.getAmount() == null ? null : arrangement.getAmount().getCurrency(),
                 arrangement.getMatchingDate(),
                 arrangement.getDeclaredBy(),
-                arrangement.getDeclaredAt(),
-                arrangement.getVoucherNo());
+                arrangement.getDeclaredAt());
     }
 
     private CandidateStatementDto toCandidateDto(BankStatement statement) {
@@ -183,12 +190,6 @@ public class FundArrangementController {
     }
 
     private String directionLabelOf(FundDirection direction) {
-        if (direction == null) {
-            return null;
-        }
-        return switch (direction) {
-            case payment -> "付款（企业→员工）";
-            case refund -> "退款（员工→企业）";
-        };
+        return FundDirectionLabels.labelOf(direction);
     }
 }

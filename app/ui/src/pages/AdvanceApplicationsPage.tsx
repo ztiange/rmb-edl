@@ -24,8 +24,8 @@ import {
   type AdvanceApplicationStatus,
   type AdvanceMaterialPayload,
 } from '../api/authorder';
-import { ApiError } from '../api/client';
 import { PERM } from '../auth/permissions';
+import { errorText, formatDate, formatMoney } from '../utils/format';
 
 // 状态由备用金形式生命周期判定，审批结论单列（驳回后修订期间仍可回看上一轮结论）
 const STATUS_TAGS: Record<AdvanceApplicationStatus, { color: string; text: string }> = {
@@ -52,22 +52,6 @@ const EDITOR_TITLES: Record<EditorMode, string> = {
   edit: '修改备用金草稿',
   revise: '修订后重新提交审批',
 };
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
-
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
-
-function formatMoney(value: number | null, currency?: string | null): string {
-  if (value === null || value === undefined) {
-    return '-';
-  }
-  const amount = value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return currency ? `${amount} ${currency}` : amount;
-}
 
 function formatLimit(value: number | null): string {
   return value === null || value === undefined ? '未设置' : formatMoney(value);

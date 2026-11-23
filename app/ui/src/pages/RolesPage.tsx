@@ -25,15 +25,12 @@ import {
   type RoleStatus,
 } from '../api/accessctl';
 import { ApiError } from '../api/client';
+import { errorText } from '../utils/format';
 
 const ROLE_TAGS: Record<RoleStatus, { color: string; text: string }> = {
   active: { color: 'green', text: '启用' },
   disabled: { color: 'default', text: '停用' },
 };
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
 
 // 角色与授权（UC-12-01）：左列角色，右侧授权矩阵与成员。
 // 页面入口由 RequirePermission 守卫拦截；本页所有动作都需 accessctl:configure，故不再逐控件声明。

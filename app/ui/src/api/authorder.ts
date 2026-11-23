@@ -57,7 +57,14 @@ export interface AdvanceMaterialPayload {
   amount: number;
 }
 
-// 审批工作台（UC-01-01 步骤 5–6）：只呈现本人按职责负责的待办
+// 审批工作台（UC-01-01 步骤 5–6）：任务驱动，只呈现本人名下在办任务（归属快照）；
+// 动作由任务类型声明（actions），界面据此渲染、不自行推断。
+export interface TaskAction {
+  action: string;
+  label: string;
+  commentRequired: boolean;
+}
+
 export interface PendingApprovalItem {
   id: number;
   applicantId: string;
@@ -71,6 +78,8 @@ export interface PendingApprovalItem {
   dutyLabel: string;
   submittedAt: string | null;
   outcome: string;
+  taskId: number | null;
+  actions: TaskAction[];
 }
 
 export interface PendingApprovalPage {
@@ -113,4 +122,69 @@ export const advanceApprovalsApi = {
     api.post<PendingApprovalItem>(`${approvalBase}/${id}/approve`, { comment }),
   reject: (id: number, comment: string) =>
     api.post<PendingApprovalItem>(`${approvalBase}/${id}/reject`, { comment }),
+};
+
+// 备用金结清（UC-01-03）：方向与金额以实际往来余额为依据；
+// 退款由本人声明已办理，补付与平账由报销认账转入。
+export type SettlementDirection = 'refund' | 'supplement' | 'square';
+
+export type SettlementStatus = 'disbursed' | 'settled';
+
+export type RefundStatus = 'pending' | 'declared' | 'matched';
+
+export interface AdvanceSettlementItem {
+  applicationId: number;
+  applicantEmployeeId: string | null;
+  applicantName: string | null;
+  purpose: string | null;
+  costCenter: string | null;
+  costCenterName: string | null;
+  amount: number | null;
+  currency: string | null;
+  balance: number | null;
+  direction: SettlementDirection;
+  directionLabel: string;
+  status: SettlementStatus;
+  statusLabel: string;
+  receivingAccountNo: string | null;
+  receivingAccountName: string | null;
+  refundArrangementId: number | null;
+  refundAmount: number | null;
+  refundStatus: RefundStatus | null;
+  refundStatusLabel: string | null;
+  refundDeclaredBy: string | null;
+  refundDeclaredAt: string | null;
+  supplementArrangementId: number | null;
+  supplementAmount: number | null;
+  supplementStatus: RefundStatus | null;
+  supplementStatusLabel: string | null;
+  owner: boolean;
+  canInitiateRefund: boolean;
+  canDeclareRefund: boolean;
+}
+
+export interface AdvanceSettlementPage {
+  items: AdvanceSettlementItem[];
+  total: number;
+}
+
+export interface SettlementOptions {
+  companyName: string | null;
+  companyAccountNo: string | null;
+  currency: string | null;
+  note: string | null;
+}
+
+const settlementBase = '/api/authorder/advance-settlements';
+
+const settlementItemPath = (id: number) => `${settlementBase}/${id}`;
+
+export const advanceSettlementsApi = {
+  // 持有代发起权限时后端返回全部借款，否则仅本人
+  list: () => api.get<AdvanceSettlementPage>(settlementBase),
+  options: () => api.get<SettlementOptions>(`${settlementBase}/options`),
+  initiateRefund: (id: number) => api.post<AdvanceSettlementItem>(`${settlementItemPath(id)}/refund`),
+  // 退款办理声明须由借款员工本人发起
+  declare: (id: number) =>
+    api.post<AdvanceSettlementItem>(`${settlementItemPath(id)}/declare`),
 };

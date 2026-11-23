@@ -491,7 +491,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertNull(disbursementDAO.findByApplication(application.getId()))
-            arrangement.declare('出纳A', new Date(), 'V-1001')
+            arrangement.declare('出纳A', new Date())
             try {
                 applicationService.registerDisbursement(application, new Date())
                 fail('declared but unmatched arrangement should not register disbursement')
@@ -637,7 +637,7 @@ package rmb.domain.authorder {
 
         private op matchArrangement(arrangement : FundArrangement, bankRef : String, counterpartyAccount : String, companyAccount : String) : void {
             if (arrangement.isPending) {
-                arrangement.declare('出纳A', new Date(), 'V-' + bankRef)
+                arrangement.declare('出纳A', new Date())
             }
             val row := new BankStatementRow
             row.setBankRef(bankRef)

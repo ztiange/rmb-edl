@@ -1,5 +1,5 @@
 import { PageContainer } from '@ant-design/pro-components';
-import { Alert, Button, Empty, Input, Modal, Popconfirm, Space, Table, Tabs, Tag, Typography, message } from 'antd';
+import { Alert, Button, Empty, Modal, Popconfirm, Space, Table, Tabs, Tag, Typography, message } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import {
@@ -10,24 +10,20 @@ import {
   type PendingArrangementItem,
   type PendingMatchArrangementItem,
 } from '../api/fundexecution';
-import { ApiError } from '../api/client';
 import { Access } from '../auth/Access';
 import { PERM } from '../auth/permissions';
+import { errorText, formatDate, formatMoney } from '../utils/format';
 
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
-
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
-
-function formatMoney(value: number | null, currency: string | null): string {
-  if (value === null || value === undefined) {
-    return '-';
-  }
-  const amount = value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return currency ? `${amount} ${currency}` : amount;
+// 资金来源：先按业务类型（备用金 / 报销单）区分，事由作为次要文本，避免补付与放款混列时难以分辨。
+function renderSource(typeLabel: string | null, description: string | null) {
+  return (
+    <Space direction="vertical" size={0}>
+      {typeLabel && <Tag color="geekblue">{typeLabel}</Tag>}
+      <Typography.Text type="secondary" ellipsis style={{ maxWidth: 320 }}>
+        {description ?? '-'}
+      </Typography.Text>
+    </Space>
+  );
 }
 
 // 资金办理与执行确认（步骤 7，UC-01-01 步骤 7–10、UC-13-02 主流程 / V1 / V5 / V7）：
@@ -35,7 +31,6 @@ function formatMoney(value: number | null, currency: string | null): string {
 export default function PendingArrangementsPage() {
   const queryClient = useQueryClient();
   const [declareTarget, setDeclareTarget] = useState<PendingArrangementItem | null>(null);
-  const [voucherNo, setVoucherNo] = useState('');
   const [matchTarget, setMatchTarget] = useState<PendingMatchArrangementItem | null>(null);
   const [selectedStatementIds, setSelectedStatementIds] = useState<number[]>([]);
   const [matchError, setMatchError] = useState<string | null>(null);
@@ -68,12 +63,10 @@ export default function PendingArrangementsPage() {
   };
 
   const declareMutation = useMutation({
-    mutationFn: (payload: { id: number; voucherNo: string | null }) =>
-      fundConfirmationApi.declare(payload.id, payload.voucherNo),
+    mutationFn: (id: number) => fundConfirmationApi.declare(id),
     onSuccess: async () => {
       message.success('已登记办理声明，安排进入待匹配列表');
       setDeclareTarget(null);
-      setVoucherNo('');
       await refreshAll();
     },
     onError: (error) => message.error(errorText(error)),
@@ -137,7 +130,7 @@ export default function PendingArrangementsPage() {
             label: '待办理',
             children: (
               <Space direction="vertical" size={16} style={{ width: '100%' }}>
-                <Alert type="info" showIcon message="网银办理完成后，对安排声明「已办理」；凭证号可选" />
+                <Alert type="info" showIcon message="网银办理完成后，对安排声明「已办理」；凭证信息以银行流水为准" />
                 {pendingQuery.isError && (
                   <Alert
                     type="error"
@@ -156,12 +149,13 @@ export default function PendingArrangementsPage() {
                   dataSource={pendingQuery.data?.items ?? []}
                   locale={{ emptyText: <Empty description="当前没有待办理的放款安排" /> }}
                   pagination={false}
+                  scroll={{ x: 'max-content' }}
                   columns={[
                     {
                       title: '资金来源',
-                      dataIndex: 'sourceDescription',
-                      ellipsis: true,
-                      render: (value: string | null) => value ?? '-',
+                      key: 'source',
+                      width: 360,
+                      render: (_: unknown, record) => renderSource(record.sourceTypeLabel, record.sourceDescription),
                     },
                     {
                       title: '资金方向',
@@ -192,6 +186,7 @@ export default function PendingArrangementsPage() {
                       title: '操作',
                       key: 'actions',
                       width: 120,
+                      fixed: 'right',
                       render: (_: unknown, record) => (
                         <Button type="link" size="small" onClick={() => setDeclareTarget(record)}>
                           声明已办理
@@ -231,12 +226,13 @@ export default function PendingArrangementsPage() {
                   dataSource={pendingMatchQuery.data?.items ?? []}
                   locale={{ emptyText: <Empty description="当前没有待匹配的资金安排" /> }}
                   pagination={false}
+                  scroll={{ x: 'max-content' }}
                   columns={[
                     {
                       title: '资金来源',
-                      dataIndex: 'sourceDescription',
-                      ellipsis: true,
-                      render: (value: string | null) => value ?? '-',
+                      key: 'source',
+                      width: 360,
+                      render: (_: unknown, record) => renderSource(record.sourceTypeLabel, record.sourceDescription),
                     },
                     {
                       title: '资金方向',
@@ -264,7 +260,6 @@ export default function PendingArrangementsPage() {
                       render: (_: unknown, record) => (
                         <Typography.Text type="secondary">
                           {record.declaredBy ?? '-'} · {formatDate(record.declaredAt)}
-                          {record.voucherNo ? ` · ${record.voucherNo}` : ''}
                         </Typography.Text>
                       ),
                     },
@@ -272,6 +267,7 @@ export default function PendingArrangementsPage() {
                       title: '操作',
                       key: 'actions',
                       width: 100,
+                      fixed: 'right',
                       render: (_: unknown, record) => (
                         <Button type="link" size="small" onClick={() => openMatchDialog(record)}>
                           匹配
@@ -311,12 +307,13 @@ export default function PendingArrangementsPage() {
                   dataSource={activeMatchesQuery.data?.items ?? []}
                   locale={{ emptyText: <Empty description="当前没有有效的匹配组" /> }}
                   pagination={false}
+                  scroll={{ x: 'max-content' }}
                   columns={[
                     {
                       title: '资金来源',
-                      dataIndex: 'sourceDescription',
-                      ellipsis: true,
-                      render: (value: string | null) => value ?? '-',
+                      key: 'source',
+                      width: 360,
+                      render: (_: unknown, record) => renderSource(record.sourceTypeLabel, record.sourceDescription),
                     },
                     {
                       title: '资金方向',
@@ -373,6 +370,7 @@ export default function PendingArrangementsPage() {
                       title: '操作',
                       key: 'actions',
                       width: 120,
+                      fixed: 'right',
                       render: (_: unknown, record) => (
                         <Access permission={PERM.releaseMatch}>
                           <Popconfirm
@@ -405,11 +403,10 @@ export default function PendingArrangementsPage() {
         confirmLoading={declareMutation.isPending}
         onCancel={() => {
           setDeclareTarget(null);
-          setVoucherNo('');
         }}
         onOk={() => {
           if (declareTarget) {
-            declareMutation.mutate({ id: declareTarget.id, voucherNo: voucherNo.trim() || null });
+            declareMutation.mutate(declareTarget.id);
           }
         }}
       >
@@ -418,12 +415,9 @@ export default function PendingArrangementsPage() {
             {declareTarget?.sourceDescription ?? '-'} ·{' '}
             {formatMoney(declareTarget?.amount ?? null, declareTarget?.currency ?? null)}
           </Typography.Text>
-          <Input
-            placeholder="凭证号（可选）"
-            maxLength={64}
-            value={voucherNo}
-            onChange={(event) => setVoucherNo(event.target.value)}
-          />
+          <Typography.Text type="secondary">
+            声明只登记办理事实与声明人、时间；凭证信息以银行流水为准，无需手输凭证号。
+          </Typography.Text>
         </Space>
       </Modal>
 

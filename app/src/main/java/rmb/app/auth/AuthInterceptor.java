@@ -22,6 +22,13 @@ public class AuthInterceptor implements HandlerInterceptor {
 
     public static final String SESSION_ACCOUNT_ID = "accountId";
     public static final String REQUEST_ACCOUNT = "rmb.account";
+    // 仅开发免密登录（DevAuthController）写入：会话跳过「待首改」门禁，不改变账号状态
+    public static final String SESSION_DEV_LOGIN = "devQuickLogin";
+
+    public static boolean isDevLogin(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        return session != null && Boolean.TRUE.equals(session.getAttribute(SESSION_DEV_LOGIN));
+    }
 
     @Autowired
     private AccountService accountService;
@@ -58,8 +65,10 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
         request.setAttribute(REQUEST_ACCOUNT, account);
 
-        // 4. 待首改账号只能访问改密/登出/me（UC-12-01 V2；指标是状态机 isPasswordChangeRequired）
-        boolean mustChange = Boolean.TRUE.equals(account.isPasswordChangeRequired());
+        // 4. 待首改账号只能访问改密/登出/me（UC-12-01 V2；指标是状态机 isPasswordChangeRequired）；
+        // 开发免密会话用于走查，跳过该门禁但不改账号状态
+        boolean mustChange = Boolean.TRUE.equals(account.isPasswordChangeRequired())
+                && !isDevLogin(request);
         String path = request.getRequestURI();
         if (mustChange && !path.equals("/api/auth/change-password")
                 && !path.equals("/api/auth/logout") && !path.equals("/api/auth/me")) {

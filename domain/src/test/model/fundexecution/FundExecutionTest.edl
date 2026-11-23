@@ -103,7 +103,7 @@ package rmb.domain.fundexecution {
         test-op confirmsOneArrangementWithMultipleDirectionalStatements() : void {
             // 1. 准备已办理的 1000 元付款安排及付出 1200、退回 200 两笔流水
             val arrangement := newPaymentArrangement('net', '6222-NET', '1000')
-            arrangement.declare('出纳A', new Date(), 'V-NET')
+            arrangement.declare('出纳A', new Date())
             val payment := importStatement('COMPANY-NET', 'B-NET-PAY', '6222-NET', '-1200')
             val returned := importStatement('COMPANY-NET', 'B-NET-RETURN', '6222-NET', '200')
 
@@ -129,7 +129,7 @@ package rmb.domain.fundexecution {
         test-op rejectsMismatchWithoutPartialMatch() : void {
             // 1. 准备已办理安排和金额不足的流水
             val arrangement := newPaymentArrangement('mismatch', '6222-MISMATCH', '1000')
-            arrangement.declare('出纳A', new Date(), null)
+            arrangement.declare('出纳A', new Date())
             val shortStatement := importStatement('COMPANY-MISMATCH', 'B-SHORT', '6222-MISMATCH', '-900')
 
             // 2. 尝试净额不符确认 → 应被拒绝，安排保留待匹配且流水未占用
@@ -166,8 +166,8 @@ package rmb.domain.fundexecution {
             // 1. 准备两笔已办理安排与一笔可覆盖其合计金额的流水
             val first := newPaymentArrangement('split-a', '6222-SPLIT', '400')
             val second := newPaymentArrangement('split-b', '6222-SPLIT', '600')
-            first.declare('出纳A', new Date(), null)
-            second.declare('出纳A', new Date(), null)
+            first.declare('出纳A', new Date())
+            second.declare('出纳A', new Date())
             val statement := importStatement('COMPANY-SPLIT', 'B-SPLIT', '6222-SPLIT', '-1000')
 
             // 2. 尝试一笔流水分给两笔安排 → 应被拒绝，安排仍待匹配、流水未占用
@@ -195,13 +195,13 @@ package rmb.domain.fundexecution {
         test-op enforcesActiveSubjectUniqueness() : void {
             // 1. 完成一笔一对一匹配
             val arrangement := newPaymentArrangement('unique', '6222-UNIQUE', '1000')
-            arrangement.declare('出纳A', new Date(), null)
+            arrangement.declare('出纳A', new Date())
             val statement := importStatement('COMPANY-UNIQUE', 'B-UNIQUE', '6222-UNIQUE', '-1000')
             confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
 
             // 2. 尝试用同一流水匹配另一安排 → 应被拒绝，新安排仍待匹配
             val otherArrangement := newPaymentArrangement('unique-other', '6222-UNIQUE', '1000')
-            otherArrangement.declare('出纳A', new Date(), null)
+            otherArrangement.declare('出纳A', new Date())
             try {
                 confirmationService.confirm(newArrayList(statement), newArrayList(otherArrangement), '出纳A', new Date())
                 fail('statement already occupied should be rejected')
@@ -223,7 +223,7 @@ package rmb.domain.fundexecution {
         test-op releasesActiveMatchAndRestoresMatching() : void {
             // 1. 建立有效匹配，并为办理账号授予解除资金匹配动作权限
             val arrangement := newPaymentArrangement('release', '6222-RELEASE', '1000')
-            arrangement.declare('出纳A', new Date(), null)
+            arrangement.declare('出纳A', new Date())
             val statement := importStatement('COMPANY-RELEASE', 'B-RELEASE', '6222-RELEASE', '-1000')
             val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
             grantReleasePermission('release-operator')
@@ -260,7 +260,7 @@ package rmb.domain.fundexecution {
         test-op rejectsUnauthorizedOrUsedMatchRelease() : void {
             // 1. 建立有效匹配，不给办理账号授予解除动作
             val arrangement := newPaymentArrangement('release-denied', '6222-RELEASE-DENIED', '1000')
-            arrangement.declare('出纳A', new Date(), null)
+            arrangement.declare('出纳A', new Date())
             val statement := importStatement('COMPANY-RELEASE-DENIED', 'B-RELEASE-DENIED', '6222-RELEASE-DENIED', '-1000')
             val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
 

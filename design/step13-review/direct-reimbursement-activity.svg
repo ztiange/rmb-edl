@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2002" viewBox="0 0 1400 2002" font-family="Hiragino Sans GB, PingFang SC, Microsoft YaHei, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#404040"/></marker>
+    <marker id="arrowG" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#8c8c8c"/></marker>
+    <marker id="arrowP" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#722ed1"/></marker>
+    <filter id="shadow" x="-10%" y="-10%" width="130%" height="140%"><feDropShadow dx="0" dy="2" stdDeviation="2" flood-color="#0f172a" flood-opacity="0.12"/></filter>
+  </defs>
+  <rect x="0" y="0" width="1400" height="30" fill="#ffffff"/>
+  <text x="700" y="20" text-anchor="middle" font-size="16" font-weight="700" fill="#1f2329">正常直报流程（整单填报一次提交 → 审批认账 → 补付结清）</text>
+  <rect x="0" y="30" width="280" height="1972" fill="#fbfdff"/><rect x="280" y="30" width="280" height="1972" fill="#fffdf7"/><rect x="560" y="30" width="280" height="1972" fill="#fcfffa"/><rect x="840" y="30" width="280" height="1972" fill="#fafcff"/><rect x="1120" y="30" width="280" height="1972" fill="#fdfaff"/><rect x="0" y="64" width="1400" height="30" fill="#eef2f7"/>
+  <text x="14" y="84" font-size="12.5" font-weight="700" fill="#44546a">阶段一　整单填报与一次提交（UC-02-03 步1–6）</text>
+  <circle cx="140" cy="129" r="10" fill="#1f2329"/>
+  <rect x="20" y="164" width="240" height="54" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="140" y="188" text-anchor="middle" font-size="12.5" fill="#1f2329">发起直报填报，建立草稿</text>
+  <text x="140" y="206" text-anchor="middle" font-size="10.5" fill="#8c8c8c">UC-02-03 步1</text>
+  <rect x="20" y="236" width="240" height="54" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="140" y="260" text-anchor="middle" font-size="12.5" fill="#1f2329">填写公务事由与费用归属</text>
+  <text x="140" y="278" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步2</text>
+  <rect x="860" y="308" width="240" height="54" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="332" text-anchor="middle" font-size="12.5" fill="#1f2329">从人员主数据取得收款账号与户名</text>
+  <text x="980" y="350" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步2</text>
+  <polygon points="980,380 1095,418 980,456 865,418" fill="#ffffff" stroke="#1677ff" stroke-width="1.6"/>
+  <text x="980" y="423" text-anchor="middle" font-size="13" fill="#0958d9">收款资料完整且户名一致？</text>
+  <rect x="580" y="390" width="240" height="56" rx="8" fill="#fff7e6" stroke="#d48806" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <text x="700" y="414" text-anchor="middle" font-size="12" fill="#874d00">缺失或不符：拒绝保存，</text>
+  <text x="700" y="431" text-anchor="middle" font-size="12" fill="#874d00">不建快照、不开户（V4，不展开）</text>
+  <rect x="20" y="474" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="140" y="498" text-anchor="middle" font-size="12.5" fill="#1f2329">登记消费 800、收票并准入</text>
+  <text x="140" y="515" text-anchor="middle" font-size="12.5" fill="#1f2329">确认报销金额 800、保存明细</text>
+  <text x="140" y="533" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步3 / §5.1</text>
+  <rect x="860" y="563" width="240" height="54" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="587" text-anchor="middle" font-size="12.5" fill="#1f2329">征召校验 → 排他占用</text>
+  <text x="980" y="605" text-anchor="middle" font-size="10.5" fill="#8c8c8c">§7.1</text>
+  <rect x="20" y="635" width="240" height="54" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="140" y="659" text-anchor="middle" font-size="12.5" fill="#1f2329">一次提交整单</text>
+  <text x="140" y="677" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步4</text>
+  <polygon points="980,707 1095,745 980,783 865,745" fill="#ffffff" stroke="#1677ff" stroke-width="1.6"/>
+  <text x="980" y="742" text-anchor="middle" font-size="13" fill="#0958d9">提交门禁通过？</text>
+  <text x="980" y="759" text-anchor="middle" font-size="13" fill="#0958d9">步5</text>
+  <rect x="580" y="717" width="240" height="56" rx="8" fill="#fff7e6" stroke="#d48806" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <text x="700" y="741" text-anchor="middle" font-size="12" fill="#874d00">未通过：保持草稿，</text>
+  <text x="700" y="758" text-anchor="middle" font-size="12" fill="#874d00">修正后重提（V3，不展开）</text>
+  <rect x="860" y="801" width="240" height="88" rx="10" fill="#f0f5ff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="825" text-anchor="middle" font-size="12.5" fill="#1f2329">同成败登记：申请生效、</text>
+  <text x="980" y="842" text-anchor="middle" font-size="12.5" fill="#1f2329">开零余额往来户；报销单提交生效</text>
+  <text x="980" y="859" text-anchor="middle" font-size="12.5" fill="#1f2329">（材料冻结、保留占用）</text>
+  <text x="980" y="877" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步6</text>
+  <rect x="0" y="907" width="1400" height="30" fill="#eef2f7"/>
+  <text x="14" y="927" font-size="12.5" font-weight="700" fill="#44546a">阶段二　审批与认账（UC-02-02 步5–8）</text>
+  <rect x="300" y="955" width="240" height="54" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="420" y="979" text-anchor="middle" font-size="12.5" fill="#1f2329">报销审批：整单批准</text>
+  <text x="420" y="997" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步5</text>
+  <rect x="860" y="1027" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="1051" text-anchor="middle" font-size="12.5" fill="#1f2329">登记批准，报销单生效＝公司认账</text>
+  <text x="980" y="1068" text-anchor="middle" font-size="12.5" fill="#1f2329">（报销金额 800 定格）</text>
+  <text x="980" y="1086" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步6</text>
+  <rect x="860" y="1116" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="1140" text-anchor="middle" font-size="12.5" fill="#1f2329">认账：形成公司欠款</text>
+  <text x="980" y="1157" text-anchor="middle" font-size="12.5" fill="#1f2329">（往来 0 → −800）</text>
+  <text x="980" y="1175" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步7</text>
+  <rect x="1140" y="1123.5" width="240" height="56" rx="8" fill="#f9f0ff" stroke="#722ed1" stroke-width="1.6" stroke-dasharray="5 4"/>
+  <text x="1260" y="1147.5" text-anchor="middle" font-size="12" fill="#531dab">直接消耗 800</text>
+  <text x="1260" y="1164.5" text-anchor="middle" font-size="12" fill="#531dab">（无冻结）</text>
+  <rect x="860" y="1205" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="1229" text-anchor="middle" font-size="12.5" fill="#1f2329">往来余额 −800 &lt; 0</text>
+  <text x="980" y="1246" text-anchor="middle" font-size="12.5" fill="#1f2329">进入补付段</text>
+  <text x="980" y="1264" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步8</text>
+  <rect x="0" y="1294" width="1400" height="30" fill="#eef2f7"/>
+  <text x="14" y="1314" font-size="12.5" font-weight="700" fill="#44546a">阶段三　补付与结清（UC-02-02 步9–12）</text>
+  <rect x="860" y="1342" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="1366" text-anchor="middle" font-size="12.5" fill="#1f2329">形成补付安排 800</text>
+  <text x="980" y="1383" text-anchor="middle" font-size="12.5" fill="#1f2329">收款人＝员工、账户沿申请快照</text>
+  <text x="980" y="1401" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步9</text>
+  <rect x="580" y="1431" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="700" y="1455" text-anchor="middle" font-size="12.5" fill="#1f2329">网银补付后声明「已办理」</text>
+  <text x="700" y="1472" text-anchor="middle" font-size="12.5" fill="#1f2329">→ 待匹配</text>
+  <text x="700" y="1490" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步10</text>
+  <rect x="580" y="1520" width="240" height="54" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="700" y="1544" text-anchor="middle" font-size="12.5" fill="#1f2329">导入补付流水并发起匹配</text>
+  <text x="700" y="1562" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步11 / UC-13-01/02</text>
+  <rect x="860" y="1592" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="1616" text-anchor="middle" font-size="12.5" fill="#1f2329">流水匹配成立（金额一致）</text>
+  <text x="980" y="1633" text-anchor="middle" font-size="12.5" fill="#1f2329">安排标记已匹配</text>
+  <text x="980" y="1651" text-anchor="middle" font-size="10.5" fill="#8c8c8c">UC-13-02</text>
+  <rect x="860" y="1681" width="240" height="71" rx="10" fill="#ffffff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="1705" text-anchor="middle" font-size="12.5" fill="#1f2329">登记补付，往来余额归零</text>
+  <text x="980" y="1722" text-anchor="middle" font-size="12.5" fill="#1f2329">（−800 + 800 = 0）</text>
+  <text x="980" y="1740" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步12</text>
+  <rect x="860" y="1770" width="240" height="71" rx="10" fill="#f0f5ff" stroke="#1677ff" stroke-width="1.6" filter="url(#shadow)"/>
+  <text x="980" y="1794" text-anchor="middle" font-size="12.5" fill="#1f2329">报销单结清</text>
+  <text x="980" y="1811" text-anchor="middle" font-size="12.5" fill="#1f2329">（直报无借款，不涉经济结清）</text>
+  <text x="980" y="1829" text-anchor="middle" font-size="10.5" fill="#8c8c8c">步12 / §4</text>
+  <circle cx="980" cy="1879" r="11" fill="#ffffff" stroke="#1f2329" stroke-width="2"/>
+  <circle cx="980" cy="1879" r="5.5" fill="#1f2329"/><line x1="280" y1="30" x2="280" y2="2002" stroke="#d9d9d9" stroke-width="1"/><line x1="560" y1="30" x2="560" y2="2002" stroke="#d9d9d9" stroke-width="1"/><line x1="840" y1="30" x2="840" y2="2002" stroke="#d9d9d9" stroke-width="1"/><line x1="1120" y1="30" x2="1120" y2="2002" stroke="#d9d9d9" stroke-width="1"/><rect x="0" y="30" width="280" height="34" fill="#e6f4ff"/><text x="140" y="53" text-anchor="middle" font-size="15" font-weight="700" fill="#0958d9">员工（申请人）</text><rect x="280" y="30" width="280" height="34" fill="#fff7e6"/><text x="420" y="53" text-anchor="middle" font-size="15" font-weight="700" fill="#874d00">审批人（财务审批）</text><rect x="560" y="30" width="280" height="34" fill="#f6ffed"/><text x="700" y="53" text-anchor="middle" font-size="15" font-weight="700" fill="#237804">出纳</text><rect x="840" y="30" width="280" height="34" fill="#f0f5ff"/><text x="980" y="53" text-anchor="middle" font-size="15" font-weight="700" fill="#1d39c4">系统</text><rect x="1120" y="30" width="280" height="34" fill="#f9f0ff"/><text x="1260" y="53" text-anchor="middle" font-size="15" font-weight="700" fill="#531dab">预算系统（外部）</text><line x1="140" y1="139" x2="140" y2="164" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="140" y1="218" x2="140" y2="236" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 140 290 V 298 H 980 V 308" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="362" x2="980" y2="380" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 980 456 V 464 H 140 V 474" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="988" y="470" font-size="12" fill="#389e0d">是</text>
+  <path d="M 140 545 V 553 H 980 V 563" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 980 617 V 625 H 140 V 635" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 140 689 V 697 H 980 V 707" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="783" x2="980" y2="801" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <text x="988" y="797" font-size="12" fill="#389e0d">是</text>
+  <path d="M 980 889 V 945 H 420 V 955" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 420 1009 V 1017 H 980 V 1027" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="1098" x2="980" y2="1116" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="1187" x2="980" y2="1205" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="1276" x2="980" y2="1342" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 980 1413 V 1421 H 700 V 1431" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="700" y1="1502" x2="700" y2="1520" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <path d="M 700 1574 V 1582 H 980 V 1592" fill="none" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="1663" x2="980" y2="1681" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="1752" x2="980" y2="1770" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="980" y1="1841" x2="980" y2="1868" stroke="#404040" stroke-width="1.8" marker-end="url(#arrow)"/>
+  <line x1="865" y1="418" x2="820" y2="418" stroke="#8c8c8c" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrowG)"/>
+  <text x="838.5" y="412" font-size="12" fill="#8c8c8c">否</text>
+  <line x1="865" y1="745" x2="820" y2="745" stroke="#8c8c8c" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrowG)"/>
+  <text x="838.5" y="739" font-size="12" fill="#8c8c8c">否</text>
+  <line x1="1100" y1="1151.5" x2="1140" y2="1151.5" stroke="#722ed1" stroke-width="1.4" stroke-dasharray="5 4" marker-end="url(#arrowP)"/><rect x="0" y="1925" width="1400" height="77" fill="#f5f7fa"/><text x="14" y="1945" font-size="11.5" fill="#44546a">用例锚点：UC-02-03 步1–6；UC-02-02 步5–12；UC-02-01 / UC-16-01（材料）；UC-13-01 / UC-13-02（流水/匹配）</text><text x="14" y="1962" font-size="11.5" fill="#44546a">case 金额链：报销 800 → 公司欠款 800 → 补付 800 → 往来 0 → 报销单结清</text><text x="14" y="1979" font-size="11.5" fill="#44546a">仅正常场景：门禁阻断、驳回修订、作废等变体由自动化验收承担；虚线框仅为旁路提示。前置：用户/角色/流程职责/账号首改等基础数据预先准备（不在本图）。</text>
+  <rect x="0.5" y="0.5" width="1399" height="2001" fill="none" stroke="#d9d9d9"/>
+</svg>

@@ -20,19 +20,22 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { ApiError } from '../api/client';
 import {
+  advanceFilingsApi,
   directFilingsApi,
   expenseEntriesApi,
   invoicesApi,
+  type CostCenterOption,
   type DirectFiling,
   type DirectFilingLine,
-  type DirectFilingSavePayload,
+  type DirectFilingLinePayload,
+  type DirectFilingOptions,
   type DirectFilingStatus,
   type ExpenseEntryItem,
   type InvoiceItem,
   type InvoiceRef,
 } from '../api/reimbursement';
+import { errorText, formatDate, formatMoney } from '../utils/format';
 
 const STATUS_TAGS: Record<DirectFilingStatus, { color: string; text: string }> = {
   draft: { color: 'default', text: '草稿' },
@@ -43,24 +46,8 @@ const STATUS_TAGS: Record<DirectFilingStatus, { color: string; text: string }> =
   abandoned: { color: 'default', text: '已作废' },
 };
 
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
-
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
-
 function formatDay(value: string | null): string {
   return value ? new Date(value).toLocaleDateString('zh-CN') : '-';
-}
-
-function formatMoney(value: number | null, currency?: string | null): string {
-  if (value === null || value === undefined) {
-    return '-';
-  }
-  const amount = value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return currency ? `${amount} ${currency}` : amount;
 }
 
 function toDateInput(value: string | null): string {
@@ -141,10 +128,16 @@ function entryToDraft(entry: ExpenseEntryItem, invoices: InvoiceRef[], reimburse
   };
 }
 
-// 直报填报整页编辑器（步骤 10，UC-02-03 步骤 1–6、V1–V7、REV-EXP-45/46）：
+// 报销填报整页编辑器（直报 UC-02-03 / 备用金 UC-02-02，步骤 10）：
 // 申请信息与报销明细同页维护，消费与票据在材料弹层登记；只有显式保存才落草稿。
-// 提交前明细必须保存（有未保存编辑时禁用提交）；提交成功即申请生效、开户与报销单提交同时完成。
-export default function DirectFilingEditorPage() {
+// 直报可编辑事由与归属，提交同时成立申请与开户；备用金引用已放款申请，事由/归属/收款沿申请定格，
+// 提交只启动报销审批。提交前明细必须保存（有未保存编辑时禁用提交）。
+export default function DirectFilingEditorPage({ variant = 'direct' }: { variant?: 'direct' | 'advance' }) {
+  const isAdvance = variant === 'advance';
+  const listRoute = isAdvance ? '/reimbursement/advance-filings' : '/reimbursement/direct-filings';
+  const detailKey = isAdvance ? 'advance-filing' : 'direct-filing';
+  const listKey = isAdvance ? 'advance-filings' : 'direct-filings';
+  const pageTitle = isAdvance ? '备用金填报' : '直报填报';
   const { id } = useParams<{ id: string }>();
   const filingId = Number(id);
   const navigate = useNavigate();
@@ -174,13 +167,27 @@ export default function DirectFilingEditorPage() {
   const [abandonForm] = Form.useForm<{ reason: string }>();
 
   const detailQuery = useQuery({
-    queryKey: ['direct-filing', filingId],
-    queryFn: () => directFilingsApi.detail(filingId),
+    queryKey: [detailKey, filingId],
+    queryFn: () => (isAdvance ? advanceFilingsApi.detail(filingId) : directFilingsApi.detail(filingId)),
     enabled: Number.isFinite(filingId) && filingId > 0,
   });
   const optionsQuery = useQuery({
-    queryKey: ['direct-filings', 'options'],
-    queryFn: () => directFilingsApi.options(),
+    queryKey: [listKey, 'options'],
+    queryFn: async (): Promise<DirectFilingOptions> => {
+      if (isAdvance) {
+        const advance = await advanceFilingsApi.options();
+        return {
+          employeeId: advance.employeeId,
+          employeeName: advance.employeeName,
+          receivingAccountNo: null,
+          receivingAccountName: null,
+          costCenters: [] as CostCenterOption[],
+          companyName: advance.companyName,
+          companyTaxpayerNo: advance.companyTaxpayerNo,
+        };
+      }
+      return directFilingsApi.options();
+    },
   });
   const entriesQuery = useQuery({ queryKey: ['expense-entries'], queryFn: () => expenseEntriesApi.list() });
   const invoicesQuery = useQuery({ queryKey: ['invoices'], queryFn: () => invoicesApi.list() });
@@ -220,14 +227,17 @@ export default function DirectFilingEditorPage() {
   };
 
   const applySaved = (saved: DirectFiling) => {
-    queryClient.setQueryData(['direct-filing', filingId], saved);
+    queryClient.setQueryData([detailKey, filingId], saved);
     hydrate(saved);
-    void queryClient.invalidateQueries({ queryKey: ['direct-filings'] });
+    void queryClient.invalidateQueries({ queryKey: [listKey] });
     invalidateMaterials();
   };
 
   const saveMutation = useMutation({
-    mutationFn: (payload: DirectFilingSavePayload) => directFilingsApi.save(filingId, payload),
+    mutationFn: (payload: { purpose: string; costCenter: string; lines: DirectFilingLinePayload[] }) =>
+      isAdvance
+        ? advanceFilingsApi.save(filingId, { lines: payload.lines })
+        : directFilingsApi.save(filingId, payload),
     onSuccess: (saved) => {
       applySaved(saved);
       message.success('草稿已保存');
@@ -236,23 +246,28 @@ export default function DirectFilingEditorPage() {
   });
 
   const submitMutation = useMutation({
-    mutationFn: () => directFilingsApi.submit(filingId),
+    mutationFn: () => (isAdvance ? advanceFilingsApi.submit(filingId) : directFilingsApi.submit(filingId)),
     onSuccess: (saved) => {
       applySaved(saved);
-      message.success('已提交：费用申请生效、往来账户已开立并进入审批');
+      message.success(
+        isAdvance
+          ? '已提交：报销单进入审批，借款往来账户沿用放款时开立的那一户'
+          : '已提交：费用申请生效、往来账户已开立并进入审批',
+      );
     },
     onError: (error) => message.error(errorText(error)),
   });
 
   const abandonMutation = useMutation({
-    mutationFn: (reason: string) => directFilingsApi.abandon(filingId, reason),
+    mutationFn: (reason: string) =>
+      isAdvance ? advanceFilingsApi.abandon(filingId, reason) : directFilingsApi.abandon(filingId, reason),
     onSuccess: async () => {
       setAbandonOpen(false);
       abandonForm.resetFields();
-      await queryClient.invalidateQueries({ queryKey: ['direct-filings'] });
+      await queryClient.invalidateQueries({ queryKey: [listKey] });
       invalidateMaterials();
       message.success('填报已作废');
-      navigate('/reimbursement/direct-filings');
+      navigate(listRoute);
     },
     onError: (error) => message.error(errorText(error)),
   });
@@ -318,11 +333,11 @@ export default function DirectFilingEditorPage() {
   });
 
   if (detailQuery.isLoading) {
-    return <PageContainer header={{ title: '直报填报' }} loading />;
+    return <PageContainer header={{ title: pageTitle }} loading />;
   }
   if (detailQuery.isError || !detail) {
     return (
-      <PageContainer header={{ title: '直报填报' }} onBack={() => navigate('/reimbursement/direct-filings')}>
+      <PageContainer header={{ title: pageTitle }} onBack={() => navigate(listRoute)}>
         <Alert type="error" showIcon message={detailQuery.isError ? errorText(detailQuery.error) : '填报不存在'} />
       </PageContainer>
     );
@@ -362,19 +377,19 @@ export default function DirectFilingEditorPage() {
         content: '当前修改尚未保存，离开后不会保留。',
         okText: '放弃并返回',
         okButtonProps: { danger: true },
-        onOk: () => navigate('/reimbursement/direct-filings'),
+        onOk: () => navigate(listRoute),
       });
       return;
     }
-    navigate('/reimbursement/direct-filings');
+    navigate(listRoute);
   };
 
   const save = () => {
-    if (purpose.trim().length === 0) {
+    if (!isAdvance && purpose.trim().length === 0) {
       message.warning('请输入公务事由');
       return;
     }
-    if (costCenter.trim().length === 0) {
+    if (!isAdvance && costCenter.trim().length === 0) {
       message.warning('请选择费用归属');
       return;
     }
@@ -399,9 +414,10 @@ export default function DirectFilingEditorPage() {
       return;
     }
     Modal.confirm({
-      title: '提交直报填报',
-      content:
-        '提交将同时完成三件事：费用申请生效、开立零余额往来账户、报销单进入审批。提交后本轮材料冻结；若被驳回可修改后重新提交。',
+      title: isAdvance ? '提交备用金填报' : '提交直报填报',
+      content: isAdvance
+        ? '提交后报销单进入审批，本轮材料冻结；事由、归属与收款账户沿备用金申请定格，往来账户沿用放款时开立的那一户。若被驳回可修改后重新提交。'
+        : '提交将同时完成三件事：费用申请生效、开立零余额往来账户、报销单进入审批。提交后本轮材料冻结；若被驳回可修改后重新提交。',
       okText: '确认提交',
       onOk: () => submitMutation.mutate(),
     });
@@ -556,9 +572,13 @@ export default function DirectFilingEditorPage() {
   return (
     <PageContainer
       header={{
-        title: `直报填报 ${detail.id}`,
+        title: `${pageTitle} ${detail.id}`,
         onBack: back,
-        subTitle: editable ? '草稿可整单修改；提交前不会产生费用申请与往来账户' : detail.statusLabel,
+        subTitle: editable
+          ? isAdvance
+            ? '草稿可整单修改明细；事由、归属与收款账户沿备用金申请定格'
+            : '草稿可整单修改；提交前不会产生费用申请与往来账户'
+          : detail.statusLabel,
         tags: <Tag color={STATUS_TAGS[detail.status].color}>{STATUS_TAGS[detail.status].text}</Tag>,
         extra: editable
           ? [
@@ -573,7 +593,7 @@ export default function DirectFilingEditorPage() {
               >
                 提交填报
               </Button>,
-              ...(detail.sourceApplicationId === null
+              ...(isAdvance || detail.sourceApplicationId === null
                 ? [
                     <Button
                       key="abandon"
@@ -613,10 +633,14 @@ export default function DirectFilingEditorPage() {
             type="info"
             showIcon
             message="已提交，等待审批"
-            description={`费用申请已经生效并开立往来账户（申请编号 ${detail.sourceApplicationId ?? '-'}），本轮材料只读。`}
+            description={
+              isAdvance
+                ? `报销单已引用备用金申请（申请编号 ${detail.sourceApplicationId ?? '-'}），往来账户沿用放款时开立的那一户，本轮材料只读。`
+                : `费用申请已经生效并开立往来账户（申请编号 ${detail.sourceApplicationId ?? '-'}），本轮材料只读。`
+            }
           />
         )}
-        {optionsQuery.isSuccess && !options?.receivingAccountNo && (
+        {!isAdvance && optionsQuery.isSuccess && !options?.receivingAccountNo && (
           <Alert
             type="warning"
             showIcon
@@ -645,38 +669,47 @@ export default function DirectFilingEditorPage() {
             <Descriptions.Item label="公司抬头">{options?.companyName ?? '-'}</Descriptions.Item>
             <Descriptions.Item label="纳税人识别号">{options?.companyTaxpayerNo ?? '-'}</Descriptions.Item>
           </Descriptions>
-          <Form layout="vertical">
-            <Form.Item label="公务事由" required style={{ marginBottom: 16 }}>
-              <Input.TextArea
-                value={purpose}
-                disabled={!editable}
-                rows={3}
-                maxLength={200}
-                showCount
-                placeholder="填写本次公务事由"
-                onChange={(event) => {
-                  setPurpose(event.target.value);
-                  setDirty(true);
-                }}
-              />
-            </Form.Item>
-            <Form.Item label="费用归属" required style={{ marginBottom: 0 }}>
-              <Select
-                value={costCenter || undefined}
-                disabled={!editable}
-                loading={optionsQuery.isLoading}
-                placeholder="选择费用归属"
-                options={(options?.costCenters ?? []).map((item) => ({
-                  value: item.code,
-                  label: `${item.code} ${item.name}`,
-                }))}
-                onChange={(value) => {
-                  setCostCenter(value);
-                  setDirty(true);
-                }}
-              />
-            </Form.Item>
-          </Form>
+          {isAdvance ? (
+            <Descriptions column={1} size="small">
+              <Descriptions.Item label="公务事由">{detail.purpose || '-'}</Descriptions.Item>
+              <Descriptions.Item label="费用归属">
+                {detail.costCenterName ?? detail.costCenter ?? '-'}（沿备用金申请定格，不可修改）
+              </Descriptions.Item>
+            </Descriptions>
+          ) : (
+            <Form layout="vertical">
+              <Form.Item label="公务事由" required style={{ marginBottom: 16 }}>
+                <Input.TextArea
+                  value={purpose}
+                  disabled={!editable}
+                  rows={3}
+                  maxLength={200}
+                  showCount
+                  placeholder="填写本次公务事由"
+                  onChange={(event) => {
+                    setPurpose(event.target.value);
+                    setDirty(true);
+                  }}
+                />
+              </Form.Item>
+              <Form.Item label="费用归属" required style={{ marginBottom: 0 }}>
+                <Select
+                  value={costCenter || undefined}
+                  disabled={!editable}
+                  loading={optionsQuery.isLoading}
+                  placeholder="选择费用归属"
+                  options={(options?.costCenters ?? []).map((item) => ({
+                    value: item.code,
+                    label: `${item.code} ${item.name}`,
+                  }))}
+                  onChange={(value) => {
+                    setCostCenter(value);
+                    setDirty(true);
+                  }}
+                />
+              </Form.Item>
+            </Form>
+          )}
         </Card>
 
         <Card
@@ -1120,7 +1153,7 @@ export default function DirectFilingEditorPage() {
       </Modal>
 
       <Modal
-        title="作废直报填报"
+        title={isAdvance ? '作废备用金填报' : '作废直报填报'}
         open={abandonOpen}
         okText="作废"
         okButtonProps={{ danger: true }}
@@ -1136,7 +1169,11 @@ export default function DirectFilingEditorPage() {
           type="warning"
           showIcon
           message="作废后不可再提交，需要报销时请另起新填报"
-          description="作废会释放本填报占用的消费与票据。已成立且被驳回的填报，其费用申请保留但不再复用。"
+          description={
+            isAdvance
+              ? '作废会释放本填报占用的消费与票据；原备用金申请与借款往来账户不受影响，可另起填报继续报销。'
+              : '作废会释放本填报占用的消费与票据。已成立且被驳回的填报，其费用申请保留但不再复用。'
+          }
           style={{ marginBottom: 16 }}
         />
         <Form form={abandonForm} layout="vertical" preserve={false}>

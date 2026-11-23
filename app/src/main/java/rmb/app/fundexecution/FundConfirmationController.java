@@ -25,6 +25,7 @@ import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.integration.ExpenseApplicationService;
+import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService;
 import rmb.domain.fundexecution.BankStatement;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundConfirmationService;
@@ -36,6 +37,7 @@ import rmb.domain.fundexecution.MatchGroupDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeUser;
 import rmb.domain.reimbursement.ReimbursementOrder;
+import rmb.domain.reimbursement.ReimbursementOrderDAO;
 import rmb.domain.reimbursement.integration.ReimbursementSettlementService;
 
 // 执行确认（步骤 7，UC-13-02 主流程、V1、V5、V7）：
@@ -56,7 +58,8 @@ public class FundConfirmationController {
             String fundDirection, String fundDirectionLabel) {
     }
 
-    public record MatchDto(Long id, Long arrangementId, String sourceDescription, String fundDirection,
+    public record MatchDto(Long id, Long arrangementId, String sourceTypeLabel, String sourceDescription,
+            String fundDirection,
             String fundDirectionLabel, String counterpartyAccount, BigDecimal arrangementAmount, String currency,
             BigDecimal netAmount, List<MatchedStatementDto> statements, String matchedBy, Date matchedAt) {
     }
@@ -80,6 +83,12 @@ public class FundConfirmationController {
 
     @Autowired
     private ExpenseApplicationService applicationService;
+
+    @Autowired
+    private ExpenseAuthorizationTransactionService authorizationTransactionService;
+
+    @Autowired
+    private ReimbursementOrderDAO reimbursementOrderDAO;
 
     @Autowired
     private ReimbursementSettlementService reimbursementSettlementService;
@@ -156,9 +165,43 @@ public class FundConfirmationController {
     private MatchDto confirm(FundArrangement arrangement, List<BankStatement> statements, Employee employee) {
         MatchGroup matchedGroup = confirmationService.confirm(statements, List.of(arrangement),
                 employee.getName(), new Date());
+        // 先按「已放款」识别退款/补付，再登记首次放款：放款登记后形式已转已放款，顺序不能倒置
+        registerAdvanceSettlement(arrangement);
         registerAdvanceDisbursement(arrangement);
         registerReimbursementSettlement(arrangement);
         return toDto(matchedGroup);
+    }
+
+    // UC-01-03 步骤 6–7、V2：退款与备用金差额补付按「已办理＋已匹配」登记。
+    // 首次放款的付款安排此时形式仍在待放款，不进入本分支。
+    private void registerAdvanceSettlement(FundArrangement arrangement) {
+        FundSourceRef source = arrangement.getSource();
+        if (source == null || !EXPENSE_APPLICATION_SOURCE.equals(source.getSource()) || source.getId() == null) {
+            return;
+        }
+        ExpenseApplication application = objectFactory.get(ExpenseApplication.class, source.getId());
+        if (application == null) {
+            return;
+        }
+        ApplicationProposal proposal = application.getEffectiveProposal();
+        AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
+        if (form == null || !Boolean.TRUE.equals(form.isDisbursed())) {
+            return;
+        }
+        String matchId = String.valueOf(arrangement.getMatchGroup().getId());
+        if (arrangement.getFundDirection() == FundDirection.refund) {
+            authorizationTransactionService.registerRefund(application, matchId, new Date(), arrangement.getAmount());
+            return;
+        }
+        if (arrangement.getFundDirection() == FundDirection.payment) {
+            ReimbursementOrder order = reimbursementOrderDAO.findEffectiveBySourceApplication(
+                    application.getId(), EXPENSE_APPLICATION_SOURCE);
+            if (order == null) {
+                throw ApiRejection.badRequest("REIMBURSEMENT_ORDER_NOT_FOUND",
+                        "未找到待结清的报销单，不能登记备用金补付结清");
+            }
+            reimbursementSettlementService.registerAdjustmentSettled(order, arrangement, new Date());
+        }
     }
 
     // 步骤 10：备用金首次放款按「已办理＋已匹配」登记；退款与差额补付的登记归各自用例
@@ -233,6 +276,7 @@ public class FundConfirmationController {
         return new MatchDto(
                 matchedGroup.getId(),
                 arrangement == null ? null : arrangement.getId(),
+                FundSourceLabels.labelOf(source == null ? null : source.getSource()),
                 source == null ? null : source.getDescription(),
                 arrangement == null || arrangement.getFundDirection() == null ? null
                         : arrangement.getFundDirection().name(),
@@ -247,12 +291,6 @@ public class FundConfirmationController {
     }
 
     private String directionLabelOf(FundDirection direction) {
-        if (direction == null) {
-            return null;
-        }
-        return switch (direction) {
-            case payment -> "付款（企业→员工）";
-            case refund -> "退款（员工→企业）";
-        };
+        return FundDirectionLabels.labelOf(direction);
     }
 }

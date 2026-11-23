@@ -45,7 +45,7 @@ public class DevSeed implements CommandLineRunner {
     // 开发桩审批人与出纳：备用金审批按「财务审批」职责取人，资金安排由「出纳」承接
     private static final String SEED_APPROVER_ID = "E1002";
 
-    // 开发桩员工登录密码：仅供联调首次登录，账号仍为待首改，登录后须改密（UC-11-01、REV-ORG-07）
+    // 开发桩员工登录密码：种子会补做首改，使账号可直接用于联调与走查（UC-11-01、REV-ORG-07）
     private static final String DEV_EMPLOYEE_PASSWORD = "E1001dev1";
     private static final String DEV_APPROVER_PASSWORD = "E1002dev2";
 
@@ -77,8 +77,9 @@ public class DevSeed implements CommandLineRunner {
 
     private final BudgetFixtureDAO budgetDAO;
 
-    // 税务验真桩的开发票据：本地收票联调使用，未预置的票号一律视为验真失败
-    private static final String DEV_VERIFIED_INVOICE_NO = "DEV-INV-0001";
+    // 税务验真桩的开发票据：本地收票联调使用，未预置的票号一律视为验真失败。
+    // 0001 沿用既有演示脚本；0101/0102 供同一申请多次报销的走查（每次收票须用未查重的新票号）。
+    private static final String[] DEV_VERIFIED_INVOICE_NOS = {"DEV-INV-0001", "DEV-INV-0101", "DEV-INV-0102"};
 
     private final DutyConfigurationService dutyService;
 
@@ -167,8 +168,9 @@ public class DevSeed implements CommandLineRunner {
     }
 
     // 账号与流程身份分离（REV-AC-03/REV-AC-07）：员工流程身份已随建档自动绑定到同工号账号（REV-ORG-07），
-    // admin 保持纯管理账号，不再占用员工流程身份。此处只把仍未首改的开发桩账号密码重置为约定值并打印一次，
-    // 供联调以员工身份登录；档案不存在或尚未开通账号时跳过。绑定不改账号状态与授权判定。
+    // admin 保持纯管理账号，不再占用员工流程身份。此处只处理仍未首改的开发桩账号：重置为约定密码并补做首改，
+    // 转为正常状态；权限判定要求账号正常（isAllowed），否则免密走查会被判无权限。
+    // 档案不存在或尚未开通账号时跳过；已正常的账号不动，重启不重置联调状态。
     private void seedEmployeeLogin(String employeeId, String password) {
         Account account = accountService.findByAccountId(employeeId);
         if (account == null || account.getUser() == null) {
@@ -178,7 +180,9 @@ public class DevSeed implements CommandLineRunner {
             return;
         }
         accountService.resetPassword(account, password);
-        log.warn("dev 种子：员工 {} 的登录密码已重置为 {}（待首改，登录后须修改）", employeeId, password);
+        account.changePassword(PasswordPolicy.hash(password));
+        log.warn("dev 种子：员工 {} 的登录密码已重置为 {}，并补做首改转为正常（走查免密登录直接可用）",
+                employeeId, password);
     }
 
     // 流程职责指定（UC-11-05）：财务审批与出纳各自指定到开发桩审批人；重复执行幂等（V1–V3）。
@@ -205,11 +209,13 @@ public class DevSeed implements CommandLineRunner {
         }
     }
 
-    // 税务验真桩（测试/联调用）：只预置一个可通过验真的票号，其余票号仍按未通过处理。
+    // 税务验真桩（测试/联调用）：预置少量可通过验真的票号，其余票号仍按未通过处理。
     private void seedTaxVerifyFixture() {
-        if (taxVerifyDAO.findByInvoiceNo(DEV_VERIFIED_INVOICE_NO) == null) {
-            taxVerifyDAO.create(DEV_VERIFIED_INVOICE_NO, true);
-            log.info("dev 种子：票号 {} 的税务验真桩已预置为通过", DEV_VERIFIED_INVOICE_NO);
+        for (String invoiceNo : DEV_VERIFIED_INVOICE_NOS) {
+            if (taxVerifyDAO.findByInvoiceNo(invoiceNo) == null) {
+                taxVerifyDAO.create(invoiceNo, true);
+                log.info("dev 种子：票号 {} 的税务验真桩已预置为通过", invoiceNo);
+            }
         }
     }
 

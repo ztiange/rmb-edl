@@ -5,7 +5,9 @@ import { NAV_ROUTES, PERM } from './auth/permissions';
 import BasicLayout from './layouts/BasicLayout';
 import AccountsPage from './pages/AccountsPage';
 import AdvanceApplicationsPage from './pages/AdvanceApplicationsPage';
-import ApprovalsPage from './pages/ApprovalsPage';
+import AdvanceFilingEditorPage from './pages/AdvanceFilingEditorPage';
+import AdvanceFilingsPage from './pages/AdvanceFilingsPage';
+import AdvanceSettlementsPage from './pages/AdvanceSettlementsPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import DirectFilingEditorPage from './pages/DirectFilingEditorPage';
 import DirectFilingsPage from './pages/DirectFilingsPage';
@@ -14,17 +16,18 @@ import EmployeesPage from './pages/EmployeesPage';
 import HomePage from './pages/HomePage';
 import LoginPage from './pages/LoginPage';
 import PendingArrangementsPage from './pages/PendingArrangementsPage';
-import ReimbursementApprovalsPage from './pages/ReimbursementApprovalsPage';
 import RolesPage from './pages/RolesPage';
 import StatementImportPage from './pages/StatementImportPage';
+import TaskWorkbenchPage from './pages/TaskWorkbenchPage';
 
 // 路由表由 NAV_ROUTES 派生：菜单与守卫共用同一份路径与权限声明。
 const PAGES: Record<string, ReactNode> = {
   '/': <HomePage />,
   '/reimbursement/direct-filings': <DirectFilingsPage />,
-  '/reimbursement/approvals': <ReimbursementApprovalsPage />,
+  '/reimbursement/advance-filings': <AdvanceFilingsPage />,
+  '/workflow/tasks': <TaskWorkbenchPage />,
   '/authorder/advance-applications': <AdvanceApplicationsPage />,
-  '/authorder/approvals': <ApprovalsPage />,
+  '/authorder/advance-settlements': <AdvanceSettlementsPage />,
   '/fundexecution/arrangements': <PendingArrangementsPage />,
   '/fundexecution/statement-import': <StatementImportPage />,
   '/organization/employees': <EmployeesPage />,
@@ -52,6 +55,14 @@ export default function App() {
           element={
             <RequirePermission permission={PERM.fileDirect}>
               <DirectFilingEditorPage />
+            </RequirePermission>
+          }
+        />
+        <Route
+          path="/reimbursement/advance-filings/:id"
+          element={
+            <RequirePermission permission={PERM.fileAdvance}>
+              <AdvanceFilingEditorPage />
             </RequirePermission>
           }
         />

@@ -16,7 +16,6 @@ class "资金来源引用" as FundSourceRef <<ref-contract>> {
 class "办理声明" as Declaration {
   声明人
   声明时间
-  凭证号 [0..1]
 }
 class "银行流水" as Statement {
   银行流水号 : 文本

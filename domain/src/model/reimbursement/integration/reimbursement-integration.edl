@@ -240,6 +240,23 @@ package rmb.domain.reimbursement.integration {
             rebOrder.abandon(operator.name, new Date(), reason)
         }
 
+        // UC-02-02 步骤 3–4（备用金形式 V11）：申请与往来账户已随放款成立，提交只做受理门禁并启动报销审批；
+        // 不另建申请、不开户。事由、归属与收款账户沿申请定格，门禁直读已冻结材料。
+        op submitAdvanceFiling(operator : Employee, rebOrder : ReimbursementOrder, companyName : String,
+                companyTaxpayerNo : String, submittedAt : Date) : void {
+            assertAdvanceDraftOwner(operator, rebOrder)
+            Assert(submittedAt !== null, '提交时间不能为空')
+            rebOrder.assertSubmittable(companyName, companyTaxpayerNo)
+            approvalService.ensureApproverAvailable()
+            rebOrder.submit(companyName, companyTaxpayerNo, submittedAt)
+        }
+
+        // UC-02-02 V2（备用金形式）：作废草稿释放全部征召占用并留痕；原备用金申请与借款往来不受影响。
+        op abandonAdvanceFiling(operator : Employee, rebOrder : ReimbursementOrder, reason : String) : void {
+            assertAdvanceDraftOwner(operator, rebOrder)
+            rebOrder.abandon(operator.name, new Date(), reason)
+        }
+
         // 步骤 2：默认沿用消费金额；也可显式录入不超过消费金额的报销金额。
         op addLine(rebOrder : ReimbursementOrder, entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
             addLine(rebOrder, entry, invoices, copyMoney(entry.amount))
@@ -298,6 +315,17 @@ package rmb.domain.reimbursement.integration {
             Assert(operator.getId() == rebOrder.applicant.getId()
                 && rebOrder.applicant.getSource() == 'rmb.domain.organization.Employee',
                 '直报填报仅限本人办理，不支持代办')
+        }
+
+        // 备用金填报仅限本人办理；草稿（含驳回回草稿）可提交或作废，事由与归属沿申请定格不可改。
+        private op assertAdvanceDraftOwner(operator : Employee, rebOrder : ReimbursementOrder) : void {
+            Assert(operator !== null && rebOrder !== null && rebOrder.applicant !== null,
+                '操作人与填报人不能为空')
+            Assert(!rebOrder.directFiling, '只有备用金报销可执行此操作')
+            Assert(rebOrder.isDraft, '只有草稿可执行此操作')
+            Assert(operator.getId() == rebOrder.applicant.getId()
+                && rebOrder.applicant.getSource() == 'rmb.domain.organization.Employee',
+                '备用金报销仅限本人办理，不支持代办')
         }
 
         // 收款账号与户名必须齐全且户名与申请人一致；由系统按员工主数据取得，员工不可编辑。

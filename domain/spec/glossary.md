@@ -75,7 +75,7 @@
 | 出纳 / 资金执行 | Cashier / Fund Execution | 执行收付、登记流水、对账；与审批 / 记账 / 财务审核职责分离。 | |
 | 资金安排 | Payment Instruction | 由已成立业务理由装配的唯一一笔收付款安排（来源 / 方向 / 金额币种定格）。 | |
 | 办理方式 | Handling Arrangement | 资金安排"怎么付 / 收"的承载（网银手工 / 银企直连 / 对方转入 / 工资扣回）。 | |
-| 已办理 | Handled | 办理完成后由办理人（出纳 / 员工）在所属业务用例中登记的声明事实（声明人、时间、可选凭证号）；不是确认，不等于到账。 | |
+| 已办理 | Handled | 办理完成后由办理人（出纳 / 员工）在所属业务用例中登记的声明事实（声明人、时间）；凭证信息以银行流水为准，不是确认，不等于到账。 | |
 | <a id="pending-match-arrangement"></a>待匹配资金安排 | Payment Instruction Pending Match | 已登记「已办理」声明、尚未建立有效流水匹配关系的资金安排；是既有资金安排所处的业务条件。 | 列表进入、移出与重试见 [UC-13-02 §7.1](modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md#71-待匹配资金安排列表)。 |
 | 已匹配 | Matched | 流水与资金安排建立有效对应关系的确认事实；流水是证据，不是账本。 | 匹配约束见 [UC-13-02 §7](modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md#7-业务规则)，方向与净额见 [§7.2](modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md#72-方向与匹配净额)。 |
 | 执行确认 | Execution Confirmation | 资金执行以银行流水匹配证实「已办理」声明的结论；到账与结清由消费方判定。 | |

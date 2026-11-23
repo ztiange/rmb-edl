@@ -63,9 +63,14 @@ class AppPermissionCatalogTest {
         assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE));
         assertNotNull(rbacService.findAction(Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT));
         assertNotNull(rbacService.findAction(Permissions.DUTY, Permissions.CONFIGURE_DUTY));
+        // 步骤 12 新增：备用金结清本人发起与财务代发起分开授权（UC-01-03）
+        assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE));
+        assertNotNull(rbacService.findAction(Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE_ANY));
         // 直报填报归 module-02（UC-02-03、REV-EXP-46）；报销审批与填报分开授权（REV-EXP-47）
         assertNotNull(rbacService.findAction(Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT));
         assertNotNull(rbacService.findAction(Permissions.REIMBURSEMENT, Permissions.APPROVE_FILING));
+        // 备用金填报归 module-02（UC-02-02 步骤 1–4、V11）：与直报填报分开授权
+        assertNotNull(rbacService.findAction(Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE));
         // 解除资金匹配（UC-13-02 V7）：与办理安排分开授权
         assertNotNull(rbacService.findAction(Permissions.FUNDEXECUTION, Permissions.RELEASE_MATCH));
 
@@ -134,10 +139,17 @@ class AppPermissionCatalogTest {
         accountService.resetPassword(account, "TempPass#123");
         accountService.changePassword(account, "TempPass#123", "ClaimantPass#123");
 
-        // 2. 绑定报销经办角色 → 获得直报填报能力（REV-EXP-46）
+        // 2. 绑定报销经办角色 → 获得直报填报与本人备用金结清能力（REV-EXP-46、UC-01-03）
         assertTrue(Boolean.TRUE.equals(catalogService.bootstrapExpenseClaimant(accountId)));
         assertTrue(Boolean.TRUE.equals(
                 accountService.isAllowed(account, Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(account, Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE)));
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(account, Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE)));
+        // 本人发起不等于可代他人发起
+        assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(account, Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE_ANY)));
 
         // 3. 不连带其他模块能力
         assertFalse(Boolean.TRUE.equals(
@@ -166,7 +178,12 @@ class AppPermissionCatalogTest {
         assertFalse(Boolean.TRUE.equals(
                 accountService.isAllowed(approver, Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT)));
         assertFalse(Boolean.TRUE.equals(
+                accountService.isAllowed(approver, Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE)));
+        assertFalse(Boolean.TRUE.equals(
                 accountService.isAllowed(approver, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT)));
+        // 财务可代借款人发起结清并查看全部借款，但不代为声明退款办理（UC-01-03 步骤 5）
+        assertTrue(Boolean.TRUE.equals(
+                accountService.isAllowed(approver, Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE_ANY)));
 
         // 2. 出纳：只能承接资金安排，不能审批或申请
         String cashierId = "catalog-cashier-test";

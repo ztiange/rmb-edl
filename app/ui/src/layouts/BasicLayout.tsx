@@ -3,7 +3,6 @@ import {
   AuditOutlined,
   BankOutlined,
   CloudUploadOutlined,
-  FileDoneOutlined,
   FileTextOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
@@ -16,14 +15,13 @@ import { Button, Dropdown, Result, Space, Spin } from 'antd';
 import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { NAV_ROUTES } from '../auth/permissions';
+import { NAV_ROUTES, type Permission } from '../auth/permissions';
 
 // 菜单图标按路由声明：侧栏折叠时只显示图标，缺图标会退化成名称首字
 const MENU_ICONS: Record<string, ReactNode> = {
   '/reimbursement/direct-filings': <FileTextOutlined />,
-  '/reimbursement/approvals': <FileDoneOutlined />,
+  '/workflow/tasks': <AuditOutlined />,
   '/authorder/advance-applications': <AccountBookOutlined />,
-  '/authorder/approvals': <AuditOutlined />,
   '/fundexecution/arrangements': <BankOutlined />,
   '/fundexecution/statement-import': <CloudUploadOutlined />,
   '/organization/employees': <TeamOutlined />,
@@ -36,7 +34,7 @@ const MENU_ICONS: Record<string, ReactNode> = {
 // 菜单由 NAV_ROUTES 按权限过滤，路由守卫用同一份声明与同一判定；
 // 页面内仍以后端授权为准，菜单隐藏不作为安全边界。
 export default function BasicLayout() {
-  const { session, isLoading, permissionStatus, can, reloadPermissions, logout } = useAuth();
+  const { session, isLoading, permissionStatus, can, canAny, reloadPermissions, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
 
@@ -72,9 +70,14 @@ export default function BasicLayout() {
     );
   }
 
-  const routes = NAV_ROUTES.filter(
-    (route) => route.permission === null || can(route.permission),
-  ).map(({ path, name }) => ({ path, name, icon: MENU_ICONS[path] }));
+  const routes = NAV_ROUTES.filter((route) => {
+    if (route.permission === null) {
+      return true;
+    }
+    return Array.isArray(route.permission)
+      ? canAny(route.permission as readonly Permission[])
+      : can(route.permission as Permission);
+  }).map(({ path, name }) => ({ path, name, icon: MENU_ICONS[path] }));
 
   return (
     <ProLayout

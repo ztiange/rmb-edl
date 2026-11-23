@@ -86,7 +86,7 @@
 | 批量导入流水 | 出纳 | 已解析的流水行（账户、流水号、方向、金额、日期、原始行），文件解析在应用层（[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)） | 整批入库或整批拒绝，批次留痕 | [UC-13-01 步骤 1–4](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、V1/V3/V4/V5 |
 | 形成资金安排 | 来源业务（经编排） | `FundSourceRef` 绑定、收付方向、金额、对方账号、匹配基准日期 | 安排成立并定格来源，待办理 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
 | 查询待办理安排 | 出纳、应用编排 | — | 尚未登记办理声明的安排（含来源与方向） | [UC-01-01 步骤 7–8](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md) |
-| 登记办理声明 | 所属业务用例（经编排） | 安排标识、声明人、时间、可选凭证号 | 已办理，进入待匹配列表 | [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
+| 登记办理声明 | 所属业务用例（经编排） | 安排标识、声明人、时间 | 已办理，进入待匹配列表 | [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
 | 发起匹配 | 出纳 | 从待匹配列表发起（自动优先） | 匹配组成立、安排已匹配并销办；未成立保留重试 | [UC-13-02 步骤 1–4](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md)、V5 |
 | 人工匹配 | 出纳 | 安排及选定流水 | 全部匹配规则校验，通过后同自动匹配结果 | UC-13-02 V1 |
 | 解除匹配 | 具解除权限的办理人 | 匹配组标识 | 未用于收付登记则整组解除并恢复列表与待办；否则拒绝 | UC-13-02 V7、§7.3 |

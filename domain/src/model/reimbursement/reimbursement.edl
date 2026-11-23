@@ -343,6 +343,13 @@ package rmb.domain.reimbursement {
                 it.receivingAccountName := receivingAccountName
             ]
         }
+
+        // UC-01-03 V2：备用金补付安排以费用申请为来源，匹配成立后按申请定位待结清的报销单。
+        op findEffectiveBySourceApplication(applicationId : Long, source : String) : ReimbursementOrder {
+            #[from ReimbursementOrder as o where o.sourceApplication.id = {applicationId}].list.findFirst[
+                it.sourceApplication.getSource() == source && it.isEffective
+            ]
+        }
     }
 
     // 直报填报列表（UC-02-03）：本人直报草稿/已提交填报，按申请人筛选。

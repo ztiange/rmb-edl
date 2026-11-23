@@ -7,6 +7,7 @@ import { accountsApi, type AccountItem, type AccountStatus } from '../api/access
 import { ApiError } from '../api/client';
 import { Access } from '../auth/Access';
 import { PERM } from '../auth/permissions';
+import { errorText } from '../utils/format';
 
 const PASSWORD_HINT = '8-64 位，须同时包含字母和数字';
 const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/;
@@ -17,10 +18,6 @@ const STATUS_TAGS: Record<AccountStatus, { color: string; text: string }> = {
   inactive: { color: 'default', text: '停用' },
   terminated: { color: 'default', text: '终止' },
 };
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
 
 // 账号管理（UC-12-02 流程 B/C/D/E）：列表、开通、重置临时密码、停用与启用、绑定流程身份。
 // 流程 E 只面向手工开通与存量账号（建档自动开通的账号已随建档绑定，REV-ORG-07）。

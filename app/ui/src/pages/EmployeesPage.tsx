@@ -7,6 +7,7 @@ import { ApiError } from '../api/client';
 import { employeesApi, type EmployeeItem, type EmployeeStatus } from '../api/organization';
 import { Access } from '../auth/Access';
 import { PERM } from '../auth/permissions';
+import { errorText } from '../utils/format';
 
 const STATUS_TAGS: Record<EmployeeStatus, { color: string; text: string }> = {
   onjob: { color: 'green', text: '在职' },
@@ -33,10 +34,6 @@ interface SaveResult {
   employeeId: string;
   temporaryPassword: string | null;
   workflowIdentityBound: boolean;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
 }
 
 // 员工管理（UC-11-01 建档与档案维护、UC-11-02 离职）：

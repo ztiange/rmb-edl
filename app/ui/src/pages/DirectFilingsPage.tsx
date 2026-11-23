@@ -4,7 +4,6 @@ import { Alert, Button, Empty, Form, Input, Modal, Select, Space, Table, Tag, Ty
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ApiError } from '../api/client';
 import {
   directFilingsApi,
   type DirectFiling,
@@ -12,6 +11,7 @@ import {
 } from '../api/reimbursement';
 import { Access } from '../auth/Access';
 import { PERM } from '../auth/permissions';
+import { errorText, formatDate, formatMoney } from '../utils/format';
 
 const STATUS_TAGS: Record<DirectFilingStatus, { color: string; text: string }> = {
   draft: { color: 'default', text: '草稿' },
@@ -21,22 +21,6 @@ const STATUS_TAGS: Record<DirectFilingStatus, { color: string; text: string }> =
   settled: { color: 'default', text: '已结清' },
   abandoned: { color: 'default', text: '已作废' },
 };
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError ? error.message : '网络错误，请稍后重试';
-}
-
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleString('zh-CN', { hour12: false }) : '-';
-}
-
-function formatMoney(value: number | null, currency?: string | null): string {
-  if (value === null || value === undefined) {
-    return '-';
-  }
-  const amount = value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return currency ? `${amount} ${currency}` : amount;
-}
 
 const EMPTY_FORM = { purpose: '', costCenter: '' };
 

@@ -109,6 +109,54 @@ export const directFilingsApi = {
     api.post<DirectFiling>(`${filingPath(id)}/abandon`, { reason }),
 };
 
+// 备用金填报（UC-02-02 步骤 1–4、V11）：引用已放款备用金申请整单填报消费与票据明细，
+// 事由、归属与收款账户沿申请定格不可改；申请与往来账户已随放款成立，提交只启动报销审批。
+// 报销单 DTO 与直报共用同一形状（DirectFiling），sourceApplicationId 指向所引用的备用金申请。
+export interface AdvanceApplicationOption {
+  id: number;
+  purpose: string;
+  costCenter: string;
+  costCenterName: string | null;
+  amount: number;
+  currency: string;
+  receivingAccountNo: string | null;
+  receivingAccountName: string | null;
+  balance: number | null;
+}
+
+export interface AdvanceFilingOptions {
+  employeeId: string;
+  employeeName: string;
+  companyName: string | null;
+  companyTaxpayerNo: string | null;
+  applications: AdvanceApplicationOption[];
+}
+
+// 整单保存只替换明细；事由与归属沿申请定格，不接受编辑。
+export interface AdvanceFilingSavePayload {
+  lines: DirectFilingLinePayload[];
+}
+
+const advanceFilingBase = '/api/reimbursement/advance-filings';
+
+const advanceFilingPath = (id: number) => `${advanceFilingBase}/${id}`;
+
+export const advanceFilingsApi = {
+  list: ({ page, size }: { page: number; size: number }) => {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    return api.get<DirectFilingPage>(`${advanceFilingBase}?${params.toString()}`);
+  },
+  options: () => api.get<AdvanceFilingOptions>(`${advanceFilingBase}/options`),
+  create: (payload: { applicationId: number }) =>
+    api.post<DirectFiling>(advanceFilingBase, payload),
+  detail: (id: number) => api.get<DirectFiling>(advanceFilingPath(id)),
+  save: (id: number, payload: AdvanceFilingSavePayload) =>
+    api.put<DirectFiling>(advanceFilingPath(id), payload),
+  submit: (id: number) => api.post<DirectFiling>(`${advanceFilingPath(id)}/submit`),
+  abandon: (id: number, reason: string) =>
+    api.post<DirectFiling>(`${advanceFilingPath(id)}/abandon`, { reason }),
+};
+
 // 消费登记（UC-02-01）：本人登记的流水，被直报明细征召后不可修改或作废。
 export interface ExpenseEntryItem {
   id: number;
@@ -196,6 +244,8 @@ export interface PendingFilingApproval {
   dutyLabel: string;
   submittedAt: string;
   outcome: string;
+  taskId: number | null;
+  actions: import('./authorder').TaskAction[];
 }
 
 export interface PendingFilingApprovalPage {

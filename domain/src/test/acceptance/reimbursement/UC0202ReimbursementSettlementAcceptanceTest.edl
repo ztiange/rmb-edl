@@ -140,7 +140,7 @@ package rmb.domain.authorder {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-800')))
 
             // 6. 出纳办理声明并完成流水匹配 → 登记补付事实，往来归零，本张报销结清
-            supplement.declare('验收出纳', new Date(), 'V-UC0202D-SUPPLEMENT')
+            supplement.declare('验收出纳', new Date())
             matchArrangement(supplement, 'B-UC0202D-SUPPLEMENT', 'COMPANY-UC0202D')
             settlementService.registerAdjustmentSettled(rebOrder, supplement, new Date())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
@@ -188,9 +188,9 @@ package rmb.domain.authorder {
             assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
 
             // 4. 员工从原备用金申请发起余款退款，本张已完成结果保持；办理并匹配后借款经济结清
-            val refund := advanceFundService.arrangeRefund(application, 'COMPANY-UC0202A', money(new BigDecimal('3133')))
+            val refund := advanceFundService.arrangeRefund(application, money(new BigDecimal('3133')))
             assertTrue(order1.isSettled)
-            refund.declare(employee.name, new Date(), 'V-UC0202A-REFUND')
+            refund.declare(employee.name, new Date())
             matchArrangement(refund, 'B-UC0202A-REFUND', 'COMPANY-UC0202A')
             transactionService.registerRefund(application, String.valueOf(refund.matchGroup.getId()), new Date(), money(new BigDecimal('3133')))
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
@@ -227,7 +227,7 @@ package rmb.domain.authorder {
             assertNull(arrangementDAO.findBySource(supplementOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
 
             // 7. 差额补付办理并匹配 → 交回报销登记本张结清，同时完成备用金经济结清
-            supplement.declare('验收出纳', new Date(), 'V-UC0202A-SUPPLEMENT')
+            supplement.declare('验收出纳', new Date())
             matchArrangement(supplement, 'B-UC0202A-SUPPLEMENT', 'COMPANY-UC0202A')
             settlementService.registerAdjustmentSettled(supplementOrder, supplement, new Date())
             assertEquals(0, supplementAccount.balance.amount.compareTo(BigDecimal.ZERO))
@@ -372,7 +372,7 @@ package rmb.domain.authorder {
             val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意备用金申请')
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
-            arrangement.declare('验收出纳', new Date(), 'V-' + bankRef)
+            arrangement.declare('验收出纳', new Date())
             matchArrangement(arrangement, bankRef, 'COMPANY-UC0202A')
             applicationService.registerDisbursement(application, new Date())
             application

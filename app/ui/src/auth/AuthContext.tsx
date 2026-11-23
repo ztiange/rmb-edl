@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { authApi, type SessionInfo } from '../api/auth';
+import { authApi, devAuthApi, type SessionInfo } from '../api/auth';
 import { ApiError } from '../api/client';
 import { permCode, type Permission } from './permissions';
 
@@ -12,10 +12,12 @@ interface AuthState {
   isLoading: boolean;
   permissionStatus: PermissionStatus;
   login: (accountId: string, password: string) => Promise<SessionInfo>;
+  devLogin: (accountId: string) => Promise<SessionInfo>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   reloadPermissions: () => Promise<void>;
   can: (permission: Permission) => boolean;
+  canAny: (permissions: readonly Permission[]) => boolean;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -70,14 +72,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [permissionStatus, permissionSet],
   );
 
+  const canAny = useCallback(
+    (permissions: readonly Permission[]) => permissions.some((permission) => can(permission)),
+    [can],
+  );
+
   const value: AuthState = {
     session,
     isLoading: meQuery.isLoading,
     permissionStatus,
     can,
+    canAny,
     login: async (accountId, password) => {
       const result = await authApi.login(accountId, password);
       await queryClient.invalidateQueries({ queryKey: ['me'] });
+      await queryClient.invalidateQueries({ queryKey: ['permissions'] });
+      return result;
+    },
+    // 开发免密登录：直接写入会话结果，避免守卫在 me 重取前把页面弹回登录页
+    devLogin: async (accountId) => {
+      const result = await devAuthApi.login(accountId);
+      queryClient.setQueryData(['me'], result);
       await queryClient.invalidateQueries({ queryKey: ['permissions'] });
       return result;
     },

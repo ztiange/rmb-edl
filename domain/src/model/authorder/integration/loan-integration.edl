@@ -28,6 +28,7 @@ package rmb.domain.authorder.integration {
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundMatchRegistrationService
     import rmb.domain.fundexecution.MatchUsagePort
+    import rmb.domain.fundexecution.integration.CashAdvanceFundService
     import rmb.domain.fundexecution.integration.ExpenseApplicationFundService
     import static com.uniquesoft.uidl.validation.Validates.*
 
@@ -243,6 +244,33 @@ package rmb.domain.authorder.integration {
             val result := new ReceivingAccount
             result.accountNo := accountNo
             result.accountName := accountName
+            result
+        }
+    }
+
+    // UC-01-03 步骤 1–3：退款结清入口。方向与金额以实际往来余额为依据：
+    // 只有已放款且员工欠公司时形成退款安排，金额取当前余额；公司欠款的补付与零余额平账由报销认账后编排转入，不经本入口。
+    service AdvanceSettlementService {
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject refundFundService : CashAdvanceFundService
+
+        op initiateRefund(application : ExpenseApplication) : FundArrangement {
+            Assert(application !== null && application.category == ExpenseApplicationCategory.advance,
+                '只有备用金申请可以发起结清')
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
+                '备用金尚未放款或已经济结清，不能发起退款结清')
+            val account := accountDAO.findByApplication(application.getId(), typeof(ExpenseApplication).getName())
+            Assert(account !== null, '费用申请尚未开立往来账户')
+            Assert(account.balance.amount.signum() > 0, '只有员工欠公司时才能发起退款结清')
+            refundFundService.arrangeRefund(application, copy(account.balance))
+        }
+
+        // 安排各自持有嵌入金额，避免余额值对象被安排实体共享。
+        private op copy(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
             result
         }
     }

@@ -152,20 +152,15 @@ class FundConfirmationControllerTest {
                 .andExpect(status().isForbidden());
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + arrangement.getId() + "/declare")
                         .session(applicant)
-                        .header(CSRF_HEADER, CSRF_VALUE)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"voucherNo\":\"V-1\"}"))
+                        .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isForbidden());
 
         // 4. 出纳声明已办理 → 移出待办理、进入待匹配列表（步骤 8、UC-13-02 §7.1）
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + arrangement.getId() + "/declare")
                         .session(cashier)
-                        .header(CSRF_HEADER, CSRF_VALUE)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"voucherNo\":\"V-1\"}"))
+                        .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.declaredBy").value("王五"))
-                .andExpect(jsonPath("$.voucherNo").value("V-1"));
+                .andExpect(jsonPath("$.declaredBy").value("王五"));
         mockMvc.perform(get(ARRANGEMENT_BASE + "/pending").session(cashier))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(0));
