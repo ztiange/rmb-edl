@@ -1,4 +1,8 @@
 package rmb.domain.authorder {
+    import rmb.domain.accessctl.AccountDAO
+    import rmb.domain.accessctl.RoleDAO
+    import rmb.domain.accessctl.ResourceDAO
+    import rmb.domain.accessctl.ActionDAO
 
     import java.math.BigDecimal
     import java.util.Date
@@ -7,9 +11,7 @@ package rmb.domain.authorder {
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.organization.DutyCode
-    import rmb.domain.organization.DutyConfigurationService
-    import rmb.domain.accessctl.AccountService
-    import rmb.domain.accessctl.RbacService
+    import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceDAO
@@ -39,9 +41,11 @@ package rmb.domain.authorder {
     // 跨越 UC-12-01/02/03（访问控制）、UC-02-03（整单填报与同成败提交）、UC-02-01（消费登记）、
     // UC-16-01（收票与校验准入）、UC-02-02（报销填报与结算，含 V8 补付等待）、UC-13-01/02（流水导入与执行确认）。
     test-case UC0203DirectFullCycleE2EAcceptanceTest {
+        inject accessAccountDAO : AccountDAO
+        inject roleDAO : RoleDAO
+        inject resourceDAO : ResourceDAO
+        inject actionDAO : ActionDAO
         inject employeeDAO : EmployeeDAO
-        inject accountService : AccountService
-        inject rbacService : RbacService
         inject applicationService : ExpenseApplicationService
         inject accountDAO : ExpenseCurrentAccountDAO
         inject arrangementDAO : FundArrangementDAO
@@ -61,7 +65,7 @@ package rmb.domain.authorder {
         inject budgetDAO : BudgetFixtureDAO
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
-        inject dutyService : DutyConfigurationService
+        inject dutyDAO : DutyAssignmentDAO
         inject approvalService : ReimbursementApprovalService
 
         // 直报从开通账号、整单填报、消费票据、报销认账到补付等待与结清的完整闭环，
@@ -69,25 +73,25 @@ package rmb.domain.authorder {
         test-op completesDirectFullCycleFromAccountToSettlement() : void {
             // 1. 管理员开通员工本地账号，重置临时密码并本人首改转正常（UC-12-02 流程 D、B、A）
             val employee := employeeDAO.^create('E2E-DIR-EMP', '直报端到端员工')
-            val empAccount := accountService.provisionAccount('e2e-dir-emp')
-            accountService.resetPassword(empAccount, 'temp-pass-1')
-            accountService.changePassword(empAccount, 'temp-pass-1', 'new-pass-1')
+            val empAccount := accessAccountDAO.^create('e2e-dir-emp')
+            empAccount.resetToTemporaryPassword('temp-pass-1')
+            empAccount.changeOwnPassword('temp-pass-1', 'new-pass-1')
             assertTrue(empAccount.isActive)
-            assertNotNull(accountService.authenticate('e2e-dir-emp', 'new-pass-1'))
+            assertNotNull(accessAccountDAO.authenticate('e2e-dir-emp', 'new-pass-1'))
 
             // 2. 配置报销填报动作权限并分配角色，判定即时生效（UC-12-01 步骤 1–6）
-            val existingResource := rbacService.findResource('reimbursement')
-            val resource := if (existingResource === null) rbacService.createResource('reimbursement', '消费与报销') else existingResource
-            val existingFill := rbacService.findAction('reimbursement', 'fill-report')
+            val existingResource := resourceDAO.findByCode('reimbursement')
+            val resource := if (existingResource === null) resourceDAO.^create('reimbursement', '消费与报销') else existingResource
+            val existingFill := actionDAO.findAction('reimbursement', 'fill-report')
             val fillAction := if (existingFill === null) resource.createAction('fill-report', '填报报销') else existingFill
-            val employeeRole := rbacService.createRole('e2e-dir-emp-role', '报销填报人')
-            rbacService.grantPermission(employeeRole, fillAction)
-            accountService.assignRole(empAccount, employeeRole)
-            assertTrue(rbacService.isAllowed('e2e-dir-emp', 'reimbursement', 'fill-report'))
+            val employeeRole := roleDAO.^create('e2e-dir-emp-role', '报销填报人')
+            employeeRole.grant(fillAction)
+            empAccount.assignRole(employeeRole)
+            assertTrue(accessAccountDAO.isAllowed('e2e-dir-emp', 'reimbursement', 'fill-report'))
 
             // 3. 准备员工主数据与预算事实，并指定财务审批责任人（UC-02-03 §3、REV-EXP-47）
             val approver := employeeDAO.^create('E2E-DIR-APP', '直报端到端审批人')
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             employeeDAO.updateReceivingAccount(employee.employeeId, '6222-E2E-DIR', employee.name)
             assignmentDAO.grant(employee.employeeId, 'CC-E2E-DIR')
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
@@ -102,7 +106,7 @@ package rmb.domain.authorder {
             assertTrue(invoice.isAdmitted)
 
             // 5. 征召消费与票据并整单提交 → 申请生效、开户与报销单提交同成败；排他占用、材料冻结（UC-02-03 步骤 4–6）
-            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            rebOrder.addLine(employee, entry, newArrayList(invoice))
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())

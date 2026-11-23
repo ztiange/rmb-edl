@@ -1,4 +1,8 @@
 package rmb.domain.authorder {
+    import rmb.domain.accessctl.AccountDAO
+    import rmb.domain.accessctl.RoleDAO
+    import rmb.domain.accessctl.ResourceDAO
+    import rmb.domain.accessctl.ActionDAO
 
     import java.math.BigDecimal
     import java.util.Date
@@ -6,10 +10,8 @@ package rmb.domain.authorder {
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.accessctl.AccountService
-    import rmb.domain.accessctl.RbacService
     import rmb.domain.organization.DutyCode
-    import rmb.domain.organization.DutyConfigurationService
+    import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
     import rmb.domain.evidence.Invoice
@@ -42,11 +44,13 @@ package rmb.domain.authorder {
     // 跨越 UC-12-01/02/03（访问控制）、UC-01-01（备用金申请与放款）、UC-13-01/02（流水导入与执行确认）、
     // UC-02-01（消费登记）、UC-16-01（收票与校验准入）、UC-02-02（报销填报与结算）、UC-01-03 V2（差额补付与经济结清）。
     test-case UC0101AdvanceFullCycleE2EAcceptanceTest {
+        inject accessAccountDAO : AccountDAO
+        inject roleDAO : RoleDAO
+        inject resourceDAO : ResourceDAO
+        inject actionDAO : ActionDAO
         inject employeeDAO : EmployeeDAO
-        inject accountService : AccountService
-        inject rbacService : RbacService
         inject applicationService : ExpenseApplicationService
-        inject dutyService : DutyConfigurationService
+        inject dutyDAO : DutyAssignmentDAO
         inject approvalService : ExpenseApplicationApprovalService
         inject accountDAO : ExpenseCurrentAccountDAO
         inject disbursementDAO : DisbursementTransactionDAO
@@ -78,41 +82,41 @@ package rmb.domain.authorder {
             // 1. 管理员开通员工与出纳本地账号，重置临时密码（UC-12-02 流程 D、B）
             val employee := employeeDAO.^create('E2E-ADV-EMP', '端到端员工')
             val approver := employeeDAO.^create('E2E-ADV-APPROVER', '端到端审批人')
-            val empAccount := accountService.provisionAccount('e2e-adv-emp')
-            val cashierAccount := accountService.provisionAccount('e2e-adv-cashier')
-            accountService.resetPassword(empAccount, 'temp-pass-1')
-            accountService.resetPassword(cashierAccount, 'temp-pass-1')
+            val empAccount := accessAccountDAO.^create('e2e-adv-emp')
+            val cashierAccount := accessAccountDAO.^create('e2e-adv-cashier')
+            empAccount.resetToTemporaryPassword('temp-pass-1')
+            cashierAccount.resetToTemporaryPassword('temp-pass-1')
             assertTrue(empAccount.isPasswordChangeRequired)
 
             // 2. 配置解除资金匹配权限并分配角色（UC-12-01 步骤 1–5；目录已由升级链登记，按存在复用）
-            val resource := rbacService.findResource('fundexecution')
-            val selectedResource := if (resource === null) rbacService.createResource('fundexecution', '资金执行') else resource
-            val existingAction := rbacService.findAction('fundexecution', 'releaseMatch')
+            val resource := resourceDAO.findByCode('fundexecution')
+            val selectedResource := if (resource === null) resourceDAO.^create('fundexecution', '资金执行') else resource
+            val existingAction := actionDAO.findAction('fundexecution', 'releaseMatch')
             val releaseAction := if (existingAction === null) selectedResource.createAction('releaseMatch', '解除资金匹配') else existingAction
-            val cashierRole := rbacService.createRole('e2e-adv-cashier-role', '资金匹配办理人')
-            rbacService.grantPermission(cashierRole, releaseAction)
-            accountService.assignRole(empAccount, cashierRole)
-            accountService.assignRole(cashierAccount, cashierRole)
+            val cashierRole := roleDAO.^create('e2e-adv-cashier-role', '资金匹配办理人')
+            cashierRole.grant(releaseAction)
+            empAccount.assignRole(cashierRole)
+            cashierAccount.assignRole(cashierRole)
 
             // 3. 待首改门禁：拥有角色与授权也不获得业务动作通行权（UC-12-01 §7、UC-12-03 V3）
-            assertFalse(rbacService.isAllowed('e2e-adv-emp', 'fundexecution', 'releaseMatch'))
+            assertFalse(accessAccountDAO.isAllowed('e2e-adv-emp', 'fundexecution', 'releaseMatch'))
 
             // 4. 员工与出纳凭临时密码首改转正常，认证放行，权限即时生效（UC-12-02 流程 A、UC-12-03 步骤 1–3）
-            accountService.changePassword(empAccount, 'temp-pass-1', 'new-pass-1')
-            accountService.changePassword(cashierAccount, 'temp-pass-1', 'new-pass-1')
-            assertNotNull(accountService.authenticate('e2e-adv-emp', 'new-pass-1'))
-            assertNull(accountService.authenticate('e2e-adv-emp', 'wrong-pass-1'))
-            assertTrue(rbacService.isAllowed('e2e-adv-emp', 'fundexecution', 'releaseMatch'))
-            assertTrue(rbacService.isAllowed('e2e-adv-cashier', 'fundexecution', 'releaseMatch'))
+            empAccount.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            cashierAccount.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            assertNotNull(accessAccountDAO.authenticate('e2e-adv-emp', 'new-pass-1'))
+            assertNull(accessAccountDAO.authenticate('e2e-adv-emp', 'wrong-pass-1'))
+            assertTrue(accessAccountDAO.isAllowed('e2e-adv-emp', 'fundexecution', 'releaseMatch'))
+            assertTrue(accessAccountDAO.isAllowed('e2e-adv-cashier', 'fundexecution', 'releaseMatch'))
 
             // 5. 准备员工主数据与预算事实；审批责任人经流程职责分配，不混入授权角色（UC-01-01 §3、REV-ORG-01D）
             seedFixtures(employee, 'CC-E2E-ADV', '6222-E2E-ADV', new BigDecimal('10000'))
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
 
             // 6. 员工提交 1000 元备用金申请 → 方案冻结、预算占用（UC-01-01 步骤 1–2）
             val application := applicationService.createAdvanceApplication(employee, employee,
                 '出差调研', 'CC-E2E-ADV', money(new BigDecimal('1000')))
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             assertTrue(application.currentProposal.isFrozen)
             assertEquals(0, budgetDAO.budgetFor('CC-E2E-ADV', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
 
@@ -147,7 +151,7 @@ package rmb.domain.authorder {
 
             // 12. 创建报销草稿、征召消费与票据并提交 → 排他占用、材料冻结（UC-02-02 步骤 1–3、§7.1）
             val rebOrder := reimbursementService.createOrder(employee, application)
-            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            rebOrder.addLine(employee, entry, newArrayList(invoice))
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
@@ -182,9 +186,9 @@ package rmb.domain.authorder {
             assertEquals(String.valueOf(supplement.matchGroup.getId()), supplements.head.matchId)
 
             // 16. 尝试由无权限账号解除已用匹配 → 应被拒绝，匹配与结清事实不变（UC-13-02 §7.3、UC-12-01 §7）
-            val plainAccount := accountService.provisionAccount('e2e-adv-plain')
-            accountService.resetPassword(plainAccount, 'temp-pass-1')
-            accountService.changePassword(plainAccount, 'temp-pass-1', 'new-pass-1')
+            val plainAccount := accessAccountDAO.^create('e2e-adv-plain')
+            plainAccount.resetToTemporaryPassword('temp-pass-1')
+            plainAccount.changeOwnPassword('temp-pass-1', 'new-pass-1')
             try {
                 releaseService.release(supplement.matchGroup, 'e2e-adv-plain', new Date())
                 fail('account without release permission must not release the match')

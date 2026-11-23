@@ -13,7 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.accessctl.PasswordPolicy;
 import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
@@ -21,7 +21,7 @@ import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
 import rmb.domain.external.QuotaRuleFixtureDAO;
 import rmb.domain.external.TaxVerifyFixtureDAO;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeService;
 
@@ -61,7 +61,7 @@ public class DevSeed implements CommandLineRunner {
 
     private static final String CURRENCY = "CNY";
 
-    private final AccountService accountService;
+    private final AccountDAO accountDAO;
 
     private final AccessCatalogService catalogService;
 
@@ -81,15 +81,15 @@ public class DevSeed implements CommandLineRunner {
     // 0001 沿用既有演示脚本；0101/0102 供同一申请多次报销的走查（每次收票须用未查重的新票号）。
     private static final String[] DEV_VERIFIED_INVOICE_NOS = {"DEV-INV-0001", "DEV-INV-0101", "DEV-INV-0102"};
 
-    private final DutyConfigurationService dutyService;
+    private final DutyAssignmentDAO dutyDAO;
 
     private final TaxVerifyFixtureDAO taxVerifyDAO;
 
-    public DevSeed(AccountService accountService, AccessCatalogService catalogService,
+    public DevSeed(AccountDAO accountDAO, AccessCatalogService catalogService,
             EmployeeService employeeService, EmployeeDAO employeeDAO, CostCenterFixtureDAO costCenterDAO,
             EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO, QuotaRuleFixtureDAO quotaDAO,
-            BudgetFixtureDAO budgetDAO, DutyConfigurationService dutyService, TaxVerifyFixtureDAO taxVerifyDAO) {
-        this.accountService = accountService;
+            BudgetFixtureDAO budgetDAO, DutyAssignmentDAO dutyDAO, TaxVerifyFixtureDAO taxVerifyDAO) {
+        this.accountDAO = accountDAO;
         this.catalogService = catalogService;
         this.employeeService = employeeService;
         this.employeeDAO = employeeDAO;
@@ -97,17 +97,17 @@ public class DevSeed implements CommandLineRunner {
         this.costCenterAssignmentDAO = costCenterAssignmentDAO;
         this.quotaDAO = quotaDAO;
         this.budgetDAO = budgetDAO;
-        this.dutyService = dutyService;
+        this.dutyDAO = dutyDAO;
         this.taxVerifyDAO = taxVerifyDAO;
     }
 
     @Override
     @Transactional
     public void run(String... args) {
-        if (accountService.findByAccountId("admin") == null) {
-            Account provisioned = accountService.provisionAccount("admin");
+        if (accountDAO.findByAccountId("admin") == null) {
+            Account provisioned = accountDAO.create("admin");
             String initial = PasswordPolicy.randomInitialPassword();
-            accountService.resetPassword(provisioned, initial);
+            provisioned.resetToTemporaryPassword(initial);
             log.warn("dev 种子：admin 初始密码（仅本次打印，登录后须修改）：{}", initial);
         } else {
             log.info("dev 种子：admin 账号已存在，跳过建档");
@@ -172,14 +172,14 @@ public class DevSeed implements CommandLineRunner {
     // 转为正常状态；权限判定要求账号正常（isAllowed），否则免密走查会被判无权限。
     // 档案不存在或尚未开通账号时跳过；已正常的账号不动，重启不重置联调状态。
     private void seedEmployeeLogin(String employeeId, String password) {
-        Account account = accountService.findByAccountId(employeeId);
+        Account account = accountDAO.findByAccountId(employeeId);
         if (account == null || account.getUser() == null) {
             return;
         }
         if (!Boolean.TRUE.equals(account.isPasswordChangeRequired())) {
             return;
         }
-        accountService.resetPassword(account, password);
+        account.resetToTemporaryPassword(password);
         account.changePassword(PasswordPolicy.hash(password));
         log.warn("dev 种子：员工 {} 的登录密码已重置为 {}，并补做首改转为正常（走查免密登录直接可用）",
                 employeeId, password);
@@ -187,8 +187,8 @@ public class DevSeed implements CommandLineRunner {
 
     // 流程职责指定（UC-11-05）：财务审批与出纳各自指定到开发桩审批人；重复执行幂等（V1–V3）。
     private void seedDuties() {
-        dutyService.assign(DutyCode.financeApproval, SEED_APPROVER_ID);
-        dutyService.assign(DutyCode.cashier, SEED_APPROVER_ID);
+        dutyDAO.assign(DutyCode.financeApproval, SEED_APPROVER_ID);
+        dutyDAO.assign(DutyCode.cashier, SEED_APPROVER_ID);
         log.info("dev 种子：财务审批与出纳职责已指定到员工 {}", SEED_APPROVER_ID);
     }
 

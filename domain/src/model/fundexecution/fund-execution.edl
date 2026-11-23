@@ -2,7 +2,7 @@ package rmb.domain.fundexecution {
 
     import java.util.Date
     import rmb.domain.Money
-    import rmb.domain.accessctl.RbacService
+    import rmb.domain.accessctl.AccountDAO
     import static com.uniquesoft.uidl.validation.Validates.*
 
     // 资金安排来源：只承载来源业务单据的身份 (id, source) 与事由快照。
@@ -270,6 +270,18 @@ package rmb.domain.fundexecution {
             if (matchedGroup !== null && matchedGroup.isActive) matchedGroup else null
         }
 
+        // 收付登记门禁：外部只持有匹配标识，解析后必须是仍然有效的匹配（UC-13-02）。
+        op requireActiveById(matchId : String) : MatchGroup {
+            Assert(matchId !== null && matchId.trim.length > 0, '有效匹配标识不能为空')
+            var MatchGroup matchedGroup = null
+            try {
+                matchedGroup = findActiveById(Long.parseLong(matchId))
+            } catch (e : NumberFormatException) {
+            }
+            Assert(matchedGroup !== null, '收付登记必须使用仍然有效的匹配')
+            matchedGroup
+        }
+
         op historyForArrangement(arrangement : FundArrangement) : Iterable<MatchGroup> {
             #[from MatchGroup as m where m.arrangement = {arrangement}].list
         }
@@ -490,30 +502,15 @@ package rmb.domain.fundexecution {
     }
 
     service FundMatchReleaseService {
-        inject rbacService : RbacService
+        inject accountDAO : AccountDAO
         inject matchUsagePort : MatchUsagePort
 
         op release(matchedGroup : MatchGroup, releasedBy : String, releasedAt : Date) : MatchGroup {
             Assert(matchedGroup !== null && matchedGroup.isActive, '只有有效匹配组可以解除')
-            Assert(rbacService.isAllowed(releasedBy, 'fundexecution', 'releaseMatch'), '没有解除资金匹配权限')
+            Assert(accountDAO.isAllowed(releasedBy, 'fundexecution', 'releaseMatch'), '没有解除资金匹配权限')
             Assert(!matchUsagePort.isUsed(matchedGroup.getId()), '匹配已用于收付登记，不能解除')
             matchedGroup.release(releasedBy, releasedAt)
             matchedGroup.arrangement.restoreMatching()
-            matchedGroup
-        }
-    }
-
-    service FundMatchRegistrationService {
-        inject matchGroupDAO : MatchGroupDAO
-
-        op requireActive(matchId : String) : MatchGroup {
-            Assert(matchId !== null && matchId.trim.length > 0, '有效匹配标识不能为空')
-            var MatchGroup matchedGroup = null
-            try {
-                matchedGroup = matchGroupDAO.findActiveById(Long.parseLong(matchId))
-            } catch (e : NumberFormatException) {
-            }
-            Assert(matchedGroup !== null, '收付登记必须使用仍然有效的匹配')
             matchedGroup
         }
     }

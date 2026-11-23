@@ -31,7 +31,7 @@ import rmb.app.auth.AuthInterceptor;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.external.BudgetFixtureDAO;
@@ -45,7 +45,7 @@ import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeService;
 import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.reimbursement.ReimbursementOrderDAO;
@@ -83,7 +83,7 @@ class ReimbursementApprovalControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accessAccountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -92,7 +92,7 @@ class ReimbursementApprovalControllerTest {
     private EmployeeService employeeService;
 
     @Autowired
-    private DutyConfigurationService dutyService;
+    private DutyAssignmentDAO dutyDAO;
 
     @Autowired
     private TaxVerifyFixtureDAO taxVerifyDAO;
@@ -133,7 +133,7 @@ class ReimbursementApprovalControllerTest {
         MockHttpSession claimant = sessionOf(newClaimant("R4001", "填报人", "6222-R4001"));
         MockHttpSession approver = sessionOf(newApprover("R4002", "审批人"));
         MockHttpSession cashier = sessionOf(newCashier("R4003", "出纳"));
-        dutyService.assign(DutyCode.financeApproval, "R4002");
+        dutyDAO.assign(DutyCode.financeApproval, "R4002");
 
         // 2. 整单填报并提交 → 报销单待审批，产生待办
         long filingId = createAndSubmitFiling(claimant, "800");
@@ -209,7 +209,7 @@ class ReimbursementApprovalControllerTest {
         // 1. 提交后由审批人驳回 → 报销单回草稿，待办消失
         MockHttpSession claimant = sessionOf(newClaimant("R4011", "填报人", "6222-R4011"));
         MockHttpSession approver = sessionOf(newApprover("R4012", "审批人"));
-        dutyService.assign(DutyCode.financeApproval, "R4012");
+        dutyDAO.assign(DutyCode.financeApproval, "R4012");
         long filingId = createAndSubmitFiling(claimant, "500");
         ReimbursementOrder order = orderDAO.findById(filingId);
         long approvalId = approvalIdOf(approver);
@@ -242,12 +242,12 @@ class ReimbursementApprovalControllerTest {
         MockHttpSession claimant = sessionOf(newClaimant("R4021", "填报人", "6222-R4021"));
         MockHttpSession original = sessionOf(newApprover("R4022", "原审批人"));
         MockHttpSession successor = sessionOf(newApprover("R4023", "继任审批人"));
-        dutyService.assign(DutyCode.financeApproval, "R4022");
+        dutyDAO.assign(DutyCode.financeApproval, "R4022");
         createAndSubmitFiling(claimant, "600");
         long approvalId = approvalIdOf(original);
 
         // 2. 改派职责给继任者：只影响之后的解析，不移动已在办任务
-        dutyService.assign(DutyCode.financeApproval, "R4023");
+        dutyDAO.assign(DutyCode.financeApproval, "R4023");
 
         // 3. 继任者名下无此在办任务，办理按不存在处理；动作由任务类型声明
         mockMvc.perform(get(APPROVAL_BASE).session(successor)).andExpect(jsonPath("$.total").value(0));
@@ -368,10 +368,10 @@ class ReimbursementApprovalControllerTest {
 
     private Account newEmployee(String employeeId, String name, String accountNo) {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
-        Account account = accountService.findByAccountId(employeeId);
+        Account account = accessAccountDAO.findByAccountId(employeeId);
         assertNotNull(account);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

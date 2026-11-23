@@ -16,7 +16,7 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 
 import edu.fudan.langlab.domain.security.User;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeUser;
@@ -34,7 +34,7 @@ class SessionSystemUserServiceTest {
     @Autowired
     private SessionSystemUserService systemUserService;
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
     @Autowired
     private EmployeeDAO employeeDAO;
     @Autowired
@@ -53,7 +53,7 @@ class SessionSystemUserServiceTest {
         // 1. 准备：建档即自动开通同工号账号并绑定流程身份（UC-12-02 流程 G、REV-ORG-07）；同一事务内完成，与控制器事务边界一致
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         Employee employee = tx.execute(s -> employeeDAO.create("E-BRIDGE-1", "桥接员工"));
-        Account account = tx.execute(s -> accountService.findByAccountId("E-BRIDGE-1"));
+        Account account = tx.execute(s -> accountDAO.findByAccountId("E-BRIDGE-1"));
         loginAs(account.getAccountId());
 
         // 2. 检查平台身份：userid 取工号，回指员工
@@ -76,7 +76,7 @@ class SessionSystemUserServiceTest {
     void unboundAccountHasNoProcessIdentity() {
         // 1. 准备：仅开通账号，不绑定
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
-        Account account = tx.execute(s -> accountService.provisionAccount("bridge-acct-2"));
+        Account account = tx.execute(s -> accountDAO.create("bridge-acct-2"));
         loginAs(account.getAccountId());
 
         // 2. 检查：User 与 Party 均为空

@@ -27,7 +27,7 @@ import com.jayway.jsonpath.JsonPath;
 import rmb.app.auth.AuthInterceptor;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.accessctl.impl.AccountImpl;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
@@ -55,7 +55,7 @@ class EmployeeAdminControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -99,12 +99,12 @@ class EmployeeAdminControllerTest {
                 "$.temporaryPassword");
 
         // 2.1 联动结果：同工号账号已开通、待首改、已绑定该员工的流程身份（REV-ORG-07），临时密码可直接登录
-        Account provisioned = accountService.findByAccountId("T1001");
+        Account provisioned = accountDAO.findByAccountId("T1001");
         assertNotNull(provisioned);
         assertTrue(Boolean.TRUE.equals(provisioned.isPasswordChangeRequired()));
         assertNotNull(provisioned.getUser());
         assertEquals("T1001", provisioned.getUser().getUserid());
-        assertEquals(provisioned, accountService.authenticate("T1001", temporaryPassword));
+        assertEquals(provisioned, accountDAO.authenticate("T1001", temporaryPassword));
 
         // 2.2 费用归属只读回显：外部系统授权后可查到编码与名称，本系统不提供维护入口（REV-ORG-05）
         seedCostCenterAssignment("T1001", "CC-RD-PLATFORM", "研发中心-平台组");
@@ -168,9 +168,9 @@ class EmployeeAdminControllerTest {
 
         // 3. 失败后无中间态：档案不成立，既有账号未被接管或改动（REV-ORG-04 结论 4）
         assertNull(employeeDAO.findByEmployeeId("T5001"));
-        Account kept = accountService.findByAccountId("T5001");
+        Account kept = accountDAO.findByAccountId("T5001");
         assertEquals(existing, kept);
-        assertEquals(kept, accountService.authenticate("T5001", FINAL_PASSWORD));
+        assertEquals(kept, accountDAO.authenticate("T5001", FINAL_PASSWORD));
         assertNull(kept.getUser());
     }
 
@@ -231,11 +231,11 @@ class EmployeeAdminControllerTest {
                         .content("{\"employeeId\":\"T3001\",\"name\":\"孙八\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.workflowIdentityBound").value(true));
-        Account autoBound = accountService.findByAccountId("T3001");
+        Account autoBound = accountDAO.findByAccountId("T3001");
         assertNotNull(autoBound.getUser());
         // 完成首改后成为正常账号，用于验证离职后已登录会话即时失效
-        accountService.resetPassword(autoBound, TEMP_PASSWORD);
-        accountService.changePassword(autoBound, TEMP_PASSWORD, FINAL_PASSWORD);
+        autoBound.resetToTemporaryPassword(TEMP_PASSWORD);
+        autoBound.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         MockHttpSession targetSession = sessionOf(autoBound);
         mockMvc.perform(get("/api/organization/employees/T3001").session(adminSession))
                 .andExpect(status().isOk())
@@ -292,8 +292,8 @@ class EmployeeAdminControllerTest {
         // 构造存量错位绑定：自动绑定上线前可由流程 E 产生的「同工号账号绑定其他员工」状态，
         // 现流程已无法产生，只在存量 / 迁移数据中存在（REV-ORG-06 结论 2）
         Employee employeeT6002 = employeeDAO.findByEmployeeId("T6002");
-        ((AccountImpl) accountService.findByAccountId("T6001")).setUser(employeeT6002.asUser());
-        ((AccountImpl) accountService.findByAccountId("T6002")).setUser(null);
+        ((AccountImpl) accountDAO.findByAccountId("T6001")).setUser(employeeT6002.asUser());
+        ((AccountImpl) accountDAO.findByAccountId("T6002")).setUser(null);
 
         // 2. T6001 离职 → 同工号账号已绑定 T6002，归属对方，不随本次离职终止（REV-ORG-06 结论 2）
         mockMvc.perform(post("/api/organization/employees/T6001/resign")
@@ -301,7 +301,7 @@ class EmployeeAdminControllerTest {
                         .header(CSRF_HEADER, "XMLHttpRequest"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.terminatedAccounts").value(0));
-        assertFalse(Boolean.TRUE.equals(accountService.findByAccountId("T6001").isTerminated()));
+        assertFalse(Boolean.TRUE.equals(accountDAO.findByAccountId("T6001").isTerminated()));
 
         // 3. T6002 离职 → 此时该账号绑定的是 T6002，随其离职终止（归属以绑定为准）
         mockMvc.perform(post("/api/organization/employees/T6002/resign")
@@ -309,8 +309,8 @@ class EmployeeAdminControllerTest {
                         .header(CSRF_HEADER, "XMLHttpRequest"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.terminatedAccounts").value(2));
-        assertTrue(Boolean.TRUE.equals(accountService.findByAccountId("T6001").isTerminated()));
-        assertTrue(Boolean.TRUE.equals(accountService.findByAccountId("T6002").isTerminated()));
+        assertTrue(Boolean.TRUE.equals(accountDAO.findByAccountId("T6001").isTerminated()));
+        assertTrue(Boolean.TRUE.equals(accountDAO.findByAccountId("T6002").isTerminated()));
     }
 
     @Test
@@ -364,9 +364,9 @@ class EmployeeAdminControllerTest {
     }
 
     private Account newActiveAccount(String accountId) {
-        Account account = accountService.provisionAccount(accountId);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        Account account = accountDAO.create(accountId);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

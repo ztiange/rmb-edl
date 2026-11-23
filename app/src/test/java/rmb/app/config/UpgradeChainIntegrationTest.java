@@ -30,7 +30,8 @@ import edu.fudan.langlab.domain.updater.IUpgrader;
 import edu.fudan.langlab.domain.updater.UpdateServie;
 import edu.fudan.langlab.domain.updater.UpgradeApplicationListener;
 import rmb.app.auth.SessionSystemUserService;
-import rmb.domain.accessctl.RbacService;
+import rmb.domain.accessctl.ActionDAO;
+import rmb.domain.accessctl.RoleDAO;
 
 class UpgradeChainIntegrationTest {
 
@@ -90,8 +91,8 @@ class UpgradeChainIntegrationTest {
             assertTrue(context.getBeansOfType(UpgradeApplicationListener.class).isEmpty());
             assertEquals(0, jdbc(url).queryForObject("select count(*) from upsystemupdatestatus", Integer.class));
             assertTrue(historyIds(jdbc(url)).isEmpty());
-            assertNull(context.getBean(RbacService.class).findAction("accessctl", "configure"));
-            assertNull(context.getBean(RbacService.class).findAction("duty", "configureDuty"));
+            assertNull(context.getBean(ActionDAO.class).findAction("accessctl", "configure"));
+            assertNull(context.getBean(ActionDAO.class).findAction("duty", "configureDuty"));
         }
     }
 
@@ -115,7 +116,7 @@ class UpgradeChainIntegrationTest {
         assertEquals("V_0_3", version(jdbc(url)));
         assertEquals(previousHistory, historyIds(jdbc(url)));
         try (var inspection = openContext(url, false, true)) {
-            RbacService rbac = inspection.getBean(RbacService.class);
+            ActionDAO rbac = inspection.getBean(ActionDAO.class);
             assertNotNull(rbac.findAction("authorder", "registerDirect"));
             assertNull(rbac.findAction("authorder", "applyAdvance"));
             assertNull(rbac.findAction("authorder", "settleAdvance"));
@@ -144,7 +145,7 @@ class UpgradeChainIntegrationTest {
         assertEquals("V_0_11", version(jdbc(url)));
         assertEquals(previousHistory, historyIds(jdbc(url)));
         try (var inspection = openContext(url, false, true)) {
-            assertNull(inspection.getBean(RbacService.class).findAction("duty", "configureDuty"));
+            assertNull(inspection.getBean(ActionDAO.class).findAction("duty", "configureDuty"));
         }
     }
 
@@ -174,29 +175,30 @@ class UpgradeChainIntegrationTest {
     }
 
     private void assertCatalog(AnnotationConfigApplicationContext context) {
-        RbacService rbac = context.getBean(RbacService.class);
-        assertNotNull(rbac.findAction("accessctl", "configure"));
-        assertNotNull(rbac.findAction("accessctl", "manageAccount"));
-        assertNotNull(rbac.findAction("accessctl", "bindIdentity"));
-        assertNotNull(rbac.findAction("organization", "manageEmployee"));
-        assertNotNull(rbac.findAction("authorder", "registerDirect"));
-        assertNotNull(rbac.findAction("authorder", "applyAdvance"));
-        assertNotNull(rbac.findAction("authorder", "approveAdvance"));
-        assertNotNull(rbac.findAction("authorder", "settleAdvance"));
-        assertNotNull(rbac.findAction("authorder", "settleAdvanceAny"));
-        assertNotNull(rbac.findAction("fundexecution", "handleArrangement"));
-        assertNotNull(rbac.findAction("fundexecution", "importStatements"));
-        assertNotNull(rbac.findAction("duty", "configureDuty"));
-        assertNotNull(rbac.findAction("reimbursement", "fileDirect"));
-        assertNotNull(rbac.findAction("reimbursement", "fileAdvance"));
-        assertNotNull(rbac.findAction("reimbursement", "approveFiling"));
-        assertNotNull(rbac.findAction("fundexecution", "releaseMatch"));
-        assertNotNull(rbac.findRole("permission-admin"));
-        assertNotNull(rbac.findRole("organization-admin"));
-        assertNotNull(rbac.findRole("expense-claimant"));
-        assertNotNull(rbac.findRole("expense-approver"));
-        assertNotNull(rbac.findRole("cashier"));
-        assertNotNull(rbac.findRole("duty-admin"));
+        ActionDAO actionDAO = context.getBean(ActionDAO.class);
+        RoleDAO roleDAO = context.getBean(RoleDAO.class);
+        assertNotNull(actionDAO.findAction("accessctl", "configure"));
+        assertNotNull(actionDAO.findAction("accessctl", "manageAccount"));
+        assertNotNull(actionDAO.findAction("accessctl", "bindIdentity"));
+        assertNotNull(actionDAO.findAction("organization", "manageEmployee"));
+        assertNotNull(actionDAO.findAction("authorder", "registerDirect"));
+        assertNotNull(actionDAO.findAction("authorder", "applyAdvance"));
+        assertNotNull(actionDAO.findAction("authorder", "approveAdvance"));
+        assertNotNull(actionDAO.findAction("authorder", "settleAdvance"));
+        assertNotNull(actionDAO.findAction("authorder", "settleAdvanceAny"));
+        assertNotNull(actionDAO.findAction("fundexecution", "handleArrangement"));
+        assertNotNull(actionDAO.findAction("fundexecution", "importStatements"));
+        assertNotNull(actionDAO.findAction("duty", "configureDuty"));
+        assertNotNull(actionDAO.findAction("reimbursement", "fileDirect"));
+        assertNotNull(actionDAO.findAction("reimbursement", "fileAdvance"));
+        assertNotNull(actionDAO.findAction("reimbursement", "approveFiling"));
+        assertNotNull(actionDAO.findAction("fundexecution", "releaseMatch"));
+        assertNotNull(roleDAO.findByCode("permission-admin"));
+        assertNotNull(roleDAO.findByCode("organization-admin"));
+        assertNotNull(roleDAO.findByCode("expense-claimant"));
+        assertNotNull(roleDAO.findByCode("expense-approver"));
+        assertNotNull(roleDAO.findByCode("cashier"));
+        assertNotNull(roleDAO.findByCode("duty-admin"));
     }
 
     private AnnotationConfigApplicationContext openContext(String url, boolean create, boolean disabled) {

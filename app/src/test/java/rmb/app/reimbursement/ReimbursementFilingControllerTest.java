@@ -30,7 +30,7 @@ import com.jayway.jsonpath.JsonPath;
 import rmb.app.auth.AuthInterceptor;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.evidence.Invoice;
 import rmb.domain.evidence.InvoiceDAO;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
@@ -38,7 +38,7 @@ import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
 import rmb.domain.external.TaxVerifyFixtureDAO;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeService;
@@ -73,7 +73,7 @@ class ReimbursementFilingControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accessAccountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -100,7 +100,7 @@ class ReimbursementFilingControllerTest {
     private ExpenseCurrentAccountDAO accountDAO;
 
     @Autowired
-    private DutyConfigurationService dutyService;
+    private DutyAssignmentDAO dutyDAO;
 
     @Autowired
     private ReimbursementApprovalService approvalService;
@@ -110,7 +110,7 @@ class ReimbursementFilingControllerTest {
         mockMvc = MockMvcBuilders.webAppContextSetup(webContext).build();
         // 提交即启动报销审批；按「财务审批」职责解析审批人（REV-EXP-47）
         employeeService.createEmployee("F9001", "报销审批人", null, null);
-        dutyService.assign(DutyCode.financeApproval, "F9001");
+        dutyDAO.assign(DutyCode.financeApproval, "F9001");
     }
 
     // 主流程：空草稿 → 登记消费 → 收票准入 → 整单保存 → 一次提交（步骤 1–6）。
@@ -449,10 +449,10 @@ class ReimbursementFilingControllerTest {
 
     private Account newClaimant(String employeeId, String name, String accountNo, String costCenter) {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
-        Account account = accountService.findByAccountId(employeeId);
+        Account account = accessAccountDAO.findByAccountId(employeeId);
         assertNotNull(account);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         catalogService.bootstrapExpenseClaimant(employeeId);
         costCenterAssignmentDAO.grant(employeeId, costCenter);
         return account;

@@ -21,7 +21,7 @@ import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountCriteria;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.organization.CostCenter;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeCriteria;
@@ -64,7 +64,7 @@ public class EmployeeAdminController {
     private EmployeeDAO employeeDAO;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private ICostCenterCatalog costCenterCatalog;
@@ -125,15 +125,15 @@ public class EmployeeAdminController {
             throw ApiRejection.badRequest("EMPLOYEE_ID_TAKEN", "工号已存在");
         }
         // 账号标识等于工号：既有账号占用时拒绝建档，不收养既有账号（UC-11-01 V7）
-        if (accountService.findByAccountId(employeeId) != null) {
+        if (accountDAO.findByAccountId(employeeId) != null) {
             throw ApiRejection.badRequest("ACCOUNT_ID_TAKEN", "该工号已被既有登录账号占用");
         }
         Employee employee = employeeService.createEmployee(employeeId, req.name(), req.accountNo(),
                 req.accountName());
         // 账号由监听器在 createEmployee 内自动开通，并在同一事务内绑定该员工的流程身份（REV-ORG-07）；
         // 此处补发一次性临时密码交付给建档人，并按账号是否已代表该员工回报绑定结果
-        Account account = accountService.findByAccountId(employeeId);
-        String temporaryPassword = accountService.issueOneTimeTemporaryPassword(account);
+        Account account = accountDAO.findByAccountId(employeeId);
+        String temporaryPassword = account.issueTemporaryPassword();
         boolean workflowIdentityBound = account.getUser() != null;
         return new CreatedEmployeeDto(toDto(employee), temporaryPassword, workflowIdentityBound);
     }
@@ -143,8 +143,8 @@ public class EmployeeAdminController {
     @Transactional
     public EmployeeDto updateProfile(@PathVariable String employeeId, @RequestBody EmployeeRequest req) {
         // 工号终身占用：维护请求中的 employeeId 一律忽略（UC-11-01 V4）
-        Employee employee = employeeService.updateProfile(employeeId, req.name(), req.accountNo(),
-                req.accountName());
+        Employee employee = requireEmployee(employeeId);
+        employee.changeProfile(req.name(), req.accountNo(), req.accountName());
         return toDto(employee);
     }
 
@@ -155,7 +155,7 @@ public class EmployeeAdminController {
         requireEmployee(employeeId);
         // 跨模块编排归应用层：先终止已绑定的账号，再登记离职（organization 不反向依赖 accessctl）
         int terminated = terminateBoundAccounts(employeeId);
-        employeeService.resign(employeeId);
+        employeeDAO.resign(employeeId);
         return Map.of("ok", true, "terminatedAccounts", terminated);
     }
 
@@ -171,7 +171,7 @@ public class EmployeeAdminController {
                 terminated++;
             }
         }
-        Account autoProvisioned = accountService.findByAccountId(employeeId);
+        Account autoProvisioned = accountDAO.findByAccountId(employeeId);
         if (autoProvisioned != null && autoProvisioned.getUser() == null && terminateIfActive(autoProvisioned)) {
             terminated++;
         }
@@ -182,7 +182,7 @@ public class EmployeeAdminController {
         if (Boolean.TRUE.equals(account.isTerminated())) {
             return false;
         }
-        accountService.terminate(account);
+        account.terminateAccount();
         return true;
     }
 

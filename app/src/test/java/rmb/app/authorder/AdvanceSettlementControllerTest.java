@@ -30,7 +30,7 @@ import rmb.app.auth.AuthInterceptor;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
 import rmb.domain.authorder.ExpenseApplicationDAO;
@@ -45,7 +45,7 @@ import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeService;
 
 // 备用金结清入口（步骤 12，UC-01-03 主流程、V1 与 V3 的入口条件）：
@@ -78,7 +78,7 @@ class AdvanceSettlementControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accessAccountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -87,7 +87,7 @@ class AdvanceSettlementControllerTest {
     private EmployeeService employeeService;
 
     @Autowired
-    private DutyConfigurationService dutyService;
+    private DutyAssignmentDAO dutyDAO;
 
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
@@ -126,7 +126,7 @@ class AdvanceSettlementControllerTest {
         MockHttpSession approver = sessionOf(newApprover("S2001", "李四"));
         MockHttpSession cashier = sessionOf(newCashier("S3001", "王五"));
         seedFixtures("S1001");
-        dutyService.assign(DutyCode.financeApproval, "S2001");
+        dutyDAO.assign(DutyCode.financeApproval, "S2001");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-S1001", "1000");
 
         // 2. 结清清单：本人可见，余额方向为员工欠公司，可发起退款但尚无退款安排
@@ -219,7 +219,7 @@ class AdvanceSettlementControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("S3011", "王五"));
         seedFixtures("S1011");
         seedFixtures("S1012");
-        dutyService.assign(DutyCode.financeApproval, "S2011");
+        dutyDAO.assign(DutyCode.financeApproval, "S2011");
         long applicationId = createDisbursedAdvance(borrower, approver, cashier, "6222-S1011", "800");
 
         // 2. 他人清单不含该借款，代发起按「不存在」处理，不暴露存在性
@@ -264,7 +264,7 @@ class AdvanceSettlementControllerTest {
         MockHttpSession approver = sessionOf(newApprover("S2021", "李四"));
         MockHttpSession cashier = sessionOf(newCashier("S3021", "王五"));
         seedFixtures("S1021");
-        dutyService.assign(DutyCode.financeApproval, "S2021");
+        dutyDAO.assign(DutyCode.financeApproval, "S2021");
         long applicationId = createDisbursedAdvance(borrower, approver, cashier, "6222-S1021", "500");
         mockMvc.perform(post(SETTLEMENT_BASE + "/" + applicationId + "/refund")
                         .session(borrower)
@@ -375,10 +375,10 @@ class AdvanceSettlementControllerTest {
 
     private Account newEmployee(String employeeId, String name, String accountNo) {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
-        Account account = accountService.findByAccountId(employeeId);
+        Account account = accessAccountDAO.findByAccountId(employeeId);
         assertNotNull(account);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

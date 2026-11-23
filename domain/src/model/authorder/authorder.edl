@@ -6,8 +6,10 @@ package rmb.domain.authorder {
     import rmb.domain.Money
     import rmb.domain.organization.ICostCenterCatalog
     import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.Employee
     import rmb.domain.organization.IProcessDutyCatalog
     import rmb.domain.authorder.port.BudgetPort
+    import rmb.domain.authorder.port.EmployeeProfilePort
     import rmb.domain.authorder.port.QuotaPolicyPort
     import rmb.domain.authorder.port.OutstandingLoanPort
 
@@ -62,6 +64,17 @@ package rmb.domain.authorder {
 
         override isApplicationEffective() : Boolean {
             this.isAwaitingFund || this.isDisbursed || this.isEconomicallySettled
+        }
+
+        // V1：提交前整体替换当前草稿方案的内容，不新增方案；收款账户与费用归属名称在此取快照。
+        op editDraft(operator : Employee, purpose : String, costCenter : String, amount : Money) : void {
+            val application := this.application
+            Assert(application !== null, '申请形式必须属于费用申请')
+            application.assertOperatedBySelf(operator)
+            Assert(this.isDraft, '当前备用金形式不是草稿')
+            Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
+            application.editCurrentProposal(operator, purpose, costCenter, application.costCenterNameOf(costCenter),
+                create AdvanceApplicationForm(application, copyMoney(amount), application.receivingAccountSnapshot()))
         }
 
         override submit(submittedAt : Date) : void {
@@ -141,19 +154,30 @@ package rmb.domain.authorder {
         }
 
         // V3：复制业务内容，新建独立方案与形式对象；旧方案及旧形式不改写。
-        op revise(purpose : String, costCenter : String, costCenterName : String, revisedForm : AdvanceApplicationForm) : void {
+        op revise(operator : Employee, purpose : String, costCenter : String, amount : Money) : void {
             Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
             val application := this.application
             Assert(application !== null, '申请形式必须属于费用申请')
-            Assert(revisedForm !== null && revisedForm.acceptsApplication(application), '修订形式必须与申请一致')
+            application.assertOperatedBySelf(operator)
             Assert(this.isRejected, '当前备用金形式未驳回')
             val current := application.currentProposal
             Assert(current !== null && current.advanceForm !== null && current.advanceForm.getId() == this.getId(),
                 '只能修订当前被驳回的备用金形式')
             val proposal := application.createAndAddtoProposals(current.sequenceNo + 1, purpose, costCenter)
-            proposal.replaceContent(purpose, costCenter, costCenterName, revisedForm, new Date())
+            proposal.replaceContent(purpose, costCenter, application.costCenterNameOf(costCenter),
+                create AdvanceApplicationForm(application, copyMoney(amount), application.receivingAccountSnapshot()),
+                new Date())
             application.replaceCurrentProposal(proposal)
+        }
+
+        // 金额是嵌入值对象，新旧形式各持一份，避免共享同一实例。
+        private op copyMoney(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
         }
 
         override attachTo(proposal : ApplicationProposal) : void {
@@ -242,6 +266,35 @@ package rmb.domain.authorder {
 
         override isApplicationEffective() : Boolean {
             this.isEffective
+        }
+
+        // V1：提交前整体替换当前草稿方案的内容，不新增方案；收款账户与费用归属名称在此取快照。
+        op editDraft(operator : Employee, purpose : String, costCenter : String) : void {
+            val application := this.application
+            Assert(application !== null, '申请形式必须属于费用申请')
+            application.assertOperatedBySelf(operator)
+            Assert(this.isDraft, '当前直报形式不是草稿')
+            application.editCurrentProposal(operator, purpose, costCenter, application.costCenterNameOf(costCenter),
+                create DirectApplicationForm(application, application.receivingAccountSnapshot()))
+        }
+
+        // UC-02-03 V5：驳回后按直报形式修订并一次提交；同一申请新增方案轮次，账户沿用首次开户、不重复开立。
+        op reviseAndSubmit(operator : Employee, purpose : String, costCenter : String, submittedAt : Date) : void {
+            val application := this.application
+            Assert(application !== null, '申请形式必须属于费用申请')
+            application.assertOperatedBySelf(operator)
+            Assert(submittedAt !== null, '提交时间不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(this.isEffective, '当前直报形式未登记生效，不能按修订提交')
+            val current := application.currentProposal
+            Assert(current !== null && current.directForm !== null && current.directForm.getId() == this.getId(),
+                '只能修订当前生效的直报形式')
+            val proposal := application.createAndAddtoProposals(current.sequenceNo + 1, purpose, costCenter)
+            proposal.replaceContent(purpose, costCenter, application.costCenterNameOf(costCenter),
+                create DirectApplicationForm(application, application.receivingAccountSnapshot()), new Date())
+            application.replaceCurrentProposal(proposal)
+            // 提交受理仍走形式的统一入口：冻结方案、登记生效并确定生效方案，不另写一份提交逻辑。
+            proposal.directForm.submit(submittedAt)
         }
 
         override submit(submittedAt : Date) : void {
@@ -355,7 +408,7 @@ package rmb.domain.authorder {
         }
     }
 
-    // 费用申请单：只承载申请人与分类、方案轮次和单据级共同事实。
+    // 费用申请单：承载申请人与分类、方案轮次和单据级共同事实，并向形式提供申请人主数据快照。
     // 类别行为与状态全部由当前方案的具体形式对象多态承接。
     entity ExpenseApplication {
         readonly required applicant : ApplicantRef
@@ -369,6 +422,9 @@ package rmb.domain.authorder {
         abandonedBy : String
         abandonedAt : Date
         abandonReason : String
+
+        inject profilePort : EmployeeProfilePort
+        inject costCenterCatalog : ICostCenterCatalog
 
         // UC2-T11：往来账户平账后完成备用金形式经济结清；非备用金或未放款时无动作。
         op markAdvanceEconomicallySettled() : void {
@@ -399,8 +455,43 @@ package rmb.domain.authorder {
             this.currentProposal := proposal
         }
 
+        // 费用申请仅限本人办理（REV-EXP-13）：操作人身份由入口提供，判定归单据自身，
+        // 各变更入口不依赖调用方先行校验，也不允许绕过本体入口的旁路。
+        op assertOperatedBySelf(operator : Employee) : void {
+            Assert(operator !== null && this.applicant !== null, '操作人与申请人不能为空')
+            val applicant := ref-resolve this.applicant
+            Assert(applicant !== null && applicant.getId() == operator.getId(), '费用申请仅限本人办理，不支持代办')
+        }
+
+        // 收款账户快照（REV-EXP-19、REV-EXP-28）：账号与户名同时必填，户名须与申请人一致。
+        // 申请人是单据级事实，故取得与校验归单据；形式只保存复制后的快照，建档与编辑共用同一入口。
+        op receivingAccountSnapshot() : ReceivingAccount {
+            val employee := ref-resolve this.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            val account := profilePort.receivingAccountOf(employee.employeeId)
+            Assert(account !== null, '收款账户缺失，不能保存')
+            Assert(account.accountNo !== null && account.accountNo.trim.length > 0, '收款账号不能为空')
+            Assert(account.accountName !== null && account.accountName.trim.length > 0, '收款户名不能为空')
+            Assert(account.accountName == employee.name, '收款户名须与申请人一致')
+            val result := new ReceivingAccount
+            result.accountNo := account.accountNo
+            result.accountName := account.accountName
+            result
+        }
+
+        // 费用归属名称快照（REV-ORG-05）：编码是权威键，名称取保存时的外部目录值；
+        // 目录查不到时留空，不阻断保存，候选校验仍由形式提交门禁承担。
+        op costCenterNameOf(code : String) : String {
+            val costCenter := costCenterCatalog.findByCode(code)
+            if (costCenter === null) {
+                return null
+            }
+            costCenter.name
+        }
+
         // V1：提交前更新当前方案；可编辑性由当前形式多态判断。
-        op editCurrentProposal(purpose : String, costCenter : String, costCenterName : String, form : ApplicationForm) : void {
+        op editCurrentProposal(operator : Employee, purpose : String, costCenter : String, costCenterName : String, form : ApplicationForm) : void {
+            assertOperatedBySelf(operator)
             Assert(this.currentProposal !== null && this.currentProposal.isDraft, '当前方案不存在或已提交')
             Assert(this.currentProposal.form().isEditable, '当前申请形式不可编辑')
             Assert(form !== null && form.acceptsApplication(this), '申请形式必须与申请类别一致')
@@ -408,7 +499,8 @@ package rmb.domain.authorder {
         }
 
         // 提交行为由当前形式多态承接：备用金进入审批，直报直接生效。
-        op submit(submittedAt : Date) : void {
+        op submit(operator : Employee, submittedAt : Date) : void {
+            assertOperatedBySelf(operator)
             Assert(submittedAt !== null, '提交时间不能为空')
             val proposal := this.currentProposal
             Assert(proposal !== null && proposal.isDraft, '当前方案不存在或已提交')
@@ -418,14 +510,16 @@ package rmb.domain.authorder {
         }
 
         // V2：作废草稿形式；共同审计事实留在申请单，状态迁移由形式多态承接。
-        op abandon(abandonedBy : String, abandonedAt : Date, reason : String) : void {
-            Assert(abandonedBy !== null && abandonedBy.trim.length > 0, '作废人不能为空')
+        // 作废人取申请人姓名，与申请单留痕字段同源：守卫已保证操作人即申请人。
+        op abandon(operator : Employee, abandonedAt : Date, reason : String) : void {
+            assertOperatedBySelf(operator)
+            Assert(operator.name !== null && operator.name.trim.length > 0, '作废人不能为空')
             Assert(abandonedAt !== null, '作废时间不能为空')
             val proposal := this.currentProposal
             Assert(proposal !== null, '当前方案不存在')
             val form := proposal.form()
             Assert(form.isEditable, '当前申请形式不可作废')
-            this.abandonedBy := abandonedBy
+            this.abandonedBy := operator.name
             this.abandonedAt := abandonedAt
             this.abandonReason := reason
             form.abandonDraft(abandonedAt)

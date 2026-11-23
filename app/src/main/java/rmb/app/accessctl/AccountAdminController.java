@@ -20,7 +20,7 @@ import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountCriteria;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.accessctl.PasswordPolicy;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
@@ -48,7 +48,7 @@ public class AccountAdminController {
     }
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private EmployeeDAO employeeDAO;
@@ -86,10 +86,10 @@ public class AccountAdminController {
         if (accountId.isEmpty()) {
             throw ApiRejection.badRequest("ACCOUNT_ID_REQUIRED", "请输入账号标识");
         }
-        if (accountService.findByAccountId(accountId) != null) {
+        if (accountDAO.findByAccountId(accountId) != null) {
             throw ApiRejection.badRequest("ACCOUNT_ID_TAKEN", "账号标识已被占用");
         }
-        Account account = accountService.provisionAccount(accountId);
+        Account account = accountDAO.create(accountId);
         return Map.of("accountId", account.getAccountId(), "status", account.getStatus().name());
     }
 
@@ -115,7 +115,7 @@ public class AccountAdminController {
         if (Boolean.TRUE.equals(employee.isResigned())) {
             throw ApiRejection.badRequest("EMPLOYEE_RESIGNED", "离职员工的流程身份不可再绑定");
         }
-        accountService.bindEmployeeUser(account, employee);
+        account.bindEmployeeUser(employee);
         return Map.of("ok", true, "employeeId", employeeId);
     }
 
@@ -136,7 +136,7 @@ public class AccountAdminController {
         if (temporaryPassword == null || !PasswordPolicy.isStrong(temporaryPassword)) {
             throw ApiRejection.badRequest("WEAK_PASSWORD", "8-64 位，须同时包含字母和数字");
         }
-        accountService.resetPassword(account, temporaryPassword);
+        account.resetToTemporaryPassword(temporaryPassword);
         return Map.of("ok", true, "status", account.getStatus().name());
     }
 
@@ -149,7 +149,7 @@ public class AccountAdminController {
             throw ApiRejection.badRequest("ACCOUNT_TERMINATED", "账号已终止，不能停用");
         }
         if (!Boolean.TRUE.equals(account.isInactive())) {
-            accountService.disable(account);
+            account.disableAccount();
         }
         return Map.of("ok", true, "status", account.getStatus().name());
     }
@@ -163,13 +163,13 @@ public class AccountAdminController {
             throw ApiRejection.badRequest("ACCOUNT_TERMINATED", "账号已终止，不能启用");
         }
         if (Boolean.TRUE.equals(account.isInactive())) {
-            accountService.enable(account);
+            account.enableAccount();
         }
         return Map.of("ok", true, "status", account.getStatus().name());
     }
 
     private Account requireAccount(String accountId) {
-        Account account = accountService.findByAccountId(accountId);
+        Account account = accountDAO.findByAccountId(accountId);
         if (account == null) {
             throw ApiRejection.notFound("ACCOUNT_NOT_FOUND", "账号不存在");
         }

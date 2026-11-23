@@ -213,13 +213,13 @@ public class AdvanceFilingController {
         ReimbursementOrder order = requireOwn(id, employee);
         requireDraft(order);
         for (ReimbursementLine line : new ArrayList<>(order.getLines())) {
-            reimbursementService.removeLine(order, line);
+            order.removeLine(employee, line);
         }
         for (LineRequest lineReq : req.lines() == null ? List.<LineRequest>of() : req.lines()) {
             ExpenseEntry entry = requireEntry(lineReq.entryId());
             Money amount = lineReq.reimburseAmount() == null ? copyMoney(entry.getAmount())
                     : money(lineReq.reimburseAmount());
-            reimbursementService.addLine(order, entry, invoicesOf(lineReq.invoiceIds()), amount);
+            order.addLine(employee, entry, invoicesOf(lineReq.invoiceIds()), amount);
         }
         return toDto(order, true);
     }
@@ -250,7 +250,7 @@ public class AdvanceFilingController {
         Employee employee = currentEmployee.require();
         ReimbursementOrder order = requireOwn(id, employee);
         requireDraft(order);
-        reimbursementService.abandonAdvanceFiling(employee, order, trim(req.reason()));
+        order.abandonBy(employee, trim(req.reason()));
         return toDto(order, true);
     }
 

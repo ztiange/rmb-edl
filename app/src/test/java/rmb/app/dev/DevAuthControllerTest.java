@@ -20,7 +20,7 @@ import org.springframework.web.context.WebApplicationContext;
 
 import rmb.app.auth.AuthInterceptor;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.organization.EmployeeService;
 
 // 开发免密快捷登录（仅 !prod）：账号列表、免密建立会话、跳过待首改门禁；
@@ -42,7 +42,7 @@ class DevAuthControllerTest {
     private WebApplicationContext webContext;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private EmployeeService employeeService;
@@ -59,7 +59,7 @@ class DevAuthControllerTest {
     void quickLoginSkipsPasswordChangeGateWithoutMutatingAccount() throws Exception {
         // 1. 准备：建档开通的同工号账号仍待首改
         employeeService.createEmployee("D1001", "走查员工", "6222-D1001", "走查员工");
-        Account account = accountService.findByAccountId("D1001");
+        Account account = accountDAO.findByAccountId("D1001");
         assertNotNull(account);
 
         // 2. 普通会话命中首改门禁：业务端点拒绝，/me 报告须改密
@@ -100,8 +100,8 @@ class DevAuthControllerTest {
     void listsLoginableAccountsWithEmployeeName() throws Exception {
         // 1. 准备：一个员工账号、一个无身份的纯管理账号，后者随后停用
         employeeService.createEmployee("D1002", "李四", "6222-D1002", "李四");
-        accountService.provisionAccount("dev-admin");
-        accountService.disable(accountService.findByAccountId("dev-admin"));
+        accountDAO.create("dev-admin");
+        accountDAO.findByAccountId("dev-admin").disableAccount();
 
         // 2. 动作与检查：只余员工账号，带员工姓名
         mockMvc.perform(get(DEV_BASE + "/accounts"))

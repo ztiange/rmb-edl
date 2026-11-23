@@ -9,7 +9,8 @@ package rmb.domain.authorder {
     import edu.fudan.langlab.domain.task.TSKUserOwner
     import rmb.domain.organization.EmployeeUser
     import rmb.domain.organization.DutyCode
-    import rmb.domain.organization.DutyConfigurationService
+    import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.organization.ProcessActorDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.AdvanceApplicationForm
     import rmb.domain.authorder.DisbursementTransactionDAO
@@ -41,7 +42,8 @@ package rmb.domain.authorder {
         inject budgetDAO : BudgetFixtureDAO
         inject occupancyDAO : BudgetOccupancyFixtureDAO
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
-        inject dutyService : DutyConfigurationService
+        inject dutyDAO : DutyAssignmentDAO
+        inject actorDAO : ProcessActorDAO
         inject approvalService : ExpenseApplicationApprovalService
         inject processManager : ProcessManager
 
@@ -66,7 +68,7 @@ package rmb.domain.authorder {
             assertNull(application.currentProposal.submittedAt)
 
             // 3. 提交 → 方案冻结、进入待审批、预算被占用
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
             assertTrue(application.currentProposal.isFrozen)
             assertTrue(application.currentProposal.advanceForm.isPending)
@@ -80,7 +82,7 @@ package rmb.domain.authorder {
 
             // 4. 尝试修改已提交方案 → 应被拒绝，方案内容与账户快照保持不变
             try {
-                applicationService.editAdvanceDraft(employee, application, '改成培训', 'CC-001', money(new BigDecimal('2000')))
+                application.currentProposal.advanceForm.editDraft(employee, '改成培训', 'CC-001', money(new BigDecimal('2000')))
                 fail('submitted proposal should be frozen')
             } catch (e : Exception) {
             }
@@ -123,7 +125,7 @@ package rmb.domain.authorder {
             val firstForm := advanceForm(application)
 
             // 2. 整体替换为 2000 元培训 → 仍是同一草稿方案，但草稿形式对象已被替换
-            applicationService.editAdvanceDraft(employee, application, '外部培训', 'CC-002', money(new BigDecimal('2000')))
+            application.currentProposal.advanceForm.editDraft(employee, '外部培训', 'CC-002', money(new BigDecimal('2000')))
             assertTrue(advanceForm(application).isDraft)
             assertEquals(firstProposalId, application.currentProposal.getId())
             assertEquals(1, application.currentProposal.sequenceNo)
@@ -133,7 +135,7 @@ package rmb.domain.authorder {
             assertEquals(firstProposalId, firstProposal.getId())
 
             // 3. 提交 → 按新材料占用预算
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
             assertEquals(0, occupancyDAO.findByRef(application.currentProposal.budgetOccupancyRef).amount.amount.compareTo(new BigDecimal('2000')))
             assertEquals(0, budgetDAO.budgetFor('CC-002', 'CNY').available.amount.compareTo(new BigDecimal('8000')))
@@ -147,7 +149,7 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-003', money(new BigDecimal('1000')))
 
             // 2. 作废 → 留痕作废人、时间与原因
-            application.abandon('王五', new Date(), '行程取消')
+            application.abandon(employee, new Date(), '行程取消')
             assertTrue(advanceForm(application).isAbandoned)
             assertTrue(application.currentProposal.advanceForm.isAbandoned)
             assertEquals('王五', application.abandonedBy)
@@ -156,12 +158,12 @@ package rmb.domain.authorder {
 
             // 3. 尝试提交或修改已作废申请 → 应被拒绝，预算未被占用
             try {
-                applicationService.submit(employee, application, new Date())
+                application.submit(employee, new Date())
                 fail('abandoned application should not be submitted')
             } catch (e : Exception) {
             }
             try {
-                applicationService.editAdvanceDraft(employee, application, '改个事由', 'CC-003', money(new BigDecimal('500')))
+                application.currentProposal.advanceForm.editDraft(employee, '改个事由', 'CC-003', money(new BigDecimal('500')))
                 fail('abandoned proposal should not be replaced')
             } catch (e : Exception) {
             }
@@ -175,7 +177,7 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E004', '赵六')
             seedFixtures('E004', 'CC-004', '6222-0004', '赵六', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-004', money(new BigDecimal('1000')))
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             val firstProposal := application.currentProposal
             val firstForm := advanceForm(application)
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
@@ -189,7 +191,7 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-004', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
 
             // 3. 修订 → 新方案、新形式对象，旧方案内容和身份不变
-            applicationService.reviseAdvance(employee, application, '补充事由后重提', 'CC-004', money(new BigDecimal('800')))
+            application.currentProposal.advanceForm.revise(employee, '补充事由后重提', 'CC-004', money(new BigDecimal('800')))
             assertTrue(advanceForm(application).isDraft)
             assertFalse(application.currentProposal.getId() == firstProposal.getId())
             assertEquals(2, application.currentProposal.sequenceNo)
@@ -200,7 +202,7 @@ package rmb.domain.authorder {
             assertEquals(0, firstForm.amount.amount.compareTo(new BigDecimal('1000')))
 
             // 4. 重提 → 新轮次占用；批准只生效，不成立借款
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
             assertFalse(application.currentProposal.budgetOccupancyRef == firstOccupancyRef)
             try {
@@ -224,7 +226,7 @@ package rmb.domain.authorder {
 
             // 2. 尝试提交 1000 元 → 应被拒绝，仍是草稿、无占用、预算不变
             try {
-                applicationService.submit(employee, application, new Date())
+                application.submit(employee, new Date())
                 fail('insufficient budget should block submit')
             } catch (e : Exception) {
             }
@@ -235,8 +237,8 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-005', 'CNY').available.amount.compareTo(new BigDecimal('500')))
 
             // 3. 改小到 400 后重提 → 受理通过
-            applicationService.editAdvanceDraft(employee, application, '出差调研', 'CC-005', money(new BigDecimal('400')))
-            applicationService.submit(employee, application, new Date())
+            application.currentProposal.advanceForm.editDraft(employee, '出差调研', 'CC-005', money(new BigDecimal('400')))
+            application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
             assertEquals(0, budgetDAO.budgetFor('CC-005', 'CNY').available.amount.compareTo(new BigDecimal('100')))
         }
@@ -250,7 +252,7 @@ package rmb.domain.authorder {
 
             // 2. 尝试提交 → 应被拒绝，仍是草稿且预算未占用
             try {
-                applicationService.submit(employee, application, new Date())
+                application.submit(employee, new Date())
                 fail('over single limit should be rejected')
             } catch (e : Exception) {
             }
@@ -268,7 +270,7 @@ package rmb.domain.authorder {
 
             // 2. 提交 → 应被拒绝，仍是草稿、无占用
             try {
-                applicationService.submit(employee, application, new Date())
+                application.submit(employee, new Date())
                 fail('cost center outside candidates should block submit')
             } catch (e : Exception) {
             }
@@ -276,8 +278,8 @@ package rmb.domain.authorder {
             assertNull(application.currentProposal.budgetOccupancyRef)
 
             // 3. 改选候选内的 CC-011 → 提交生效
-            applicationService.editAdvanceDraft(employee, application, '出差调研', 'CC-011', money(new BigDecimal('1000')))
-            applicationService.submit(employee, application, new Date())
+            application.currentProposal.advanceForm.editDraft(employee, '出差调研', 'CC-011', money(new BigDecimal('1000')))
+            application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
         }
 
@@ -303,7 +305,7 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E007', '周九')
             seedFixtures('E007', 'CC-007', '6222-0007', '周九', new BigDecimal('5000'), 1, new BigDecimal('50000'), new BigDecimal('100000'))
             val first := applicationService.createAdvanceApplication(employee, employee, '第一次出差', 'CC-007', money(new BigDecimal('1000')))
-            applicationService.submit(employee, first, new Date())
+            first.submit(employee, new Date())
             advanceForm(first).approveAndActivate(new Date())
             val firstAccount := disburse(first, 'B-701', 'COMPANY-001')
             assertEquals(0, firstAccount.balance.amount.compareTo(new BigDecimal('1000')))
@@ -311,7 +313,7 @@ package rmb.domain.authorder {
             // 2. 再申请 500 元 → 未核销 1 笔 + 本笔 = 2 超过上限，应被拒绝
             val second := applicationService.createAdvanceApplication(employee, employee, '第二次出差', 'CC-007', money(new BigDecimal('500')))
             try {
-                applicationService.submit(employee, second, new Date())
+                second.submit(employee, new Date())
                 fail('over outstanding count should be rejected')
             } catch (e : Exception) {
             }
@@ -329,22 +331,22 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E008', '吴十')
             seedFixtures('E008', 'CC-008', '6222-0008', '吴十', new BigDecimal('5000'), 5, new BigDecimal('1500'), new BigDecimal('100000'))
             val first := applicationService.createAdvanceApplication(employee, employee, '第一次出差', 'CC-008', money(new BigDecimal('1000')))
-            applicationService.submit(employee, first, new Date())
+            first.submit(employee, new Date())
             advanceForm(first).approveAndActivate(new Date())
             disburse(first, 'B-801', 'COMPANY-001')
 
             // 2. 再申请 600 元 → 1000 + 600 = 1600 超过上限，应被拒绝
             val second := applicationService.createAdvanceApplication(employee, employee, '第二次出差', 'CC-008', money(new BigDecimal('600')))
             try {
-                applicationService.submit(employee, second, new Date())
+                second.submit(employee, new Date())
                 fail('over outstanding amount should be rejected')
             } catch (e : Exception) {
             }
             assertTrue(advanceForm(second).isDraft)
 
             // 3. 改小到 400 元 → 1400 在上限内，提交生效
-            applicationService.editAdvanceDraft(employee, second, '第二次出差', 'CC-008', money(new BigDecimal('400')))
-            applicationService.submit(employee, second, new Date())
+            second.currentProposal.advanceForm.editDraft(employee, '第二次出差', 'CC-008', money(new BigDecimal('400')))
+            second.submit(employee, new Date())
             assertTrue(advanceForm(second).isPending)
         }
 
@@ -354,10 +356,10 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E014', '测试丙')
             val approverEmployee := employeeDAO.^create('E015', '审批人B')
             seedFixtures('E014', 'CC-014', '6222-0014', '测试丙', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
-            val approver := dutyService.actorForEmployee(approverEmployee)
-            dutyService.assign(DutyCode.financeApproval, approverEmployee.employeeId)
+            val approver := actorDAO.actorOf(approverEmployee)
+            dutyDAO.assign(DutyCode.financeApproval, approverEmployee.employeeId)
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-014', money(new BigDecimal('1000')))
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
 
             // 2. 提交即建立审批流程 → 流程处于待审批，申请尚未生效
             val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
@@ -386,9 +388,9 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E016', '测试丁')
             val approverEmployee := employeeDAO.^create('E017', '审批人C')
             seedFixtures('E016', 'CC-016', '6222-0016', '测试丁', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
-            dutyService.assign(DutyCode.financeApproval, approverEmployee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approverEmployee.employeeId)
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-016', money(new BigDecimal('1000')))
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             val proposal := application.currentProposal
             val approval := approvalService.approvalOf(proposal.advanceForm)
 
@@ -432,9 +434,9 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E018', '测试戊')
             val approverEmployee := employeeDAO.^create('E019', '审批人D')
             seedFixtures('E018', 'CC-018', '6222-0018', '测试戊', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
-            dutyService.assign(DutyCode.financeApproval, approverEmployee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approverEmployee.employeeId)
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-018', money(new BigDecimal('1000')))
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             val firstProposal := application.currentProposal
             val firstForm := firstProposal.advanceForm
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
@@ -449,7 +451,7 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-018', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
 
             // 3. 修订重提 → 新方案成为当前方案；旧方案与旧流程不被覆盖
-            applicationService.reviseAdvance(employee, application, '补充事由后重提', 'CC-018', money(new BigDecimal('800')))
+            application.currentProposal.advanceForm.revise(employee, '补充事由后重提', 'CC-018', money(new BigDecimal('800')))
             assertTrue(advanceForm(application).isDraft)
             assertEquals(2, application.currentProposal.sequenceNo)
             assertFalse(application.currentProposal.getId() == firstProposal.getId())
@@ -458,7 +460,7 @@ package rmb.domain.authorder {
             assertEquals(1, approvalService.approvalsOf(application).size)
 
             // 4. 新方案提交并批准 → 同一申请出现第二个流程，旧流程仍可按旧方案查询
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             val secondProposal := application.currentProposal
             val secondForm := secondProposal.advanceForm
             val secondApproval := approvalService.approvalOf(secondForm)
@@ -474,7 +476,7 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E010', '冯二')
             seedFixtures('E010', 'CC-010', '6222-0010', '冯二', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-010', money(new BigDecimal('1000')))
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             advanceForm(application).approveAndActivate(new Date())
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
 
@@ -547,7 +549,7 @@ package rmb.domain.authorder {
             assertNull(application.currentProposal.budgetOccupancyRef)
 
             // 2. 提交 → 直接登记生效，无审批、无借款
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             assertTrue(application.currentProposal.isFrozen)
             assertTrue(application.currentProposal.directForm.isEffective)
             assertEquals(application.currentProposal.getId(), application.effectiveProposal.getId())
@@ -575,7 +577,7 @@ package rmb.domain.authorder {
             assertTrue(application.currentProposal.directForm.isDraft)
 
             // 2. 作废 → 申请投影与直报形式均为已作废，留痕作废人、时间与原因
-            application.abandon('直报乙', new Date(), '不再出差')
+            application.abandon(employee, new Date(), '不再出差')
             assertTrue(application.currentProposal.directForm.isAbandoned)
             assertEquals('直报乙', application.abandonedBy)
             assertEquals('不再出差', application.abandonReason)
@@ -583,12 +585,12 @@ package rmb.domain.authorder {
 
             // 3. 尝试提交或修改已作废申请 → 应被拒绝，不开户且无流程实例
             try {
-                applicationService.submit(employee, application, new Date())
+                application.submit(employee, new Date())
                 fail('abandoned direct application should not be submitted')
             } catch (e : Exception) {
             }
             try {
-                applicationService.editDirectDraft(employee, application, '改个事由', 'CC-021')
+                application.currentProposal.directForm.editDraft(employee, '改个事由', 'CC-021')
                 fail('abandoned direct proposal should not be replaced')
             } catch (e : Exception) {
             }
@@ -616,7 +618,7 @@ package rmb.domain.authorder {
             if (approver === null) {
                 approver = employeeDAO.^create('E-APPROVER', '备用金审批人')
             }
-            dutyService.assign(DutyCode.financeApproval, 'E-APPROVER')
+            dutyDAO.assign(DutyCode.financeApproval, 'E-APPROVER')
             approver
         }
 

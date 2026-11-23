@@ -31,7 +31,7 @@ import org.springframework.web.context.WebApplicationContext;
 import rmb.app.auth.AuthInterceptor;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.fundexecution.BankStatement;
 import rmb.domain.fundexecution.BankStatementBatchDAO;
 import rmb.domain.fundexecution.BankStatementDAO;
@@ -68,7 +68,7 @@ class BankStatementImportControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -234,11 +234,11 @@ class BankStatementImportControllerTest {
 
     private Account newEmployee(String employeeId, String name, String accountNo) {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
-        Account account = accountService.findByAccountId(employeeId);
+        Account account = accountDAO.findByAccountId(employeeId);
         assertNotNull(account);
         assertTrue(account.getUser() != null);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

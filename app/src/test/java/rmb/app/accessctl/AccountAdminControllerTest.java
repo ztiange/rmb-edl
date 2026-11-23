@@ -19,7 +19,7 @@ import org.springframework.web.context.WebApplicationContext;
 import rmb.app.auth.AuthInterceptor;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 
 // 账号管理接口验收（UC-12-02 流程 B/C/D 与 V3、V4、V7、V10）：
 // 经真实拦截器与权限门禁走 MockMvc，验证开通、重置、停用/启用的可观察结果。
@@ -50,7 +50,7 @@ class AccountAdminControllerTest {
     }
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -211,7 +211,7 @@ class AccountAdminControllerTest {
                         .content("{\"accountId\":\"step2-should-not-exist\"}"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        org.junit.jupiter.api.Assertions.assertNull(accountService.findByAccountId("step2-should-not-exist"));
+        org.junit.jupiter.api.Assertions.assertNull(accountDAO.findByAccountId("step2-should-not-exist"));
 
         // 4. 无会话 → 401（先于权限判定）
         mockMvc.perform(get("/api/accessctl/accounts"))
@@ -225,7 +225,7 @@ class AccountAdminControllerTest {
             // 1. 准备：管理员会话与正常账号；员工离职联动把账号终止（无管理入口）
             MockHttpSession adminSession = sessionOf(newActiveAdmin("step2-admin-e"));
             Account account = newActiveAccount("step2-staff-e");
-            accountService.terminate(account);
+            account.terminateAccount();
 
             // 2. 列表回显终止状态
             mockMvc.perform(get("/api/accessctl/accounts")
@@ -264,7 +264,7 @@ class AccountAdminControllerTest {
                             .andExpect(status().isBadRequest())
                             .andExpect(jsonPath("$.code").value("ACCOUNT_TERMINATED"));
             org.junit.jupiter.api.Assertions.assertTrue(
-                            Boolean.TRUE.equals(accountService.findByAccountId("step2-staff-e").isTerminated()));
+                            Boolean.TRUE.equals(accountDAO.findByAccountId("step2-staff-e").isTerminated()));
 
             // 6. 原密码登录即时拒绝
             mockMvc.perform(post("/api/auth/login")
@@ -283,9 +283,9 @@ class AccountAdminControllerTest {
 
     // 建一个已完成首改的正常账号
     private Account newActiveAccount(String accountId) {
-        Account account = accountService.provisionAccount(accountId);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        Account account = accountDAO.create(accountId);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

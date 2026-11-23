@@ -6,12 +6,14 @@ package rmb.domain.reimbursement {
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.organization.DutyCode
-    import rmb.domain.organization.DutyConfigurationService
+    import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.ExpenseApplicationDAO
     import rmb.domain.evidence.CompanyRegistrationDAO
     import rmb.domain.evidence.Invoice
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.reimbursement.integration.ExpenseEntryService
+    import rmb.domain.reimbursement.ExpenseEntryDAO
+    import rmb.domain.reimbursement.ReimbursementOrderDAO
     import rmb.domain.reimbursement.integration.InvoiceReceiptService
     import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
@@ -26,12 +28,14 @@ package rmb.domain.reimbursement {
         inject taxVerifyDAO : TaxVerifyFixtureDAO
         inject companyDAO : CompanyRegistrationDAO
         inject entryService : ExpenseEntryService
+        inject entryDAO : ExpenseEntryDAO
+        inject orderDAO : ReimbursementOrderDAO
         inject receiptService : InvoiceReceiptService
         inject reimbursementService : ReimbursementService
         inject lineDAO : ReimbursementLineDAO
         inject accountDAO : ExpenseCurrentAccountDAO
         inject applicationDAO : ExpenseApplicationDAO
-        inject dutyService : DutyConfigurationService
+        inject dutyDAO : DutyAssignmentDAO
         inject approvalService : ReimbursementApprovalService
 
         // 主流程：草稿内准备消费与票据，一次提交后申请生效、账户为零余额、报销单提交（UC-02-03 §5、§7）。
@@ -47,7 +51,7 @@ package rmb.domain.reimbursement {
             // 2. 草稿内登记消费、收票准入并装配明细；不成立申请、不开户
             val entry := registerEntry(employee, new BigDecimal('800'))
             val invoice := receiveInvoice(employee, '0443020301', new BigDecimal('800'))
-            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('800')))
+            rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('800')))
             assertNull(rebOrder.sourceApplication)
             assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
@@ -77,20 +81,20 @@ package rmb.domain.reimbursement {
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报交通', 'CC-UC0203E')
             val entry := registerEntry(employee, new BigDecimal('100'))
             val invoice := receiveInvoice(employee, '0443020302', new BigDecimal('100'))
-            val line := reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('100')))
+            val line := rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('100')))
 
             // 2. 修改事由与费用归属 → 直报信息整体替换，仍不成立申请
-            reimbursementService.editDirectFiling(employee, rebOrder, '直报市内交通', 'CC-UC0203E')
+            rebOrder.refreshDirectFiling(employee, '直报市内交通', 'CC-UC0203E', orderDAO.requireReceivingAccount(employee))
             assertEquals('直报市内交通', rebOrder.purpose)
             assertNotNull(rebOrder.receivingAccountNo)
             assertNull(rebOrder.sourceApplication)
             assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
 
             // 3. 删除原明细 → 释放征召；重新装配后提交成功
-            reimbursementService.removeDirectLine(employee, rebOrder, line)
+            rebOrder.removeLine(employee, line)
             assertFalse(lineDAO.isEntryOccupied(entry.getId()))
             assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
-            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('100')))
+            rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('100')))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
         }
@@ -104,10 +108,10 @@ package rmb.domain.reimbursement {
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报餐饮', 'CC-UC0203A')
             val entry := registerEntry(employee, new BigDecimal('200'))
             val invoice := receiveInvoice(employee, '0443020303', new BigDecimal('200'))
-            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('200')))
+            rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('200')))
 
             // 2. 作废草稿 → 留痕、释放占用、不成立申请、不开户
-            reimbursementService.abandonDirectFiling(employee, rebOrder, '不再报销')
+            rebOrder.abandonBy(employee, '不再报销')
             assertTrue(rebOrder.isAbandoned)
             assertFalse(lineDAO.isEntryOccupied(entry.getId()))
             assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
@@ -134,14 +138,14 @@ package rmb.domain.reimbursement {
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203A2')
             val entry := registerEntry(employee, new BigDecimal('300'))
             val invoice := receiveInvoice(employee, '0443020312', new BigDecimal('300'))
-            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('300')))
+            rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('300')))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             val firstApplicationId := rebOrder.sourceApplication.getId()
             rejectOrder(rebOrder, '行程变更')
             assertTrue(rebOrder.isDraft)
 
             // 2. 作废驳回后的草稿 → 终态并释放占用；原申请与账户保留，报销单不可再提交
-            reimbursementService.abandonDirectFiling(employee, rebOrder, '不再报销')
+            rebOrder.abandonBy(employee, '不再报销')
             assertTrue(rebOrder.isAbandoned)
             assertFalse(lineDAO.isEntryOccupied(entry.getId()))
             assertEquals(firstApplicationId, rebOrder.sourceApplication.getId())
@@ -154,7 +158,7 @@ package rmb.domain.reimbursement {
 
             // 3. 另起新填报并提交 → 成立新的直报申请与新账户，不沿用原申请
             val second := reimbursementService.createDirectFiling(employee, '直报住宿（重填）', 'CC-UC0203A2')
-            reimbursementService.addDirectLine(employee, second, entry, newArrayList(invoice), money(new BigDecimal('300')))
+            second.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('300')))
             reimbursementService.submitDirectFiling(employee, second, '示例公司', '91310000TEST', new Date())
             assertTrue(second.sourceApplication.getId() != firstApplicationId)
             assertEquals(2, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
@@ -168,7 +172,7 @@ package rmb.domain.reimbursement {
             companyDAO.^create('示例公司', '91310000TEST')
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报差旅', 'CC-UC0203G')
             val entry := registerEntry(employee, new BigDecimal('128'))
-            val line := reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(), money(new BigDecimal('128')))
+            val line := rebOrder.addLine(employee, entry, newArrayList(), money(new BigDecimal('128')))
 
             // 2. 尝试提交 → 缺票门禁拒绝；不成立申请、不开户，占用保留
             try {
@@ -183,8 +187,8 @@ package rmb.domain.reimbursement {
 
             // 3. 换入足额票据后重提 → 仍按第 1 轮提交成功
             val invoice := receiveInvoice(employee, '0443020304', new BigDecimal('128'))
-            reimbursementService.removeDirectLine(employee, rebOrder, line)
-            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('128')))
+            rebOrder.removeLine(employee, line)
+            rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('128')))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(1, rebOrder.roundNo)
@@ -207,8 +211,8 @@ package rmb.domain.reimbursement {
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203N')
             val entry := registerEntry(employee, new BigDecimal('100'))
             val invoice := receiveInvoice(employee, '0443020305', new BigDecimal('100'))
-            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('100')))
-            employeeDAO.clearReceivingAccount(employee.employeeId)
+            rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('100')))
+            employeeDAO.updateReceivingAccount(employee.employeeId, null, null)
             try {
                 reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
                 fail('missing receiving account must block submit')
@@ -228,14 +232,14 @@ package rmb.domain.reimbursement {
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报住宿', 'CC-UC0203R')
             val entry := registerEntry(employee, new BigDecimal('600'))
             val invoice := receiveInvoice(employee, '0443020306', new BigDecimal('600'))
-            reimbursementService.addDirectLine(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('600')))
+            rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('600')))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             val applicationId := rebOrder.sourceApplication.getId()
             rejectOrder(rebOrder, '补充事由')
             assertTrue(rebOrder.isDraft)
 
             // 2. 修改事由与材料后重提 → 同一申请新增方案，账户沿用，轮次增加
-            reimbursementService.editDirectFiling(employee, rebOrder, '直报住宿与交通', 'CC-UC0203R')
+            rebOrder.refreshDirectFiling(employee, '直报住宿与交通', 'CC-UC0203R', orderDAO.requireReceivingAccount(employee))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(2, rebOrder.roundNo)
@@ -257,12 +261,12 @@ package rmb.domain.reimbursement {
             val entry := registerEntry(owner, new BigDecimal('100'))
 
             try {
-                reimbursementService.editDirectFiling(other, rebOrder, '他人改事由', 'CC-UC0203O')
+                rebOrder.refreshDirectFiling(other, '他人改事由', 'CC-UC0203O', orderDAO.requireReceivingAccount(owner))
                 fail('other employee must not edit filing')
             } catch (e : Exception) {
             }
             try {
-                reimbursementService.addDirectLine(other, rebOrder, entry, newArrayList(), money(new BigDecimal('100')))
+                rebOrder.addLine(other, entry, newArrayList(), money(new BigDecimal('100')))
                 fail('other employee must not add line')
             } catch (e : Exception) {
             }
@@ -272,7 +276,7 @@ package rmb.domain.reimbursement {
             } catch (e : Exception) {
             }
             try {
-                reimbursementService.abandonDirectFiling(other, rebOrder, '他人作废')
+                rebOrder.abandonBy(other, '他人作废')
                 fail('other employee must not abandon filing')
             } catch (e : Exception) {
             }
@@ -293,10 +297,10 @@ package rmb.domain.reimbursement {
             val second := reimbursementService.createDirectFiling(employee, '第二份直报', 'CC-UC0203M')
             val firstEntry := registerEntry(employee, new BigDecimal('300'))
             val firstInvoice := receiveInvoice(employee, '0443020307', new BigDecimal('300'))
-            reimbursementService.addDirectLine(employee, first, firstEntry, newArrayList(firstInvoice), money(new BigDecimal('300')))
+            first.addLine(employee, firstEntry, newArrayList(firstInvoice), money(new BigDecimal('300')))
             val secondEntry := registerEntry(employee, new BigDecimal('400'))
             val secondInvoice := receiveInvoice(employee, '0443020308', new BigDecimal('400'))
-            reimbursementService.addDirectLine(employee, second, secondEntry, newArrayList(secondInvoice), money(new BigDecimal('400')))
+            second.addLine(employee, secondEntry, newArrayList(secondInvoice), money(new BigDecimal('400')))
 
             // 2. 两份草稿分别提交 → 各自成立申请、各自开户
             reimbursementService.submitDirectFiling(employee, first, '示例公司', '91310000TEST', new Date())
@@ -327,10 +331,10 @@ package rmb.domain.reimbursement {
             val freeInvoice := receiveInvoice(employee, '0443020310', new BigDecimal('200'))
             receiveInvoice(other, '0443020311', new BigDecimal('200'))
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报材料', 'CC-UC0203P')
-            reimbursementService.addDirectLine(employee, rebOrder, claimedEntry, newArrayList(claimedInvoice), money(new BigDecimal('100')))
+            rebOrder.addLine(employee, claimedEntry, newArrayList(claimedInvoice), money(new BigDecimal('100')))
 
             // 2. 可选消费只剩未被征召的一笔；可选票据同属本人且未被占用
-            val entries := entryService.availableOf(employee)
+            val entries := entryDAO.availableOfOwner(employee.getId(), 'rmb.domain.organization.Employee')
             assertEquals(1, entries.size)
             assertEquals(freeEntry.getId(), entries.get(0).getId())
             val invoices := receiptService.availableOf(employee)
@@ -342,7 +346,7 @@ package rmb.domain.reimbursement {
             employeeDAO.updateReceivingAccount(employee.employeeId, accountNo, employee.name)
             assignmentDAO.grant(employee.employeeId, costCenter)
             // 报销审批按「财务审批」职责解析；测试以填报人本人担任审批人（REV-EXP-47）
-            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
         }
 
         private op rejectOrder(filing : ReimbursementOrder, reason : String) : void {

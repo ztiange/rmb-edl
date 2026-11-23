@@ -7,7 +7,7 @@ package rmb.domain.authorder {
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.organization.DutyCode
-    import rmb.domain.organization.DutyConfigurationService
+    import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.integration.AdvanceSettlementService
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
@@ -36,7 +36,7 @@ package rmb.domain.authorder {
     test-case UC0103AdvanceSettlementAcceptanceTest {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
-        inject dutyService : DutyConfigurationService
+        inject dutyDAO : DutyAssignmentDAO
         inject approvalService : ExpenseApplicationApprovalService
         inject accountDAO : ExpenseCurrentAccountDAO
         inject arrangementDAO : FundArrangementDAO
@@ -68,12 +68,12 @@ package rmb.domain.authorder {
             assignmentDAO.grant(applicant.employeeId, 'CC-UC0103')
             quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-UC0103', 'CNY', money(new BigDecimal('10000')))
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
 
             // 2. 完成备用金申请、审批、放款声明与匹配 → 往来账户余额 1000
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '出差调研', 'CC-UC0103', money(new BigDecimal('1000')))
-            applicationService.submit(applicant, application, new Date())
+            application.submit(applicant, new Date())
             val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
@@ -132,11 +132,11 @@ package rmb.domain.authorder {
             assignmentDAO.grant(applicant.employeeId, 'CC-UC0103S')
             quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-UC0103S', 'CNY', money(new BigDecimal('10000')))
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
 
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '补付验收', 'CC-UC0103S', money(new BigDecimal('1000')))
-            applicationService.submit(applicant, application, new Date())
+            application.submit(applicant, new Date())
             val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
@@ -149,7 +149,7 @@ package rmb.domain.authorder {
             val entry := registerEntry(applicant, new BigDecimal('1500'))
             val invoice := admitInvoice(applicant, '04430103', '0443', new BigDecimal('1500'))
             val rebOrder := reimbursementService.createOrder(applicant, application)
-            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            rebOrder.addLine(applicant, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
@@ -195,11 +195,11 @@ package rmb.domain.authorder {
             assignmentDAO.grant(applicant.employeeId, 'CC-UC0103P')
             quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-UC0103P', 'CNY', money(new BigDecimal('10000')))
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
 
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '部分报销后退余款', 'CC-UC0103P', money(new BigDecimal('1000')))
-            applicationService.submit(applicant, application, new Date())
+            application.submit(applicant, new Date())
             val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
@@ -212,7 +212,7 @@ package rmb.domain.authorder {
             val entry := registerEntry(applicant, new BigDecimal('600'))
             val invoice := admitInvoice(applicant, '04430104', '0443', new BigDecimal('600'))
             val rebOrder := reimbursementService.createOrder(applicant, application)
-            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            rebOrder.addLine(applicant, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('400')))
@@ -240,11 +240,11 @@ package rmb.domain.authorder {
             assignmentDAO.grant(applicant.employeeId, 'CC-UC0103B')
             quotaDAO.^create(applicant.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create('CC-UC0103B', 'CNY', money(new BigDecimal('10000')))
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
 
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '零余额平账', 'CC-UC0103B', money(new BigDecimal('1000')))
-            applicationService.submit(applicant, application, new Date())
+            application.submit(applicant, new Date())
             val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
@@ -256,7 +256,7 @@ package rmb.domain.authorder {
             val entry := registerEntry(applicant, new BigDecimal('1000'))
             val invoice := admitInvoice(applicant, '04430105', '0443', new BigDecimal('1000'))
             val rebOrder := reimbursementService.createOrder(applicant, application)
-            reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            rebOrder.addLine(applicant, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))

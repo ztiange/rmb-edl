@@ -22,7 +22,7 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
-import rmb.domain.accessctl.RbacService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
@@ -72,7 +72,7 @@ public class AdvanceSettlementController {
     private FundArrangementDAO arrangementDAO;
 
     @Autowired
-    private RbacService rbacService;
+    private AccountDAO accessAccountDAO;
 
     @Autowired
     private SessionSystemUserService systemUserService;
@@ -166,7 +166,7 @@ public class AdvanceSettlementController {
     }
 
     private boolean canSettleAny() {
-        return Boolean.TRUE.equals(rbacService.isAllowed(systemUserService.currentAccountId(),
+        return Boolean.TRUE.equals(accessAccountDAO.isAllowed(systemUserService.currentAccountId(),
                 Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE_ANY));
     }
 

@@ -31,6 +31,8 @@ package rmb.domain.organization {
 
     entity-dao DutyAssignmentDAO for DutyAssignment {
 
+        inject employeeDAO : EmployeeDAO
+
         op ^create(code : DutyCode, assignee : Employee, assignedAt : Date) : DutyAssignment {
             Assert(code !== null, '职责码不能为空')
             Assert(assignee !== null, '员工档案不能为空')
@@ -47,6 +49,29 @@ package rmb.domain.organization {
 
         op listAssignments() : Iterable<DutyAssignment> {
             #[from DutyAssignment as a].list
+        }
+
+        // UC-11-05 主流程：按工号为职责指定员工；已有指定时替换，重复指定同一员工幂等（V1–V3）。
+        op assign(code : DutyCode, employeeId : String) : DutyAssignment {
+            Assert(code !== null, '职责码不能为空')
+            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
+            val employee := employeeDAO.findByEmployeeId(employeeId)
+            Assert(employee !== null, '员工档案不存在')
+            val existing := findByCode(code)
+            if (existing === null) {
+                ^create(code, employee, new Date())
+            } else {
+                existing.reassign(employee, new Date())
+                existing
+            }
+        }
+
+        // 未指定即失败，不返回候选或默认责任人（WF-R3、UC-11-05 V4）。
+        op requireAssigneeOf(code : DutyCode) : Employee {
+            Assert(code !== null, '职责码不能为空')
+            val assignment := findByCode(code)
+            Assert(assignment !== null, '流程职责尚未指定员工，不能解析责任人')
+            assignment.assignee
         }
     }
 
@@ -71,6 +96,14 @@ package rmb.domain.organization {
         op findByEmployee(employee : Employee) : ProcessActor {
             #[from ProcessActor as a where a.employee = {employee}].uniqueResult
         }
+
+        // 解析为流程引擎可识别的参与者；首次参与流程时按需建立平台身份。
+        op actorOf(employee : Employee) : ProcessActor {
+            Assert(employee !== null, '员工档案不能为空')
+            val existing := findByEmployee(employee)
+            if (existing !== null) existing
+            else ^create(employee)
+        }
     }
 
     // 流程职责读取契约：流程只声明「本节点按哪个职责取人」，配置与存储归本模块，
@@ -80,62 +113,18 @@ package rmb.domain.organization {
         op actorFor(code : DutyCode) : Party
     }
 
-    service DutyConfigurationService {
+    // 读取适配：职责的配置入口与存储归本模块，对外只提供这份只读契约（提交前门禁、流程取人）。
+    // 适配器只转调职责指定与流程参与者查询，不缓存、不兜底。
+    service ProcessDutyCatalog implements IProcessDutyCatalog {
         inject dutyDAO : DutyAssignmentDAO
-        inject employeeDAO : EmployeeDAO
         inject actorDAO : ProcessActorDAO
 
-        // UC-11-05 主流程：为职责指定员工；已有指定时替换，重复指定同一员工幂等（V1–V3）。
-        op assign(code : DutyCode, employeeId : String) : DutyAssignment {
-            Assert(code !== null, '职责码不能为空')
-            Assert(employeeId !== null && employeeId.trim.length > 0, '工号不能为空')
-            val employee := employeeDAO.findByEmployeeId(employeeId)
-            Assert(employee !== null, '员工档案不存在')
-            val existing := dutyDAO.findByCode(code)
-            if (existing === null) {
-                dutyDAO.^create(code, employee, new Date())
-            } else {
-                existing.reassign(employee, new Date())
-                existing
-            }
-        }
-
-        op assignments() : Iterable<DutyAssignment> {
-            dutyDAO.listAssignments()
-        }
-
-        // 未指定即失败，不返回候选或默认责任人（WF-R3、UC-11-05 V4）。
         op assigneeOf(code : DutyCode) : Employee {
-            Assert(code !== null, '职责码不能为空')
-            val assignment := dutyDAO.findByCode(code)
-            Assert(assignment !== null, '流程职责尚未指定员工，不能解析责任人')
-            assignment.assignee
-        }
-
-        // 解析为流程引擎可识别的参与者；首次参与流程时按需建立平台身份。
-        op actorFor(code : DutyCode) : Party {
-            actorForEmployee(assigneeOf(code))
-        }
-
-        op actorForEmployee(employee : Employee) : ProcessActor {
-            Assert(employee !== null, '员工档案不能为空')
-            val existing := actorDAO.findByEmployee(employee)
-            if (existing !== null) existing
-            else actorDAO.^create(employee)
-        }
-    }
-
-    // 读取适配：把职责配置以只读契约提供给其他模块（提交前门禁、流程取人），
-    // 配置入口不对外；适配器只转调，不缓存、不兜底。
-    service ProcessDutyCatalog implements IProcessDutyCatalog {
-        inject dutyService : DutyConfigurationService
-
-        op assigneeOf(code : DutyCode) : Employee {
-            dutyService.assigneeOf(code)
+            dutyDAO.requireAssigneeOf(code)
         }
 
         op actorFor(code : DutyCode) : Party {
-            dutyService.actorFor(code)
+            actorDAO.actorOf(dutyDAO.requireAssigneeOf(code))
         }
 
         // EDL interface 生成的代理入口对内部职责目录无意义，与外部端口的处理一致。

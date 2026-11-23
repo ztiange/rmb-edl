@@ -22,7 +22,7 @@ import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
 import rmb.domain.organization.DutyAssignment;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeCriteria;
 
@@ -45,7 +45,7 @@ public class DutyConfigurationController {
     }
 
     @Autowired
-    private DutyConfigurationService dutyService;
+    private DutyAssignmentDAO dutyDAO;
 
     @Autowired
     private IObjectFactory objectFactory;
@@ -56,7 +56,7 @@ public class DutyConfigurationController {
     @Transactional(readOnly = true)
     public Map<String, Object> list() {
         Map<DutyCode, DutyAssignment> assignments = new HashMap<>();
-        for (DutyAssignment assignment : dutyService.assignments()) {
+        for (DutyAssignment assignment : dutyDAO.listAssignments()) {
             assignments.put(assignment.getCode(), assignment);
         }
         List<DutyDto> items = new ArrayList<>();
@@ -99,7 +99,7 @@ public class DutyConfigurationController {
         if (employeeId.isEmpty()) {
             throw ApiRejection.badRequest("EMPLOYEE_ID_REQUIRED", "请选择负责员工");
         }
-        DutyAssignment assignment = dutyService.assign(dutyCode, employeeId);
+        DutyAssignment assignment = dutyDAO.assign(dutyCode, employeeId);
         return new DutyDto(dutyCode.name(), labelOf(dutyCode),
                 assignment.getAssignee().getEmployeeId(), assignment.getAssignee().getName(),
                 assignment.getAssignedAt());

@@ -20,7 +20,7 @@ package rmb.domain.authorder {
 
             // 2. 尝试由他人作废 → 应被拒绝；若未被拒绝，下步断言会失败
             try {
-                applicationService.abandonDirectDraft(other, application, '越权作废')
+                application.abandon(other, new Date(), '越权作废')
                 fail('another employee must not abandon a direct draft')
             } catch (e : Exception) {
             }
@@ -32,6 +32,61 @@ package rmb.domain.authorder {
             assertNull(application.abandonReason)
         }
 
+        // 单据入口自身守卫本人办理：绕过服务直接调用实体入口同样被拒绝（UC-01-02 V10，REV-EXP-13）。
+        test-op rejectsDelegatedEntityEntryCalls() : void {
+            // 1. 申请人员工登记收款账户并保存直报草稿，另有一名代办人
+            val applicant := employeeDAO.^create('DIRECT-ENTRY', '入口本人')
+            val other := employeeDAO.^create('DIRECT-ENTRY-OTHER', '入口代办人')
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222 0202 0102 0003', applicant.name)
+            val application := applicationService.createDirectApplication(applicant, applicant, '入口守卫直报', 'CC-DIRECT3')
+
+            // 2. 代办人直接调用单据提交入口 → 应被拒绝；若未被拒绝，下步断言会失败
+            try {
+                application.submit(other, new Date())
+                fail('entity submit entry must reject another employee')
+            } catch (e : Exception) {
+            }
+
+            // 3. 拒绝后检查：仍是草稿，未确定生效方案
+            assertTrue(application.currentProposal.directForm.isDraft)
+            assertNull(application.effectiveProposal)
+
+            // 4. 代办人直接调用单据作废入口 → 应被拒绝
+            try {
+                application.abandon(other, new Date(), '越权作废')
+                fail('entity abandon entry must reject another employee')
+            } catch (e : Exception) {
+            }
+
+            // 5. 拒绝后检查：作废留痕为空，形式仍是草稿
+            assertNull(application.abandonedBy)
+            assertNull(application.abandonedAt)
+            assertNull(application.abandonReason)
+            assertTrue(application.currentProposal.directForm.isDraft)
+        }
+
+        // 草稿编辑入口自身守卫本人办理：形式入口不依赖服务先行校验（UC-01-02 V1、V10，REV-EXP-13）。
+        test-op rejectsDelegatedDraftEdit() : void {
+            // 1. 申请人员工登记收款账户并保存直报草稿，另有一名代办人
+            val applicant := employeeDAO.^create('DIRECT-EDIT', '编辑本人')
+            val other := employeeDAO.^create('DIRECT-EDIT-OTHER', '编辑代办人')
+            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222 0202 0102 0004', applicant.name)
+            val application := applicationService.createDirectApplication(applicant, applicant, '原始事由', 'CC-DIRECT4')
+
+            // 2. 代办人直接调用形式的草稿编辑入口 → 应被拒绝；若未被拒绝，下步断言会失败
+            try {
+                application.currentProposal.directForm.editDraft(other, '他人改事由', 'CC-DIRECT4-OTHER')
+                fail('form editDraft entry must reject another employee')
+            } catch (e : Exception) {
+            }
+
+            // 3. 拒绝后检查：方案内容未被替换，仍是本人的原始草稿
+            assertEquals('原始事由', application.currentProposal.purpose)
+            assertEquals('CC-DIRECT4', application.currentProposal.costCenter)
+            assertTrue(application.currentProposal.directForm.isDraft)
+            assertNull(application.effectiveProposal)
+        }
+
         // 本人作废草稿 → 留痕进入作废终态，且不可再提交生效（UC-01-02 V2）。
         test-op abandonsOwnDraftAndBlocksLaterSubmit() : void {
             // 1. 申请人员工登记收款账户并保存直报草稿
@@ -40,7 +95,7 @@ package rmb.domain.authorder {
             val application := applicationService.createDirectApplication(applicant, applicant, '办公用品直报', 'CC-DIRECT2')
 
             // 2. 本人作废 → 直报形式进入作废终态，申请单留痕作废人、时间与原因
-            applicationService.abandonDirectDraft(applicant, application, '不再报销')
+            application.abandon(applicant, new Date(), '不再报销')
             assertTrue(application.currentProposal.directForm.isAbandoned)
             assertEquals(applicant.name, application.abandonedBy)
             assertNotNull(application.abandonedAt)
@@ -48,7 +103,7 @@ package rmb.domain.authorder {
 
             // 3. 尝试再提交 → 应被拒绝，申请仍不生效
             try {
-                applicationService.submit(applicant, application, new Date())
+                application.submit(applicant, new Date())
                 fail('abandoned direct draft must not be submitted')
             } catch (e : Exception) {
             }

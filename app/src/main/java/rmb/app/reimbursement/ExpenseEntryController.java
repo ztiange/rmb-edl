@@ -92,7 +92,7 @@ public class ExpenseEntryController {
         Employee employee = currentEmployee.require();
         ExpenseEntry entry = requireOwn(id, employee);
         requireMaterial(req);
-        entryService.edit(employee, entry, req.occurredAt(), money(req.amount()),
+        entry.revise(employee, req.occurredAt(), money(req.amount()),
                 req.scene(), req.expenseType(), req.paymentMethod());
         return toDto(entry);
     }
@@ -103,7 +103,7 @@ public class ExpenseEntryController {
     public EntryDto voidEntry(@PathVariable long id, @RequestBody VoidRequest req) {
         Employee employee = currentEmployee.require();
         ExpenseEntry entry = requireOwn(id, employee);
-        entryService.voidEntry(employee, entry, new Date(), req.reason());
+        entry.voidBy(employee, new Date(), req.reason());
         return new EntryDto(entry.getId(), entry.getOccurredAt(), entry.getAmount().getAmount(),
                 entry.getAmount().getCurrency(), entry.getScene(), entry.getExpenseType(),
                 entry.getPaymentMethod(), false);

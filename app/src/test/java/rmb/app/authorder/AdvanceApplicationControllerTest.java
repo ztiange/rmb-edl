@@ -30,7 +30,7 @@ import rmb.app.auth.AuthInterceptor;
 import rmb.domain.Money;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccessCatalogService;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
@@ -43,7 +43,7 @@ import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeService;
 
 // 备用金申请至放款安排形成（步骤 5，UC-01-01 步骤 1–7、V1、V2、V3、V5、V7、V10）：
@@ -72,7 +72,7 @@ class AdvanceApplicationControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -81,7 +81,7 @@ class AdvanceApplicationControllerTest {
     private EmployeeService employeeService;
 
     @Autowired
-    private DutyConfigurationService dutyService;
+    private DutyAssignmentDAO dutyDAO;
 
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
@@ -118,8 +118,8 @@ class AdvanceApplicationControllerTest {
         MockHttpSession approver = sessionOf(newApprover("A2001", "李四", "6222-A2001"));
         MockHttpSession cashier = sessionOf(newCashier("A3001", "王五", "6222-A3001"));
         seedFixtures("A1001", costCenter, "100000");
-        dutyService.assign(DutyCode.financeApproval, "A2001");
-        dutyService.assign(DutyCode.cashier, "A3001");
+        dutyDAO.assign(DutyCode.financeApproval, "A2001");
+        dutyDAO.assign(DutyCode.cashier, "A3001");
 
         // 2. 表单前置信息：收款账户来自员工档案，费用归属与单笔上限来自外部系统
         mockMvc.perform(get(BASE + "/options").session(applicant))
@@ -219,7 +219,7 @@ class AdvanceApplicationControllerTest {
         MockHttpSession applicant = sessionOf(newClaimant("A1002", "张三", "6222-A1002"));
         MockHttpSession approver = sessionOf(newApprover("A2002", "李四", "6222-A2002"));
         seedFixtures("A1002", costCenter, "100000");
-        dutyService.assign(DutyCode.financeApproval, "A2002");
+        dutyDAO.assign(DutyCode.financeApproval, "A2002");
         long applicationId = createAndSubmit(applicant, "出差调研", costCenter, "1000");
         assertAmount("99000", available(costCenter));
         ExpenseApplication application = applicationDAO.findById(applicationId);
@@ -283,7 +283,7 @@ class AdvanceApplicationControllerTest {
         MockHttpSession applicant = sessionOf(newClaimant("A1003", "张三", "6222-A1003"));
         newApprover("A2003", "李四", "6222-A2003");
         seedFixtures("A1003", costCenter, "500");
-        dutyService.assign(DutyCode.financeApproval, "A2003");
+        dutyDAO.assign(DutyCode.financeApproval, "A2003");
         long applicationId = createDraft(applicant, "出差调研", costCenter, "1000");
 
         // 2. 申请 1000 超过可用预算 → 提交被拒，仍为草稿、无审批、预算不变（V5 4.a–4.b）
@@ -345,7 +345,7 @@ class AdvanceApplicationControllerTest {
         assertEquals(0, sizeOf(approvalService.approvalsOf(applicationDAO.findById(applicationId))));
 
         // 3. 指定财务审批人后重试 → 提交成功、预算占用、待办归属指定审批人
-        dutyService.assign(DutyCode.financeApproval, "A2004");
+        dutyDAO.assign(DutyCode.financeApproval, "A2004");
         mockMvc.perform(post(BASE + "/" + applicationId + "/submit")
                         .session(applicant)
                         .header(CSRF_HEADER, "XMLHttpRequest"))
@@ -353,7 +353,7 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.status").value("pending"));
         assertAmount("99000", available(costCenter));
         long approvalId = approvalIdOf(applicationDAO.findById(applicationId));
-        mockMvc.perform(get(APPROVAL_BASE).session(sessionOf(accountService.findByAccountId("A2004"))))
+        mockMvc.perform(get(APPROVAL_BASE).session(sessionOf(accountDAO.findByAccountId("A2004"))))
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].id").value(approvalId));
     }
@@ -458,7 +458,7 @@ class AdvanceApplicationControllerTest {
         newApprover("A2010", "李四", "6222-A2010");
         MockHttpSession bystander = sessionOf(newApprover("A2011", "王五", "6222-A2011"));
         seedFixtures("A1009", costCenter, "100000");
-        dutyService.assign(DutyCode.financeApproval, "A2010");
+        dutyDAO.assign(DutyCode.financeApproval, "A2010");
         long applicationId = createAndSubmit(applicant, "出差调研", costCenter, "1000");
         long approvalId = approvalIdOf(applicationDAO.findById(applicationId));
 
@@ -472,11 +472,11 @@ class AdvanceApplicationControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"comment\":\"越权批准\"}"))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(get(APPROVAL_BASE).session(sessionOf(accountService.findByAccountId("A2010"))))
+        mockMvc.perform(get(APPROVAL_BASE).session(sessionOf(accountDAO.findByAccountId("A2010"))))
                 .andExpect(jsonPath("$.total").value(1));
 
         // 3. 缺少审批意见 → 400；指定审批人填写意见后批准成功
-        MockHttpSession assigned = sessionOf(accountService.findByAccountId("A2010"));
+        MockHttpSession assigned = sessionOf(accountDAO.findByAccountId("A2010"));
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(assigned)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -514,18 +514,18 @@ class AdvanceApplicationControllerTest {
 
     private Account newEmployee(String employeeId, String name, String accountNo) {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
-        Account account = accountService.findByAccountId(employeeId);
+        Account account = accountDAO.findByAccountId(employeeId);
         assertNotNull(account);
         assertTrue(account.getUser() != null);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 
     private Account newAccount(String accountId) {
-        Account account = accountService.provisionAccount(accountId);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        Account account = accountDAO.create(accountId);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

@@ -21,9 +21,9 @@ import org.springframework.web.context.WebApplicationContext;
 import rmb.app.auth.AuthInterceptor;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeService;
 
 // 流程职责配置接口验收（UC-11-05、REV-ORG-08）：经真实拦截器与权限门禁走 MockMvc，
@@ -48,7 +48,7 @@ class DutyConfigurationControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -57,7 +57,7 @@ class DutyConfigurationControllerTest {
     private EmployeeService employeeService;
 
     @Autowired
-    private DutyConfigurationService dutyService;
+    private DutyAssignmentDAO dutyDAO;
 
     @BeforeEach
     void setUpMockMvc() {
@@ -121,7 +121,7 @@ class DutyConfigurationControllerTest {
                         .content("{\"employeeId\":\"E-DUTY-2\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.assigneeEmployeeId").value("E-DUTY-2"));
-        assertEquals(2, sizeOf(dutyService.assignments()));
+        assertEquals(2, sizeOf(dutyDAO.listAssignments()));
     }
 
     // 拒绝：无配置权限、未知职责码、缺少员工与员工档案不存在均不改变既有指定（V5、WF-R3）。
@@ -175,15 +175,15 @@ class DutyConfigurationControllerTest {
     }
 
     private Account normalAccount(String accountId) {
-        Account account = accountService.provisionAccount(accountId);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        Account account = accountDAO.create(accountId);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 
     private void newEmployee(String employeeId, String name) {
         employeeService.createEmployee(employeeId, name, null, null);
-        assertNotNull(accountService.findByAccountId(employeeId));
+        assertNotNull(accountDAO.findByAccountId(employeeId));
     }
 
     private int sizeOf(Iterable<?> iterable) {

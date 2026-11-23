@@ -27,7 +27,7 @@ package rmb.domain.authorder {
             assertEquals('直报申请人', application.currentProposal.directForm.receivingAccount.accountName)
 
             // 2. 申请人提交登记 → 当前方案冻结并成为生效方案，无审批流程
-            applicationService.submit(applicant, application, new Date())
+            application.submit(applicant, new Date())
             assertTrue(application.currentProposal.isFrozen)
             assertTrue(application.currentProposal.directForm.isEffective)
             assertEquals(application.currentProposal.getId(), application.effectiveProposal.getId())
@@ -59,7 +59,7 @@ package rmb.domain.authorder {
             val application := applicationService.createDirectApplication(applicant, applicant, '原始直报事由', 'CC-UC0102D')
             val proposal := application.currentProposal
             val originalForm := application.currentProposal.directForm
-            applicationService.editDirectDraft(applicant, application, '修改后直报事由', 'CC-UC0102D-NEW')
+            application.currentProposal.directForm.editDraft(applicant, '修改后直报事由', 'CC-UC0102D-NEW')
             assertEquals(proposal.getId(), application.currentProposal.getId())
             assertFalse(originalForm.getId() == application.currentProposal.directForm.getId())
             assertEquals('修改后直报事由', application.currentProposal.purpose)
@@ -67,7 +67,7 @@ package rmb.domain.authorder {
             assertTrue(application.currentProposal.directForm.isDraft)
 
             // 2. 申请人作废草稿 → 留痕，不开户、不建立处理记录
-            application.abandon(applicant.name, new Date(), '不再需要报销')
+            application.abandon(applicant, new Date(), '不再需要报销')
             assertTrue(application.currentProposal.directForm.isAbandoned)
             assertEquals(applicant.name, application.abandonedBy)
             assertEquals('不再需要报销', application.abandonReason)
@@ -77,12 +77,12 @@ package rmb.domain.authorder {
 
             // 3. 尝试修改或提交已作废草稿 → 应被拒绝，作废与无账户事实不变
             try {
-                applicationService.editDirectDraft(applicant, application, '再次修改', 'CC-UC0102D')
+                application.currentProposal.directForm.editDraft(applicant, '再次修改', 'CC-UC0102D')
                 fail('abandoned direct draft must not be edited')
             } catch (e : Exception) {
             }
             try {
-                applicationService.submit(applicant, application, new Date())
+                application.submit(applicant, new Date())
                 fail('abandoned direct draft must not be submitted')
             } catch (e : Exception) {
             }
@@ -108,7 +108,7 @@ package rmb.domain.authorder {
 
             // 3. 尝试由他人代修改 → 应被拒绝，原方案内容与草稿状态不变
             try {
-                applicationService.editDirectDraft(other, application, '他人修改', 'CC-UC0102S-OTHER')
+                application.currentProposal.directForm.editDraft(other, '他人修改', 'CC-UC0102S-OTHER')
                 fail('another employee must not edit a direct application')
             } catch (e : Exception) {
             }
@@ -118,7 +118,7 @@ package rmb.domain.authorder {
 
             // 4. 尝试由他人代提交 → 应被拒绝，不生效、不开户、不产生处理记录
             try {
-                applicationService.submit(other, application, new Date())
+                application.submit(other, new Date())
                 fail('another employee must not submit a direct application')
             } catch (e : Exception) {
             }

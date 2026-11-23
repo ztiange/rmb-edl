@@ -195,15 +195,15 @@ public class ReimbursementFilingController {
         String costCenter = trim(req.costCenter());
         requireMaterial(purpose, costCenter);
 
-        reimbursementService.editDirectFiling(employee, order, purpose, costCenter);
+        order.refreshDirectFiling(employee, purpose, costCenter, orderDAO.requireReceivingAccount(employee));
         for (ReimbursementLine line : new ArrayList<>(order.getLines())) {
-            reimbursementService.removeDirectLine(employee, order, line);
+            order.removeLine(employee, line);
         }
         for (LineRequest lineReq : req.lines() == null ? List.<LineRequest>of() : req.lines()) {
             ExpenseEntry entry = requireEntry(lineReq.entryId());
             Money amount = lineReq.reimburseAmount() == null ? copyMoney(entry.getAmount())
                     : money(lineReq.reimburseAmount());
-            reimbursementService.addDirectLine(employee, order, entry, invoicesOf(lineReq.invoiceIds()), amount);
+            order.addLine(employee, entry, invoicesOf(lineReq.invoiceIds()), amount);
         }
         return toDto(order, true);
     }
@@ -234,7 +234,7 @@ public class ReimbursementFilingController {
         Employee employee = currentEmployee.require();
         ReimbursementOrder order = requireOwn(id, employee);
         requireDraft(order);
-        reimbursementService.abandonDirectFiling(employee, order, trim(req.reason()));
+        order.abandonBy(employee, trim(req.reason()));
         return toDto(order, true);
     }
 

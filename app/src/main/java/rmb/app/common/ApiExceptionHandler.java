@@ -14,7 +14,9 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
 import com.uniquesoft.gwt.shared.validation.ValidationException;
 import com.uniquesoft.gwt.shared.validation.ValidationErrorItem;
 
-// 领域 Assert（Validates.Assert → ValidationException）统一映射 400，
+import edu.fudan.langlab.domain.statemachine.InvalidStateException;
+
+// 领域 Assert（Validates.Assert → ValidationException）与状态机拒绝统一映射 400，
 // 文案直接透传领域消息，不另造（架构文档 §4）。
 @RestControllerAdvice
 public class ApiExceptionHandler {
@@ -33,6 +35,13 @@ public class ApiExceptionHandler {
                 : e.getErrors().stream().map(ValidationErrorItem::getMessage)
                         .collect(Collectors.joining("；"));
         return ResponseEntity.badRequest().body(Map.of("code", "BUSINESS_REJECTED", "message", message));
+    }
+
+    // 状态机拒绝无迁移的动作：这是当前状态不允许的业务操作，不是服务器错误
+    @ExceptionHandler(InvalidStateException.class)
+    public ResponseEntity<Map<String, String>> onInvalidState(InvalidStateException e) {
+        return ResponseEntity.badRequest()
+                .body(Map.of("code", "BUSINESS_REJECTED", "message", "当前状态不允许该操作"));
     }
 
     @ExceptionHandler(HttpMessageNotReadableException.class)

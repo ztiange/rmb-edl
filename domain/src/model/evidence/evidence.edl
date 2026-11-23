@@ -61,6 +61,23 @@ package rmb.domain.evidence {
             }
         }
 
+        // 票据仅限本人办理，不支持代办（REV-EXP-13）：判定归票据自身，操作人身份按引用身份提供，
+        // 本模块不对组织模块建立类型依赖。
+        private op assertOperatedBySelf(operator : ApplicantRef) : void {
+            Assert(operator !== null && this.owner !== null, '操作人与票据归属人不能为空')
+            Assert(this.owner.getSource() == 'rmb.domain.organization.Employee'
+                && operator.getId() == this.owner.getId(),
+                '票据仅限本人办理，不支持代办')
+        }
+
+        // UC-16-01 V2–V5：本人按实际票面纠正被拒票据后重验；已准入票面定格不可改由状态机保证。
+        op correctFace(operator : ApplicantRef, invoiceNo : String, invoiceCode : String, issuedAt : Date,
+                faceAmount : BigDecimal, faceCurrency : String, buyerName : String,
+                buyerTaxpayerNo : String) : void {
+            assertOperatedBySelf(operator)
+            replaceFace(invoiceNo, invoiceCode, issuedAt, faceAmount, faceCurrency, buyerName, buyerTaxpayerNo)
+        }
+
         domain-behavior Admission {
             state received "收票登记"
             state rejected "被拒"

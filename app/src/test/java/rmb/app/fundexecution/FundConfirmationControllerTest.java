@@ -30,7 +30,7 @@ import rmb.app.auth.AuthInterceptor;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.authorder.DisbursementTransactionDAO;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
@@ -49,7 +49,7 @@ import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.FundSourceRef;
 import rmb.domain.organization.DutyCode;
-import rmb.domain.organization.DutyConfigurationService;
+import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeService;
 
 // 执行确认与备用金放款闭合（步骤 7，UC-13-02 主流程、V1、V5、V7；UC-01-01 步骤 8–10、V9）：
@@ -82,7 +82,7 @@ class FundConfirmationControllerTest {
     private MockMvc mockMvc;
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accessAccountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -91,7 +91,7 @@ class FundConfirmationControllerTest {
     private EmployeeService employeeService;
 
     @Autowired
-    private DutyConfigurationService dutyService;
+    private DutyAssignmentDAO dutyDAO;
 
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
@@ -139,7 +139,7 @@ class FundConfirmationControllerTest {
         MockHttpSession approver = sessionOf(newApprover("C2001", "李四", "6222-C2001"));
         MockHttpSession cashier = sessionOf(newCashier("C3001", "王五", "6222-C3001"));
         seedFixtures("C1001", "100000");
-        dutyService.assign(DutyCode.financeApproval, "C2001");
+        dutyDAO.assign(DutyCode.financeApproval, "C2001");
 
         // 2. 申请审批通过形成 1000 元待办理安排（UC-01-01 步骤 1–7）
         long applicationId = createApprovedApplication(applicant, approver, "1000");
@@ -226,7 +226,7 @@ class FundConfirmationControllerTest {
         MockHttpSession approver = sessionOf(newApprover("C2002", "李四", "6222-C2002"));
         MockHttpSession cashier = sessionOf(newCashier("C3002", "王五", "6222-C3002"));
         seedFixtures("C1002", "100000");
-        dutyService.assign(DutyCode.financeApproval, "C2002");
+        dutyDAO.assign(DutyCode.financeApproval, "C2002");
         long applicationId = createApprovedApplication(applicant, approver, "1000");
         FundArrangement arrangement = arrangementDAO.findBySource(applicationId, APPLICATION_SOURCE);
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + arrangement.getId() + "/declare")
@@ -388,10 +388,10 @@ class FundConfirmationControllerTest {
 
     private Account newEmployee(String employeeId, String name, String accountNo) {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
-        Account account = accountService.findByAccountId(employeeId);
+        Account account = accessAccountDAO.findByAccountId(employeeId);
         assertNotNull(account);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

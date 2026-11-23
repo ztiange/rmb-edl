@@ -11,8 +11,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import rmb.app.common.HttpJson;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
-import rmb.domain.accessctl.RbacService;
+import rmb.domain.accessctl.AccountDAO;
 
 // 鉴权门禁：会话 → 账号有效性 → 待首改限定 → 权限点（架构文档 §4）。
 // CSRF 防护：mutating 请求必须携带 X-Requested-With 头（SPA 封装统一添加），
@@ -31,10 +30,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     }
 
     @Autowired
-    private AccountService accountService;
-
-    @Autowired
-    private RbacService rbacService;
+    private AccountDAO accountDAO;
 
     @Override
     @Transactional
@@ -57,7 +53,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         }
 
         // 3. 账号有效性（停用、终止账号即使会话未过期也拒绝；终止是离职产生的终态，REV-AC-09）
-        Account account = accountService.findByAccountId(accountId);
+        Account account = accountDAO.findByAccountId(accountId);
         if (account == null || Boolean.TRUE.equals(account.isInactive())
                 || Boolean.TRUE.equals(account.isTerminated())) {
             HttpJson.writeError(response, 401, "UNAUTHENTICATED", "账号不存在、已停用或已终止");
@@ -80,7 +76,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (handler instanceof HandlerMethod handlerMethod) {
             RequiresPermission perm = handlerMethod.getMethodAnnotation(RequiresPermission.class);
             if (perm != null && !Boolean.TRUE.equals(
-                    rbacService.isAllowed(accountId, perm.resource(), perm.action()))) {
+                    accountDAO.isAllowed(accountId, perm.resource(), perm.action()))) {
                 HttpJson.writeError(response, 403, "FORBIDDEN", "无此操作权限");
                 return false;
             }

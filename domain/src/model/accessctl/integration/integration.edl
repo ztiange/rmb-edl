@@ -1,6 +1,6 @@
 package rmb.domain.accessctl.integration {
 
-    import rmb.domain.accessctl.AccountService
+    import rmb.domain.accessctl.AccountDAO
     import rmb.domain.organization.Employee
 
     // 员工建档联动开通账号（UC-11-01 步骤 3、UC-12-02 流程 G；REV-ORG-04）。
@@ -9,14 +9,14 @@ package rmb.domain.accessctl.integration {
     // 开通后同事务绑定该员工的流程身份（REV-ORG-07）：该员工已由其他账号代表时
     // 跳过绑定、建档照常，绑定结果由应用层按账号状态判定并提示（UC-11-01 V8）。
     // 一次性临时密码不在此生成：监听器无法把明文交回调用方，由应用层随后调用
-    // AccountService.issueOneTimeTemporaryPassword 交付（UC-12-02 流程 G 步骤 4）。
+    // Account.issueTemporaryPassword 交付（UC-12-02 流程 G 步骤 4）。
     entity-events-listener EmployeeAccountProvisioningEvents for Employee {
-        inject accountService : AccountService
+        inject accountDAO : AccountDAO
 
         on entityStarted() {
             val employee := ^entity
-            val account := accountService.provisionAccount(employee.employeeId)
-            accountService.tryBindEmployeeUser(account, employee)
+            val account := accountDAO.^create(employee.employeeId)
+            account.tryBindEmployeeUser(employee)
         }
     }
 }

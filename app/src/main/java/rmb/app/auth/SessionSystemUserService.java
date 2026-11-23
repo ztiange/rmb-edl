@@ -12,7 +12,7 @@ import edu.fudan.langlab.domain.security.User;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.organization.EmployeeUser;
 import rmb.domain.organization.ProcessActorDAO;
 
@@ -24,7 +24,7 @@ import rmb.domain.organization.ProcessActorDAO;
 public class SessionSystemUserService implements ISystemUserService {
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private ProcessActorDAO processActorDAO;
@@ -37,7 +37,7 @@ public class SessionSystemUserService implements ISystemUserService {
             return null;
         }
         // 在当前事务内重查账号，避免使用拦截器加载的游离实体触发懒加载
-        Account account = accountService.findByAccountId(accountId);
+        Account account = accountDAO.findByAccountId(accountId);
         return account == null ? null : account.getUser();
     }
 

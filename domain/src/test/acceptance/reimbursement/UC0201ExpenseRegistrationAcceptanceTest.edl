@@ -99,7 +99,7 @@ package rmb.domain.reimbursement {
             val rebOrder := reimbursementService.createDirectFiling(employee, '直报差旅', 'CC-UC0201')
 
             // 2. 草稿勾选消费并征召票据 → 消费与票据立即排他占用
-            val line := reimbursementService.addLine(rebOrder, entry, newArrayList(invoice))
+            val line := rebOrder.addLine(employee, entry, newArrayList(invoice))
             assertTrue(lineDAO.isEntryOccupied(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
 
@@ -118,7 +118,7 @@ package rmb.domain.reimbursement {
             assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('100')))
 
             // 4. 删除草稿行 → 消费与票据占用释放，消费恢复可修改
-            reimbursementService.removeLine(rebOrder, line)
+            rebOrder.removeLine(employee, line)
             assertFalse(lineDAO.isEntryOccupied(entry.getId()))
             assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
             entry.replaceDetail(new Date(), money(new BigDecimal('120')), '差旅', '交通', '现金')

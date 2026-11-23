@@ -1,27 +1,24 @@
 package rmb.domain.organization {
-
-    import rmb.domain.accessctl.AccountService
-
+    import rmb.domain.accessctl.AccountDAO
     // 离职联动验收：验证「管理员登记离职 → 绑定账号终止」的可观察结果。
     // 联动编排归应用层（organization 不反向依赖 accessctl），本测试按同一顺序组合两侧服务。
     test-case UC1102ResignationAccountTerminationAcceptanceTest {
+        inject accountDAO : AccountDAO
         inject employeeService : EmployeeService
         inject employeeDAO : EmployeeDAO
-        inject accountService : AccountService
-
         // 离职后绑定账号进入终止终态：不可启用、登录即时拒绝（UC-11-02 主流程步骤 2、UC-12-02 流程 F、V6，REV-AC-09）。
         test-op terminatesBoundAccountOnResignation() : void {
             // 1. 建立在职档案：同工号账号已随建档开通并绑定该员工，重置并完成首改使其正常
             val employee := employeeService.createEmployee('UC1102-ACC', '钱 十', null, null)
-            val account := accountService.findByAccountId(employee.employeeId)
-            accountService.resetPassword(account, 'temp-pass-1')
-            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
+            val account := accountDAO.findByAccountId(employee.employeeId)
+            account.resetToTemporaryPassword('temp-pass-1')
+            account.changeOwnPassword('temp-pass-1', 'new-pass-1')
             assertEquals(employee, account.user.employee)
             assertTrue(account.isActive)
 
             // 2. 管理员登记离职，系统终止其绑定账号
-            employeeService.resign(employee.employeeId)
-            accountService.terminate(account)
+            employeeDAO.resign(employee.employeeId)
+            account.terminateAccount()
 
             // 3. 检查：员工离职终态，账号终止终态且无停用前状态
             assertTrue(employeeDAO.findByEmployeeId('UC1102-ACC').isResigned)
@@ -31,14 +28,14 @@ package rmb.domain.organization {
 
             // 4. 尝试启用 → 应被拒绝，账号仍为终止
             try {
-                accountService.enable(account)
+                account.enableAccount()
                 fail('resigned employee account must not be enabled')
             } catch (e : Exception) {
             }
             assertTrue(account.isTerminated)
 
             // 5. 原密码登录即时拒绝，绑定关系保留可查
-            assertEquals(null, accountService.authenticate(account.accountId, 'new-pass-1'))
+            assertEquals(null, accountDAO.authenticate(account.accountId, 'new-pass-1'))
             assertEquals(employee, account.user.employee)
         }
 
@@ -46,21 +43,21 @@ package rmb.domain.organization {
         test-op terminatesInactiveBoundAccountOnResignation() : void {
             // 1. 建立在职档案：同工号自动账号已绑定该员工，管理员将其停用
             val employee := employeeService.createEmployee('UC1102-ACC2', '孙十一', null, null)
-            val account := accountService.findByAccountId(employee.employeeId)
+            val account := accountDAO.findByAccountId(employee.employeeId)
             assertEquals(employee, account.user.employee)
-            accountService.disable(account)
+            account.disableAccount()
             assertTrue(account.isInactive)
 
             // 2. 管理员登记离职，系统终止该账号
-            employeeService.resign(employee.employeeId)
-            accountService.terminate(account)
+            employeeDAO.resign(employee.employeeId)
+            account.terminateAccount()
 
             // 3. 检查：停用态被终止取代，启用不再可行
             assertTrue(account.isTerminated)
             assertFalse(account.isInactive)
             assertEquals(null, account.resumeState)
             try {
-                accountService.enable(account)
+                account.enableAccount()
                 fail('terminated account must not be restored after resignation')
             } catch (e : Exception) {
             }

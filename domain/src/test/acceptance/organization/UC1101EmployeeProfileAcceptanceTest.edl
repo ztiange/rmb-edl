@@ -88,7 +88,8 @@ package rmb.domain.organization {
             }
 
             // 3. 后补账户后再次创建 → 成功，工号不变
-            val updated := employeeService.updateProfile('UC1101-LATER', '王六', '6222-0202-0000-9999', '王六')
+            val updated := employeeDAO.findByEmployeeId('UC1101-LATER')
+            updated.changeProfile('王六', '6222-0202-0000-9999', '王六')
             assertEquals('UC1101-LATER', updated.employeeId)
             assertTrue(updated.hasReceivingAccount)
             val application := applicationService.createDirectApplication(updated, updated, '直报差旅', 'CC-RD-PLATFORM')

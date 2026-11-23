@@ -1,24 +1,29 @@
 package rmb.domain.accessctl {
+    import rmb.domain.accessctl.AccountDAO
+    import rmb.domain.accessctl.RoleDAO
+    import rmb.domain.accessctl.ResourceDAO
+    import rmb.domain.accessctl.ActionDAO
 
     import java.util.UUID
 
     test-case RbacQueryTest {
-        inject rbacService : RbacService
-        inject accountService : AccountService
-
+        inject accountDAO : AccountDAO
+        inject roleDAO : RoleDAO
+        inject resourceDAO : ResourceDAO
+        inject actionDAO : ActionDAO
         // 角色能力查询返回该角色全部授权记录，不混入其他角色（UC-12-01 主流程 4、§7）。
         test-op getsAllCapabilitiesForRole() : void {
             // 1. 创建角色、资源与两个动作并全部授予角色
             val suffix := UUID.randomUUID.toString
-            val role := rbacService.createRole('role-' + suffix, 'Test role')
-            val resource := rbacService.createResource('resource-' + suffix, 'Resource')
+            val role := roleDAO.^create('role-' + suffix, 'Test role')
+            val resource := resourceDAO.^create('resource-' + suffix, 'Resource')
             val createAction := resource.createAction('create-' + suffix, 'Create')
             val disableAction := resource.createAction('disable-' + suffix, 'Disable')
-            rbacService.grantPermission(role, createAction)
-            rbacService.grantPermission(role, disableAction)
+            role.grant(createAction)
+            role.grant(disableAction)
 
             // 2. 查询角色能力 → 恰好返回两条对应授权
-            val capabilities := rbacService.getCapabilitiesForRole(role.code)
+            val capabilities := roleDAO.findByCode(role.code).capabilities()
             assertEquals(2, capabilities.size)
             assertTrue(capabilities.exists[it.^action.code == createAction.code])
             assertTrue(capabilities.exists[it.^action.code == disableAction.code])
@@ -28,78 +33,78 @@ package rmb.domain.accessctl {
         test-op managesGrantStatePerRole() : void {
             // 1. 创建两个正常账号、两个角色，并把同一动作授予两个角色
             val suffix := UUID.randomUUID.toString
-            val accountA := accountService.provisionAccount('account-a-' + suffix)
-            val accountB := accountService.provisionAccount('account-b-' + suffix)
-            accountService.resetPassword(accountA, 'temp-pass-1')
-            accountService.changePassword(accountA, 'temp-pass-1', 'new-pass-1')
-            accountService.resetPassword(accountB, 'temp-pass-1')
-            accountService.changePassword(accountB, 'temp-pass-1', 'new-pass-1')
-            val roleA := rbacService.createRole('role-a-' + suffix, 'Role A')
-            val roleB := rbacService.createRole('role-b-' + suffix, 'Role B')
-            val resource := rbacService.createResource('resource-' + suffix, 'Resource')
+            val accountA := accountDAO.^create('account-a-' + suffix)
+            val accountB := accountDAO.^create('account-b-' + suffix)
+            accountA.resetToTemporaryPassword('temp-pass-1')
+            accountA.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            accountB.resetToTemporaryPassword('temp-pass-1')
+            accountB.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            val roleA := roleDAO.^create('role-a-' + suffix, 'Role A')
+            val roleB := roleDAO.^create('role-b-' + suffix, 'Role B')
+            val resource := resourceDAO.^create('resource-' + suffix, 'Resource')
             val selectedAction := resource.createAction('action-' + suffix, 'Action')
-            rbacService.grantPermission(roleA, selectedAction)
-            rbacService.grantPermission(roleB, selectedAction)
-            rbacService.assignRole(accountA, roleA)
-            rbacService.assignRole(accountB, roleB)
-            assertTrue(rbacService.isAllowed(accountA.accountId, resource.code, selectedAction.code))
-            assertTrue(rbacService.isAllowed(accountB.accountId, resource.code, selectedAction.code))
+            roleA.grant(selectedAction)
+            roleB.grant(selectedAction)
+            accountA.assignRole(roleA)
+            accountB.assignRole(roleB)
+            assertTrue(accountDAO.isAllowed(accountA.accountId, resource.code, selectedAction.code))
+            assertTrue(accountDAO.isAllowed(accountB.accountId, resource.code, selectedAction.code))
 
             // 2. 停用 roleA 的授权 → 授权记录保留，roleA 拒绝而 roleB 不受影响
-            rbacService.disablePermission(roleA, selectedAction)
-            val capabilitiesA := rbacService.getCapabilitiesForRole(roleA.code)
+            roleA.disableGrant(selectedAction)
+            val capabilitiesA := roleDAO.findByCode(roleA.code).capabilities()
             assertEquals(1, capabilitiesA.size)
             assertTrue(capabilitiesA.get(0).isDisabled)
-            assertFalse(rbacService.isAllowed(accountA.accountId, resource.code, selectedAction.code))
-            assertTrue(rbacService.isAllowed(accountB.accountId, resource.code, selectedAction.code))
+            assertFalse(accountDAO.isAllowed(accountA.accountId, resource.code, selectedAction.code))
+            assertTrue(accountDAO.isAllowed(accountB.accountId, resource.code, selectedAction.code))
 
             // 3. 重新授予 → 原授权恢复启用，记录数不增加，判定恢复
-            rbacService.grantPermission(roleA, selectedAction)
-            assertEquals(1, rbacService.getCapabilitiesForRole(roleA.code).size)
-            assertTrue(rbacService.isAllowed(accountA.accountId, resource.code, selectedAction.code))
+            roleA.grant(selectedAction)
+            assertEquals(1, roleDAO.findByCode(roleA.code).capabilities().size)
+            assertTrue(accountDAO.isAllowed(accountA.accountId, resource.code, selectedAction.code))
         }
 
         // 撤销授权删除关系并立即拒绝，其他角色的同动作授权保持不变（UC-12-01 V2）。
         test-op revokingGrantRemovesOnlyThatAuthorization() : void {
             // 1. 两个角色都持有同一动作，各自分配给一个正常账号
             val suffix := UUID.randomUUID.toString
-            val accountA := accountService.provisionAccount('account-a-' + suffix)
-            val accountB := accountService.provisionAccount('account-b-' + suffix)
-            accountService.resetPassword(accountA, 'temp-pass-1')
-            accountService.changePassword(accountA, 'temp-pass-1', 'new-pass-1')
-            accountService.resetPassword(accountB, 'temp-pass-1')
-            accountService.changePassword(accountB, 'temp-pass-1', 'new-pass-1')
-            val roleA := rbacService.createRole('role-a-' + suffix, 'Role A')
-            val roleB := rbacService.createRole('role-b-' + suffix, 'Role B')
-            val resource := rbacService.createResource('resource-' + suffix, 'Resource')
+            val accountA := accountDAO.^create('account-a-' + suffix)
+            val accountB := accountDAO.^create('account-b-' + suffix)
+            accountA.resetToTemporaryPassword('temp-pass-1')
+            accountA.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            accountB.resetToTemporaryPassword('temp-pass-1')
+            accountB.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            val roleA := roleDAO.^create('role-a-' + suffix, 'Role A')
+            val roleB := roleDAO.^create('role-b-' + suffix, 'Role B')
+            val resource := resourceDAO.^create('resource-' + suffix, 'Resource')
             val selectedAction := resource.createAction('action-' + suffix, 'Action')
-            rbacService.grantPermission(roleA, selectedAction)
-            rbacService.grantPermission(roleB, selectedAction)
-            rbacService.assignRole(accountA, roleA)
-            rbacService.assignRole(accountB, roleB)
+            roleA.grant(selectedAction)
+            roleB.grant(selectedAction)
+            accountA.assignRole(roleA)
+            accountB.assignRole(roleB)
 
             // 2. 撤销 roleA 的授权 → roleA 查询为空并拒绝，roleB 保持可办
-            rbacService.revokePermission(roleA, selectedAction)
-            assertEquals(0, rbacService.getCapabilitiesForRole(roleA.code).size)
-            assertFalse(rbacService.isAllowed(accountA.accountId, resource.code, selectedAction.code))
-            assertTrue(rbacService.isAllowed(accountB.accountId, resource.code, selectedAction.code))
+            roleA.revokeGrant(selectedAction)
+            assertEquals(0, roleDAO.findByCode(roleA.code).capabilities().size)
+            assertFalse(accountDAO.isAllowed(accountA.accountId, resource.code, selectedAction.code))
+            assertTrue(accountDAO.isAllowed(accountB.accountId, resource.code, selectedAction.code))
         }
 
         // 用户角色查询只返回该账号被授予的角色，不串到其他账号或角色（UC-12-01 主流程 5）。
         test-op getsAllRolesForAccount() : void {
             // 1. 给目标账号赋两个角色，另一账号赋无关角色作对照
             val suffix := UUID.randomUUID.toString
-            val account := accountService.provisionAccount('account-' + suffix)
-            val roleA := rbacService.createRole('role-a-' + suffix, 'Role A')
-            val roleB := rbacService.createRole('role-b-' + suffix, 'Role B')
-            val unrelatedAccount := accountService.provisionAccount('other-account-' + suffix)
-            val unrelatedRole := rbacService.createRole('unrelated-role-' + suffix, 'Unrelated role')
-            rbacService.assignRole(account, roleA)
-            rbacService.assignRole(account, roleB)
-            rbacService.assignRole(unrelatedAccount, unrelatedRole)
+            val account := accountDAO.^create('account-' + suffix)
+            val roleA := roleDAO.^create('role-a-' + suffix, 'Role A')
+            val roleB := roleDAO.^create('role-b-' + suffix, 'Role B')
+            val unrelatedAccount := accountDAO.^create('other-account-' + suffix)
+            val unrelatedRole := roleDAO.^create('unrelated-role-' + suffix, 'Unrelated role')
+            account.assignRole(roleA)
+            account.assignRole(roleB)
+            unrelatedAccount.assignRole(unrelatedRole)
 
             // 2. 查询目标账号角色 → 只返回被授予的两个角色
-            val roles := rbacService.getRolesForAccount(account.accountId)
+            val roles := accountDAO.findByAccountId(account.accountId).roles()
             assertEquals(2, roles.size)
             assertTrue(roles.exists[it.code == roleA.code])
             assertTrue(roles.exists[it.code == roleB.code])
@@ -110,72 +115,72 @@ package rmb.domain.accessctl {
         test-op revokingRoleRemovesItsAccess() : void {
             // 1. 授权、赋角色并完成首改 → 判定可办
             val suffix := UUID.randomUUID.toString
-            val account := accountService.provisionAccount('account-' + suffix)
-            accountService.resetPassword(account, 'temp-pass-1')
-            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
-            val role := rbacService.createRole('role-' + suffix, 'Test role')
-            val resource := rbacService.createResource('resource-' + suffix, 'Test resource')
+            val account := accountDAO.^create('account-' + suffix)
+            account.resetToTemporaryPassword('temp-pass-1')
+            account.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            val role := roleDAO.^create('role-' + suffix, 'Test role')
+            val resource := resourceDAO.^create('resource-' + suffix, 'Test resource')
             val selectedAction := resource.createAction('action-' + suffix, 'Test action')
-            rbacService.grantPermission(role, selectedAction)
-            rbacService.assignRole(account, role)
-            assertTrue(rbacService.isAllowed(account.accountId, resource.code, selectedAction.code))
+            role.grant(selectedAction)
+            account.assignRole(role)
+            assertTrue(accountDAO.isAllowed(account.accountId, resource.code, selectedAction.code))
 
             // 2. 移除角色分配 → 角色查询为空且判定即时拒绝
-            rbacService.revokeRole(account, role)
-            assertEquals(0, rbacService.getRolesForAccount(account.accountId).size)
-            assertFalse(rbacService.isAllowed(account.accountId, resource.code, selectedAction.code))
+            account.revokeRole(role)
+            assertEquals(0, accountDAO.findByAccountId(account.accountId).roles().size)
+            assertFalse(accountDAO.isAllowed(account.accountId, resource.code, selectedAction.code))
         }
 
         // 动作改名保持动作码与既有授权有效；角色停用保留授权并即时拒绝（UC-12-01 V3、V5、V6）。
         test-op renamesActionAndTogglesRoleWithoutRecreatingGrant() : void {
             // 1. 创建资源、动作、角色和正常账号，并成立授权与角色分配
             val suffix := UUID.randomUUID.toString
-            val resource := rbacService.createResource('resource-' + suffix, 'Test resource')
+            val resource := resourceDAO.^create('resource-' + suffix, 'Test resource')
             val selectedAction := resource.createAction('action-' + suffix, 'Original name')
             val originalCode := selectedAction.code
-            val role := rbacService.createRole('role-' + suffix, 'Test role')
-            val account := accountService.provisionAccount('account-' + suffix)
-            accountService.resetPassword(account, 'temp-pass-1')
-            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
-            rbacService.grantPermission(role, selectedAction)
-            rbacService.assignRole(account, role)
+            val role := roleDAO.^create('role-' + suffix, 'Test role')
+            val account := accountDAO.^create('account-' + suffix)
+            account.resetToTemporaryPassword('temp-pass-1')
+            account.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            role.grant(selectedAction)
+            account.assignRole(role)
 
             // 2. 修改动作名称与说明 → 名称变化，动作码和授权关系不变
             resource.updateAction(selectedAction, 'Renamed action')
             assertEquals('Renamed action', selectedAction.name)
             assertEquals(originalCode, selectedAction.code)
-            assertEquals(selectedAction, rbacService.findAction(resource.code, originalCode))
-            assertTrue(rbacService.isAllowed(account.accountId, resource.code, originalCode))
+            assertEquals(selectedAction, actionDAO.findAction(resource.code, originalCode))
+            assertTrue(accountDAO.isAllowed(account.accountId, resource.code, originalCode))
 
             // 3. 停用角色 → 授权记录保留但判定拒绝；启用角色 → 判定恢复
             role.disable
             assertTrue(role.isDisabled)
-            assertEquals(1, rbacService.getCapabilitiesForRole(role.code).size)
-            assertFalse(rbacService.isAllowed(account.accountId, resource.code, originalCode))
+            assertEquals(1, roleDAO.findByCode(role.code).capabilities().size)
+            assertFalse(accountDAO.isAllowed(account.accountId, resource.code, originalCode))
             role.enable
             assertTrue(role.isActive)
-            assertTrue(rbacService.isAllowed(account.accountId, resource.code, originalCode))
+            assertTrue(accountDAO.isAllowed(account.accountId, resource.code, originalCode))
         }
 
         // 角色码和资源码全局唯一；同一资源的动作码唯一，动作码可按资源隔离（UC-12-01 §3、§7）。
         test-op rejectsDuplicateCodesAndScopesActionCodeToResource() : void {
             // 1. 重复角色码 / 资源码 → 均应被拒绝
             val suffix := UUID.randomUUID.toString
-            rbacService.createRole('role-' + suffix, 'Role')
+            roleDAO.^create('role-' + suffix, 'Role')
             try {
-                rbacService.createRole('role-' + suffix, 'Role again')
+                roleDAO.^create('role-' + suffix, 'Role again')
                 fail('duplicate role code should be rejected')
             } catch (e : Exception) {
             }
-            rbacService.createResource('resource-' + suffix, 'Resource')
+            resourceDAO.^create('resource-' + suffix, 'Resource')
             try {
-                rbacService.createResource('resource-' + suffix, 'Resource again')
+                resourceDAO.^create('resource-' + suffix, 'Resource again')
                 fail('duplicate resource code should be rejected')
             } catch (e : Exception) {
             }
 
             // 2. 同一资源内重复动作码 → 应被拒绝，原动作数量不变
-            val resource := rbacService.findResource('resource-' + suffix)
+            val resource := resourceDAO.findByCode('resource-' + suffix)
             resource.createAction('create', 'Create')
             try {
                 resource.createAction('create', 'Create again')
@@ -185,9 +190,9 @@ package rmb.domain.accessctl {
             assertEquals(1, resource.actions.size)
 
             // 3. 不同资源可使用同一动作码，按复合键分别命中
-            val resourceB := rbacService.createResource('resource-b-' + suffix, 'Resource B')
+            val resourceB := resourceDAO.^create('resource-b-' + suffix, 'Resource B')
             val actionB := resourceB.createAction('create', 'Create B')
-            assertEquals(actionB, rbacService.findAction(resourceB.code, 'create'))
+            assertEquals(actionB, actionDAO.findAction(resourceB.code, 'create'))
         }
     }
 }

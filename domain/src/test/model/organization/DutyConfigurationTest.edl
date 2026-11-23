@@ -7,20 +7,20 @@ package rmb.domain.organization {
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignment
     import rmb.domain.organization.DutyAssignmentDAO
-    import rmb.domain.organization.DutyConfigurationService
+    import rmb.domain.organization.IProcessDutyCatalog
     import rmb.domain.organization.ProcessActor
 
     test-case DutyConfigurationTest {
         inject employeeDAO : EmployeeDAO
         inject dutyDAO : DutyAssignmentDAO
-        inject dutyService : DutyConfigurationService
+        inject dutyCatalog : IProcessDutyCatalog
 
         // 每个职责只保留一条指定：重复指定同一员工幂等，改选员工即替换（UC-11-05 主流程 3–5、V1、V3）。
         test-op assignsAndReplacesSingleAssigneePerDuty() : void {
             // 1. 准备两名在册员工，为财务审批指定第一名
             val first := newEmployee('职责甲')
             val second := newEmployee('职责乙')
-            val created := dutyService.assign(DutyCode.financeApproval, first.employeeId)
+            val created := dutyDAO.assign(DutyCode.financeApproval, first.employeeId)
 
             // 2. 检查指定成立：职责码与员工正确、带指定时间，且只有一条
             assertEquals(DutyCode.financeApproval, created.code)
@@ -29,26 +29,26 @@ package rmb.domain.organization {
             assertEquals(1, assignmentsOf(DutyCode.financeApproval).size)
 
             // 3. 重复指定同一员工 → 幂等，不产生第二条指定
-            val repeated := dutyService.assign(DutyCode.financeApproval, first.employeeId)
+            val repeated := dutyDAO.assign(DutyCode.financeApproval, first.employeeId)
             assertEquals(created, repeated)
             assertEquals(1, assignmentsOf(DutyCode.financeApproval).size)
 
             // 4. 改派第二名员工 → 替换原指定，仍只有一条
-            val replaced := dutyService.assign(DutyCode.financeApproval, second.employeeId)
+            val replaced := dutyDAO.assign(DutyCode.financeApproval, second.employeeId)
             assertEquals(created, replaced)
             assertEquals(second, dutyDAO.findByCode(DutyCode.financeApproval).assignee)
             assertEquals(1, assignmentsOf(DutyCode.financeApproval).size)
 
             // 5. 解析得到改派后的唯一责任人
-            assertEquals(second, dutyService.assigneeOf(DutyCode.financeApproval))
+            assertEquals(second, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
         }
 
         // 同一员工可同时担任多个职责，各职责分别保存自己的指定（UC-11-05 V2）。
         test-op allowsSameEmployeeToHoldMultipleDuties() : void {
             // 1. 同一员工被指定到财务审批与出纳两个职责
             val employee := newEmployee('兼任员工')
-            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
-            dutyService.assign(DutyCode.cashier, employee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
+            dutyDAO.assign(DutyCode.cashier, employee.employeeId)
 
             // 2. 检查两条指定分别存在且指向同一员工
             assertEquals(employee, dutyDAO.findByCode(DutyCode.financeApproval).assignee)
@@ -56,8 +56,8 @@ package rmb.domain.organization {
             assertEquals(2, dutyDAO.listAssignments.size)
 
             // 3. 两个职责解析为同一个流程参与者（同员工只建立一份流程身份）
-            assertEquals(dutyService.actorFor(DutyCode.financeApproval), dutyService.actorFor(DutyCode.cashier))
-            val processActor := dutyService.actorFor(DutyCode.cashier) as ProcessActor
+            assertEquals(dutyCatalog.actorFor(DutyCode.financeApproval), dutyCatalog.actorFor(DutyCode.cashier))
+            val processActor := dutyCatalog.actorFor(DutyCode.cashier) as ProcessActor
             assertEquals(employee, processActor.employee)
         }
 
@@ -65,18 +65,18 @@ package rmb.domain.organization {
         test-op failsResolutionWhenDutyUnassigned() : void {
             // 1. 只指定财务审批，出纳保持未指定
             val employee := newEmployee('单职责员工')
-            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
 
             // 2. 尝试解析未指定的出纳 → 应被拒绝
             try {
-                dutyService.assigneeOf(DutyCode.cashier)
+                dutyDAO.requireAssigneeOf(DutyCode.cashier)
                 fail('unassigned duty must not resolve assignee')
             } catch (e : Exception) {
             }
 
             // 3. 尝试按出纳取流程参与者 → 同样被拒绝，且不建立任何流程身份
             try {
-                dutyService.actorFor(DutyCode.cashier)
+                dutyCatalog.actorFor(DutyCode.cashier)
                 fail('unassigned duty must not resolve actor')
             } catch (e : Exception) {
             }
@@ -90,18 +90,18 @@ package rmb.domain.organization {
         test-op rejectsAssignWhenEmployeeMissingOrBlank() : void {
             // 1. 先把财务审批指定给既有员工
             val employee := newEmployee('在册员工')
-            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
 
             // 2. 尝试指定不存在的员工 → 应被拒绝
             try {
-                dutyService.assign(DutyCode.financeApproval, 'NOT-EXIST-' + UUID.randomUUID.toString)
+                dutyDAO.assign(DutyCode.financeApproval, 'NOT-EXIST-' + UUID.randomUUID.toString)
                 fail('missing employee must be rejected')
             } catch (e : Exception) {
             }
 
             // 3. 尝试提交空工号 → 应被拒绝
             try {
-                dutyService.assign(DutyCode.financeApproval, '   ')
+                dutyDAO.assign(DutyCode.financeApproval, '   ')
                 fail('blank employee id must be rejected')
             } catch (e : Exception) {
             }
@@ -115,9 +115,9 @@ package rmb.domain.organization {
         test-op reusesProcessActorForSameEmployee() : void {
             // 1. 指定财务审批并两次解析 → 得到同一流程参与者
             val employee := newEmployee('流程参与者员工')
-            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
-            val first := dutyService.actorFor(DutyCode.financeApproval)
-            val second := dutyService.actorFor(DutyCode.financeApproval)
+            dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
+            val first := dutyCatalog.actorFor(DutyCode.financeApproval)
+            val second := dutyCatalog.actorFor(DutyCode.financeApproval)
             assertEquals(first, second)
 
             // 2. 检查该参与者绑定员工，并承载按工号建立的平台身份

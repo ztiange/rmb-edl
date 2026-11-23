@@ -22,12 +22,14 @@ import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountCriteria;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.accessctl.Action;
+import rmb.domain.accessctl.ActionDAO;
 import rmb.domain.accessctl.Grant;
-import rmb.domain.accessctl.RbacService;
+import rmb.domain.accessctl.ResourceDAO;
 import rmb.domain.accessctl.Role;
 import rmb.domain.accessctl.RoleCriteria;
+import rmb.domain.accessctl.RoleDAO;
 
 // 角色与授权配置（步骤 3，UC-12-01）：建角色、停用 / 启用角色、
 // 授予 / 停用 / 撤销授权、分配 / 移除角色。资源与动作目录按 REV-AC-08
@@ -60,10 +62,16 @@ public class RoleAdminController {
     }
 
     @Autowired
-    private RbacService rbacService;
+    private RoleDAO roleDAO;
 
     @Autowired
-    private AccountService accountService;
+    private ResourceDAO resourceDAO;
+
+    @Autowired
+    private ActionDAO actionDAO;
+
+    @Autowired
+    private AccountDAO accountDAO;
 
     @Autowired
     private IObjectFactory objectFactory;
@@ -102,10 +110,10 @@ public class RoleAdminController {
         if (name.isEmpty()) {
             throw ApiRejection.badRequest("ROLE_NAME_REQUIRED", "请输入角色名称");
         }
-        if (rbacService.findRole(code) != null) {
+        if (roleDAO.findByCode(code) != null) {
             throw ApiRejection.badRequest("ROLE_CODE_TAKEN", "角色码已被占用");
         }
-        Role role = rbacService.createRole(code, name);
+        Role role = roleDAO.create(code, name);
         return Map.of("code", role.getCode(), "status", statusOf(role));
     }
 
@@ -154,7 +162,7 @@ public class RoleAdminController {
     public Map<String, Object> grant(@PathVariable String code, @RequestBody GrantRequest req) {
         Role role = requireRole(code);
         Action action = requireAction(req.resourceCode(), req.actionCode());
-        rbacService.grantPermission(role, action);
+        role.grant(action);
         return Map.of("ok", true);
     }
 
@@ -166,7 +174,7 @@ public class RoleAdminController {
         Role role = requireRole(code);
         Action action = requireAction(resourceCode, actionCode);
         requireGrant(role, action);
-        rbacService.disablePermission(role, action);
+        role.disableGrant(action);
         return Map.of("ok", true);
     }
 
@@ -178,7 +186,7 @@ public class RoleAdminController {
         Role role = requireRole(code);
         Action action = requireAction(resourceCode, actionCode);
         requireGrant(role, action);
-        rbacService.revokePermission(role, action);
+        role.revokeGrant(action);
         return Map.of("ok", true);
     }
 
@@ -188,7 +196,7 @@ public class RoleAdminController {
     public Map<String, Object> assignMember(@PathVariable String code, @RequestBody MemberRequest req) {
         Role role = requireRole(code);
         Account account = requireAccount(req.accountId());
-        rbacService.assignRole(account, role);
+        account.assignRole(role);
         return Map.of("ok", true);
     }
 
@@ -198,12 +206,12 @@ public class RoleAdminController {
     public Map<String, Object> revokeMember(@PathVariable String code, @PathVariable String accountId) {
         Role role = requireRole(code);
         Account account = requireAccount(accountId);
-        rbacService.revokeRole(account, role);
+        account.revokeRole(role);
         return Map.of("ok", true);
     }
 
     private Role requireRole(String code) {
-        Role role = rbacService.findRole(code);
+        Role role = roleDAO.findByCode(code);
         if (role == null) {
             throw ApiRejection.notFound("ROLE_NOT_FOUND", "角色不存在");
         }
@@ -211,7 +219,7 @@ public class RoleAdminController {
     }
 
     private Action requireAction(String resourceCode, String actionCode) {
-        Action action = rbacService.findAction(resourceCode, actionCode);
+        Action action = actionDAO.findAction(resourceCode, actionCode);
         if (action == null) {
             throw ApiRejection.notFound("ACTION_NOT_FOUND", "权限点不存在");
         }
@@ -222,7 +230,7 @@ public class RoleAdminController {
     // grantPermission / revokePermission 直接建删 Grant 记录，同一事务内反向集合可能是旧快照。
     private List<Grant> capabilities(Role role) {
         List<Grant> grants = new ArrayList<>();
-        for (Grant grant : rbacService.getCapabilitiesForRole(role.getCode())) {
+        for (Grant grant : role.capabilities()) {
             grants.add(grant);
         }
         return grants;
@@ -242,21 +250,21 @@ public class RoleAdminController {
         if (accountId == null || accountId.isBlank()) {
             throw ApiRejection.badRequest("ACCOUNT_ID_REQUIRED", "请输入账号标识");
         }
-        Account account = accountService.findByAccountId(accountId.trim());
+        Account account = accountDAO.findByAccountId(accountId.trim());
         if (account == null) {
             throw ApiRejection.notFound("ACCOUNT_NOT_FOUND", "账号不存在");
         }
         return account;
     }
 
-    // 角色成员：RbacService 只提供「账号 → 角色」方向，反向遍历账号过滤。
+    // 角色成员：账号只提供「账号 → 角色」方向，反向遍历账号过滤。
     // 账号规模有限时可接受；若成员查询成为热点，再按 §2.3 提 RoleAssignmentCriteria 的 domain 变更。
     private List<String> memberIds(Role role) {
         AccountCriteria criteria = objectFactory.createQueryCriteria(AccountCriteria.class);
         criteria.addASC("accountId");
         List<String> ids = new ArrayList<>();
         for (Account account : criteria.list()) {
-            for (Role assigned : rbacService.getRolesForAccount(account.getAccountId())) {
+            for (Role assigned : account.roles()) {
                 if (role.getCode().equals(assigned.getCode())) {
                     ids.add(account.getAccountId());
                     break;

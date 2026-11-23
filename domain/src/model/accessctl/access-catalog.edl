@@ -3,149 +3,152 @@ package rmb.domain.accessctl {
     // 应用权限点目录（UC-12-01）。资源与动作由代码目录声明，经 upgrade 一次性登记；
     // 管理员只负责建角色、授权与分配，目录对界面只读。
     service AccessCatalogService {
-        inject rbacService : RbacService
+        inject accountDAO : AccountDAO
+        inject roleDAO : RoleDAO
+        inject resourceDAO : ResourceDAO
+        inject actionDAO : ActionDAO
 
         // 幂等登记一个权限点：资源不存在则建，动作不存在则建。
         op ensureAction(resourceCode : String, resourceName : String, actionCode : String, actionName : String) : Action {
-            val existingResource := rbacService.findResource(resourceCode)
+            val existingResource := resourceDAO.findByCode(resourceCode)
             val resource := if (existingResource !== null) existingResource
-                else rbacService.createResource(resourceCode, resourceName)
-            val existingAction := rbacService.findAction(resourceCode, actionCode)
+                else resourceDAO.^create(resourceCode, resourceName)
+            val existingAction := actionDAO.findAction(resourceCode, actionCode)
             if (existingAction !== null) existingAction
             else resource.createAction(actionCode, actionName)
         }
 
         // 幂等建立「权限管理员」角色并授予访问控制管理能力。
         op ensurePermissionAdminRole() : Role {
-            val existingRole := rbacService.findRole('permission-admin')
+            val existingRole := roleDAO.findByCode('permission-admin')
             val role := if (existingRole !== null) existingRole
-                else rbacService.createRole('permission-admin', '权限管理员')
+                else roleDAO.^create('permission-admin', '权限管理员')
             // 编译器对「列表字面量 for 循环」的类型推导会崩溃（见 BUG-edl-compiler-find-keyword），
             // 逐项显式调用，动作清单以目录登记为准。
-            val configureAction := rbacService.findAction('accessctl', 'configure')
+            val configureAction := actionDAO.findAction('accessctl', 'configure')
             if (configureAction !== null) {
-                rbacService.grantPermission(role, configureAction)
+                role.grant(configureAction)
             }
-            val manageAccountAction := rbacService.findAction('accessctl', 'manageAccount')
+            val manageAccountAction := actionDAO.findAction('accessctl', 'manageAccount')
             if (manageAccountAction !== null) {
-                rbacService.grantPermission(role, manageAccountAction)
+                role.grant(manageAccountAction)
             }
             // 流程身份绑定归访问控制（UC-12-02 流程 E）；旧库由 V_0_2 升级补授
-            val bindIdentityAction := rbacService.findAction('accessctl', 'bindIdentity')
+            val bindIdentityAction := actionDAO.findAction('accessctl', 'bindIdentity')
             if (bindIdentityAction !== null) {
-                rbacService.grantPermission(role, bindIdentityAction)
+                role.grant(bindIdentityAction)
             }
             role
         }
 
         // 幂等建立「组织管理员」角色并授予员工档案管理能力（REV-ORG-03）。
         op ensureOrganizationAdminRole() : Role {
-            val existingRole := rbacService.findRole('organization-admin')
+            val existingRole := roleDAO.findByCode('organization-admin')
             val role := if (existingRole !== null) existingRole
-                else rbacService.createRole('organization-admin', '组织管理员')
-            val manageEmployeeAction := rbacService.findAction('organization', 'manageEmployee')
+                else roleDAO.^create('organization-admin', '组织管理员')
+            val manageEmployeeAction := actionDAO.findAction('organization', 'manageEmployee')
             if (manageEmployeeAction !== null) {
-                rbacService.grantPermission(role, manageEmployeeAction)
+                role.grant(manageEmployeeAction)
             }
             role
         }
 
         // 把组织管理员角色绑定到指定账号；账号尚不存在时不做任何事（REV-ORG-03）。
         op bootstrapOrganizationAdmin(accountId : String) : Boolean {
-            val account := rbacService.findAccount(accountId)
+            val account := accountDAO.findByAccountId(accountId)
             if (account === null) {
                 return false
             }
             val role := ensureOrganizationAdminRole()
-            rbacService.assignRole(account, role)
+            account.assignRole(role)
             true
         }
 
         // 把权限管理员角色绑定到指定账号；账号尚不存在时不做任何事。
         op bootstrapAdmin(accountId : String) : Boolean {
-            val account := rbacService.findAccount(accountId)
+            val account := accountDAO.findByAccountId(accountId)
             if (account === null) {
                 return false
             }
             val role := ensurePermissionAdminRole()
-            rbacService.assignRole(account, role)
+            account.assignRole(role)
             true
         }
 
         // 幂等建立「报销经办」角色并授予登记直报事由、申请备用金与直报填报能力
         // （UC-01-02、UC-01-01、UC-02-03）；成员由权限管理员分配。
         op ensureExpenseClaimantRole() : Role {
-            val existingRole := rbacService.findRole('expense-claimant')
+            val existingRole := roleDAO.findByCode('expense-claimant')
             val role := if (existingRole !== null) existingRole
-                else rbacService.createRole('expense-claimant', '报销经办')
-            val registerDirectAction := rbacService.findAction('authorder', 'registerDirect')
+                else roleDAO.^create('expense-claimant', '报销经办')
+            val registerDirectAction := actionDAO.findAction('authorder', 'registerDirect')
             if (registerDirectAction !== null) {
-                rbacService.grantPermission(role, registerDirectAction)
+                role.grant(registerDirectAction)
             }
-            val applyAdvanceAction := rbacService.findAction('authorder', 'applyAdvance')
+            val applyAdvanceAction := actionDAO.findAction('authorder', 'applyAdvance')
             if (applyAdvanceAction !== null) {
-                rbacService.grantPermission(role, applyAdvanceAction)
+                role.grant(applyAdvanceAction)
             }
             // 直报填报归 module-02（REV-EXP-46）
-            val fileDirectAction := rbacService.findAction('reimbursement', 'fileDirect')
+            val fileDirectAction := actionDAO.findAction('reimbursement', 'fileDirect')
             if (fileDirectAction !== null) {
-                rbacService.grantPermission(role, fileDirectAction)
+                role.grant(fileDirectAction)
             }
             // 备用金填报归 module-02（UC-02-02 步骤 1–4、V11）：与直报填报分开授权
-            val fileAdvanceAction := rbacService.findAction('reimbursement', 'fileAdvance')
+            val fileAdvanceAction := actionDAO.findAction('reimbursement', 'fileAdvance')
             if (fileAdvanceAction !== null) {
-                rbacService.grantPermission(role, fileAdvanceAction)
+                role.grant(fileAdvanceAction)
             }
             // 本人发起备用金结清（UC-01-03）
-            val settleAdvanceAction := rbacService.findAction('authorder', 'settleAdvance')
+            val settleAdvanceAction := actionDAO.findAction('authorder', 'settleAdvance')
             if (settleAdvanceAction !== null) {
-                rbacService.grantPermission(role, settleAdvanceAction)
+                role.grant(settleAdvanceAction)
             }
             role
         }
 
         // 幂等建立「费用审批人」角色并授予备用金审批能力（UC-01-01）；职责指定与角色分配相互独立。
         op ensureExpenseApproverRole() : Role {
-            val existingRole := rbacService.findRole('expense-approver')
+            val existingRole := roleDAO.findByCode('expense-approver')
             val role := if (existingRole !== null) existingRole
-                else rbacService.createRole('expense-approver', '费用审批人')
-            val approveAction := rbacService.findAction('authorder', 'approveAdvance')
+                else roleDAO.^create('expense-approver', '费用审批人')
+            val approveAction := actionDAO.findAction('authorder', 'approveAdvance')
             if (approveAction !== null) {
-                rbacService.grantPermission(role, approveAction)
+                role.grant(approveAction)
             }
             // 报销审批办理（REV-EXP-47）：职责指定不赋权，办理另授 approveFiling
-            val approveFilingAction := rbacService.findAction('reimbursement', 'approveFiling')
+            val approveFilingAction := actionDAO.findAction('reimbursement', 'approveFiling')
             if (approveFilingAction !== null) {
-                rbacService.grantPermission(role, approveFilingAction)
+                role.grant(approveFilingAction)
             }
             // 财务发起备用金结清（UC-01-03）：可代借款人发起，也可办理本人借款
-            val settleAdvanceAction := rbacService.findAction('authorder', 'settleAdvance')
+            val settleAdvanceAction := actionDAO.findAction('authorder', 'settleAdvance')
             if (settleAdvanceAction !== null) {
-                rbacService.grantPermission(role, settleAdvanceAction)
+                role.grant(settleAdvanceAction)
             }
-            val settleAdvanceAnyAction := rbacService.findAction('authorder', 'settleAdvanceAny')
+            val settleAdvanceAnyAction := actionDAO.findAction('authorder', 'settleAdvanceAny')
             if (settleAdvanceAnyAction !== null) {
-                rbacService.grantPermission(role, settleAdvanceAnyAction)
+                role.grant(settleAdvanceAnyAction)
             }
             role
         }
 
         // 幂等建立「出纳」角色并授予资金安排办理与流水导入能力（UC-01-01 步骤 7–8、UC-13-01）。
         op ensureCashierRole() : Role {
-            val existingRole := rbacService.findRole('cashier')
+            val existingRole := roleDAO.findByCode('cashier')
             val role := if (existingRole !== null) existingRole
-                else rbacService.createRole('cashier', '出纳')
-            val handleAction := rbacService.findAction('fundexecution', 'handleArrangement')
+                else roleDAO.^create('cashier', '出纳')
+            val handleAction := actionDAO.findAction('fundexecution', 'handleArrangement')
             if (handleAction !== null) {
-                rbacService.grantPermission(role, handleAction)
+                role.grant(handleAction)
             }
-            val importAction := rbacService.findAction('fundexecution', 'importStatements')
+            val importAction := actionDAO.findAction('fundexecution', 'importStatements')
             if (importAction !== null) {
-                rbacService.grantPermission(role, importAction)
+                role.grant(importAction)
             }
-            val releaseAction := rbacService.findAction('fundexecution', 'releaseMatch')
+            val releaseAction := actionDAO.findAction('fundexecution', 'releaseMatch')
             if (releaseAction !== null) {
-                rbacService.grantPermission(role, releaseAction)
+                role.grant(releaseAction)
             }
             role
         }
@@ -153,62 +156,63 @@ package rmb.domain.accessctl {
         // 幂等建立「流程职责管理员」角色并授予职责配置能力（UC-11-05、REV-ORG-08）；
         // 配置权限不代表任何业务办理权限。
         op ensureDutyAdminRole() : Role {
-            val existingRole := rbacService.findRole('duty-admin')
+            val existingRole := roleDAO.findByCode('duty-admin')
             val role := if (existingRole !== null) existingRole
-                else rbacService.createRole('duty-admin', '流程职责管理员')
-            val configureAction := rbacService.findAction('duty', 'configureDuty')
+                else roleDAO.^create('duty-admin', '流程职责管理员')
+            val configureAction := actionDAO.findAction('duty', 'configureDuty')
             if (configureAction !== null) {
-                rbacService.grantPermission(role, configureAction)
+                role.grant(configureAction)
             }
             role
         }
 
         // 把报销经办角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
         op bootstrapExpenseClaimant(accountId : String) : Boolean {
-            val account := rbacService.findAccount(accountId)
+            val account := accountDAO.findByAccountId(accountId)
             if (account === null) {
                 return false
             }
             val role := ensureExpenseClaimantRole()
-            rbacService.assignRole(account, role)
+            account.assignRole(role)
             true
         }
 
         // 把费用审批人角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
         op bootstrapExpenseApprover(accountId : String) : Boolean {
-            val account := rbacService.findAccount(accountId)
+            val account := accountDAO.findByAccountId(accountId)
             if (account === null) {
                 return false
             }
             val role := ensureExpenseApproverRole()
-            rbacService.assignRole(account, role)
+            account.assignRole(role)
             true
         }
 
         // 把出纳角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
         op bootstrapCashier(accountId : String) : Boolean {
-            val account := rbacService.findAccount(accountId)
+            val account := accountDAO.findByAccountId(accountId)
             if (account === null) {
                 return false
             }
             val role := ensureCashierRole()
-            rbacService.assignRole(account, role)
+            account.assignRole(role)
             true
         }
 
         // 把流程职责管理员角色绑定到指定账号；账号尚不存在时不做任何事（开发种子用）。
         op bootstrapDutyAdmin(accountId : String) : Boolean {
-            val account := rbacService.findAccount(accountId)
+            val account := accountDAO.findByAccountId(accountId)
             if (account === null) {
                 return false
             }
             val role := ensureDutyAdminRole()
-            rbacService.assignRole(account, role)
+            account.assignRole(role)
             true
         }
 
+        // 权限点目录只读（UC-12-01）：资源与动作由代码目录声明，界面不提供维护入口
         op getResources() : Iterable<Resource> {
-            #[from Resource as r].list
+            resourceDAO.all()
         }
     }
 

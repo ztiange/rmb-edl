@@ -14,8 +14,8 @@ package rmb.domain.organization {
     import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.organization.IProcessDutyCatalog
     import rmb.domain.organization.DutyCode
-    import rmb.domain.organization.DutyConfigurationService
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.organization.EmployeeUser
@@ -24,7 +24,7 @@ package rmb.domain.organization {
     test-case UC1105ProcessDutyConfigurationAcceptanceTest {
         inject employeeDAO : EmployeeDAO
         inject dutyDAO : DutyAssignmentDAO
-        inject dutyService : DutyConfigurationService
+        inject dutyCatalog : IProcessDutyCatalog
         inject applicationService : ExpenseApplicationService
         inject approvalService : ExpenseApplicationApprovalService
         inject processManager : ProcessManager
@@ -36,14 +36,14 @@ package rmb.domain.organization {
         test-op configuresDutyAndResolvesUniqueAssignee() : void {
             // 1. 初始查看：财务审批没有指定员工（未指定显示为空，无默认责任人）
             assertNull(dutyDAO.findByCode(DutyCode.financeApproval))
-            assertEquals(0, dutyService.assignments.size)
+            assertEquals(0, dutyDAO.listAssignments.size)
 
             // 2. 管理员为财务审批指定一名在册员工 → 保存成功
             val approver := newEmployee('职责审批人')
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
 
             // 3. 再次查看：财务审批显示该员工，出纳仍未指定
-            val assignments := dutyService.assignments
+            val assignments := dutyDAO.listAssignments
             assertEquals(1, assignments.size)
             assertEquals(DutyCode.financeApproval, assignments.head.code)
             assertEquals(approver, assignments.head.assignee)
@@ -51,8 +51,8 @@ package rmb.domain.organization {
             assertNull(dutyDAO.findByCode(DutyCode.cashier))
 
             // 4. 之后的节点责任人查询返回该员工，且解析成恰好一名流程参与者
-            assertEquals(approver, dutyService.assigneeOf(DutyCode.financeApproval))
-            val processActor := dutyService.actorFor(DutyCode.financeApproval) as ProcessActor
+            assertEquals(approver, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
+            val processActor := dutyCatalog.actorFor(DutyCode.financeApproval) as ProcessActor
             assertEquals(approver, processActor.employee)
         }
 
@@ -63,15 +63,15 @@ package rmb.domain.organization {
             val firstApprover := newEmployee('审批甲')
             val secondApprover := newEmployee('审批乙')
             seedFixtures(applicant, 'CC-UC1105-V1')
-            dutyService.assign(DutyCode.financeApproval, firstApprover.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, firstApprover.employeeId)
             val firstApplication := submitAdvance(applicant, 'CC-UC1105-V1', new BigDecimal('500'))
             val firstApproval := approvalService.approvalOf(firstApplication.currentProposal.advanceForm)
             assertEquals(firstApprover.employeeId, ownerUserId(firstApproval))
 
             // 2. 改派给审批乙 → 配置保存成功，责任人查询按新指定解析
-            dutyService.assign(DutyCode.financeApproval, secondApprover.employeeId)
-            assertEquals(secondApprover, dutyService.assigneeOf(DutyCode.financeApproval))
-            assertEquals(1, dutyService.assignments.size)
+            dutyDAO.assign(DutyCode.financeApproval, secondApprover.employeeId)
+            assertEquals(secondApprover, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
+            assertEquals(1, dutyDAO.listAssignments.size)
 
             // 3. 已在办的审批待办不自动改派，仍归审批甲
             assertEquals(firstApprover.employeeId, ownerUserId(firstApproval))
@@ -87,16 +87,16 @@ package rmb.domain.organization {
         test-op allowsOneEmployeeToHoldMultipleDuties() : void {
             // 1. 把财务审批与出纳都指定给同一名员工
             val employee := newEmployee('兼任员工')
-            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
-            dutyService.assign(DutyCode.cashier, employee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
+            dutyDAO.assign(DutyCode.cashier, employee.employeeId)
 
             // 2. 两个职责分别保存指定，均解析为该员工
-            assertEquals(2, dutyService.assignments.size)
-            assertEquals(employee, dutyService.assigneeOf(DutyCode.financeApproval))
-            assertEquals(employee, dutyService.assigneeOf(DutyCode.cashier))
+            assertEquals(2, dutyDAO.listAssignments.size)
+            assertEquals(employee, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
+            assertEquals(employee, dutyDAO.requireAssigneeOf(DutyCode.cashier))
 
             // 3. 两个职责解析为同一名流程参与者
-            assertEquals(dutyService.actorFor(DutyCode.financeApproval), dutyService.actorFor(DutyCode.cashier))
+            assertEquals(dutyCatalog.actorFor(DutyCode.financeApproval), dutyCatalog.actorFor(DutyCode.cashier))
         }
 
         // 财务审批未指定时提交备用金被拒绝：不出审批流程、不占预算、申请仍是草稿；指定后可正常提交（UC-11-05 V4、UC-01-01 §7）。
@@ -111,7 +111,7 @@ package rmb.domain.organization {
 
             // 2. 尝试提交 → 应被拒绝
             try {
-                applicationService.submit(applicant, application, new Date())
+                application.submit(applicant, new Date())
                 fail('submission without finance approver must be rejected')
             } catch (e : Exception) {
             }
@@ -124,8 +124,8 @@ package rmb.domain.organization {
             assertEquals(0, budgetDAO.budgetFor('CC-UC1105-V4', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
 
             // 4. 指定审批人后重新提交 → 占用预算并进入待审批
-            dutyService.assign(DutyCode.financeApproval, approver.employeeId)
-            applicationService.submit(applicant, application, new Date())
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
+            application.submit(applicant, new Date())
             assertTrue(application.currentProposal.advanceForm.isPending)
             assertEquals(0, budgetDAO.budgetFor('CC-UC1105-V4', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
             assertEquals(1, approvalService.approvalsOf(application).size)
@@ -135,18 +135,18 @@ package rmb.domain.organization {
         test-op rejectsAssignWhenEmployeeProfileMissing() : void {
             // 1. 财务审批已指定给在册员工
             val employee := newEmployee('在册职责员工')
-            dutyService.assign(DutyCode.financeApproval, employee.employeeId)
+            dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
 
             // 2. 尝试指定不存在的员工档案 → 应被拒绝
             try {
-                dutyService.assign(DutyCode.financeApproval, 'MISSING-' + UUID.randomUUID.toString)
+                dutyDAO.assign(DutyCode.financeApproval, 'MISSING-' + UUID.randomUUID.toString)
                 fail('missing employee profile must be rejected')
             } catch (e : Exception) {
             }
 
             // 3. 检查既有指定不变，也没有产生第二条指定
             assertEquals(employee, dutyDAO.findByCode(DutyCode.financeApproval).assignee)
-            assertEquals(1, dutyService.assignments.size)
+            assertEquals(1, dutyDAO.listAssignments.size)
         }
 
         // 在册员工以 UUID 工号建档，避免与被回滚的其它用例数据冲突。
@@ -165,7 +165,7 @@ package rmb.domain.organization {
         private op submitAdvance(applicant : Employee, costCenter : String, amount : BigDecimal) : ExpenseApplication {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '出差调研', costCenter, money(amount))
-            applicationService.submit(applicant, application, new Date())
+            application.submit(applicant, new Date())
             application
         }
 

@@ -22,7 +22,7 @@ import rmb.app.auth.AuthInterceptor;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountCriteria;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.organization.Employee;
 
 // 开发环境免密快捷登录：走查需反复切换角色，口令仍受 UC-11/UC-12 强度与首改规则约束；
@@ -41,7 +41,7 @@ public class DevAuthController {
     }
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private IObjectFactory objectFactory;
@@ -73,7 +73,7 @@ public class DevAuthController {
             throw ApiRejection.forbidden("CSRF_REJECTED", "缺少 X-Requested-With 请求头");
         }
         String accountId = req.accountId() == null ? "" : req.accountId().trim();
-        Account account = accountId.isEmpty() ? null : accountService.findByAccountId(accountId);
+        Account account = accountId.isEmpty() ? null : accountDAO.findByAccountId(accountId);
         if (account == null || Boolean.TRUE.equals(account.isInactive())
                 || Boolean.TRUE.equals(account.isTerminated())) {
             throw ApiRejection.badRequest("ACCOUNT_NOT_LOGINABLE", "账号不存在、已停用或已终止");

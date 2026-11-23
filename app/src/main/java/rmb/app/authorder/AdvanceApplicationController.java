@@ -183,7 +183,7 @@ public class AdvanceApplicationController {
         String purpose = trim(req.purpose());
         String costCenter = trim(req.costCenter());
         requireMaterial(purpose, costCenter, req.amount());
-        applicationService.editAdvanceDraft(employee, application, purpose, costCenter, money(req.amount()));
+        application.getCurrentProposal().getAdvanceForm().editDraft(employee, purpose, costCenter, money(req.amount()));
         return toDto(application);
     }
 
@@ -194,7 +194,7 @@ public class AdvanceApplicationController {
     public AdvanceApplicationDto submit(@PathVariable long id) {
         Employee employee = currentEmployee();
         ExpenseApplication application = requireOwn(id, employee);
-        applicationService.submit(employee, application, new Date());
+        application.submit(employee, new Date());
         return toDto(application);
     }
 
@@ -208,7 +208,7 @@ public class AdvanceApplicationController {
         String purpose = trim(req.purpose());
         String costCenter = trim(req.costCenter());
         requireMaterial(purpose, costCenter, req.amount());
-        applicationService.reviseAdvance(employee, application, purpose, costCenter, money(req.amount()));
+        application.getCurrentProposal().getAdvanceForm().revise(employee, purpose, costCenter, money(req.amount()));
         return toDto(application);
     }
 
@@ -219,7 +219,7 @@ public class AdvanceApplicationController {
     public AdvanceApplicationDto abandon(@PathVariable long id, @RequestBody AbandonRequest req) {
         Employee employee = currentEmployee();
         ExpenseApplication application = requireOwn(id, employee);
-        applicationService.abandonAdvanceDraft(employee, application, trim(req.reason()));
+        application.abandon(employee, new Date(), trim(req.reason()));
         return toDto(application);
     }
 

@@ -21,7 +21,7 @@ import rmb.app.auth.AuthInterceptor;
 import rmb.app.auth.Permissions;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 
 // 角色与授权配置验收（UC-12-01 主流程 2–5、V1 停用授权、V2 撤销授权 / 移除角色、V3 停用角色）：
 // 经真实拦截器验证「账号正常 ∧ 角色启用 ∧ 授权启用 ∧ 资源动作匹配」四条件，
@@ -49,7 +49,7 @@ class RoleAdminControllerTest {
     }
 
     @Autowired
-    private AccountService accountService;
+    private AccountDAO accountDAO;
 
     @Autowired
     private AccessCatalogService catalogService;
@@ -172,8 +172,8 @@ class RoleAdminControllerTest {
         createRole(admin, "auditor-c", "审核员丙");
         grant(admin, "auditor-c", Permissions.ACCESSCTL, Permissions.CONFIGURE);
 
-        Account pending = accountService.provisionAccount("role-pending-c");
-        accountService.resetPassword(pending, TEMP_PASSWORD);
+        Account pending = accountDAO.create("role-pending-c");
+        pending.resetToTemporaryPassword(TEMP_PASSWORD);
         addMember(admin, "auditor-c", pending.getAccountId());
         MockHttpSession pendingSession = sessionOf(pending);
 
@@ -183,7 +183,7 @@ class RoleAdminControllerTest {
                 .andExpect(jsonPath("$.code").value("PASSWORD_CHANGE_REQUIRED"));
 
         // 3. 完成首改后同一角色生效
-        accountService.changePassword(pending, TEMP_PASSWORD, FINAL_PASSWORD);
+        pending.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         mockMvc.perform(get("/api/accessctl/roles").session(pendingSession))
                 .andExpect(status().isOk());
     }
@@ -295,9 +295,9 @@ class RoleAdminControllerTest {
     }
 
     private Account newActiveAccount(String accountId) {
-        Account account = accountService.provisionAccount(accountId);
-        accountService.resetPassword(account, TEMP_PASSWORD);
-        accountService.changePassword(account, TEMP_PASSWORD, FINAL_PASSWORD);
+        Account account = accountDAO.create(accountId);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;
     }
 

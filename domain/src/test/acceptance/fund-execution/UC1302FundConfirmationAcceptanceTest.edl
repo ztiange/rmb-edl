@@ -1,10 +1,12 @@
 package rmb.domain.fundexecution {
+    import rmb.domain.accessctl.AccountDAO
+    import rmb.domain.accessctl.RoleDAO
+    import rmb.domain.accessctl.ResourceDAO
+    import rmb.domain.accessctl.ActionDAO
 
     import java.math.BigDecimal
     import java.util.Date
     import rmb.domain.Money
-    import rmb.domain.accessctl.AccountService
-    import rmb.domain.accessctl.RbacService
     import rmb.domain.authorder.ExpenseApplication
     import rmb.domain.authorder.ExpenseApplicationDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
@@ -13,9 +15,13 @@ package rmb.domain.fundexecution {
     import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.organization.DutyCode
-    import rmb.domain.organization.DutyConfigurationService
+    import rmb.domain.organization.DutyAssignmentDAO
 
     test-case UC1302FundConfirmationAcceptanceTest {
+        inject accountDAO : AccountDAO
+        inject roleDAO : RoleDAO
+        inject resourceDAO : ResourceDAO
+        inject actionDAO : ActionDAO
 
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
@@ -29,9 +35,7 @@ package rmb.domain.fundexecution {
         inject confirmationService : FundConfirmationService
         inject releaseService : FundMatchReleaseService
         inject matchGroupDAO : MatchGroupDAO
-        inject rbacService : RbacService
-        inject accountService : AccountService
-        inject dutyService : DutyConfigurationService
+        inject dutyDAO : DutyAssignmentDAO
 
         // 出纳从待匹配安排人工选定多笔不同方向流水，净额一致后确认并移出待匹配列表（UC-13-02 V1、§7.1、§7.2）。
         test-op confirmsDeclaredArrangementWithDirectionalNetAmount() : void {
@@ -114,7 +118,7 @@ package rmb.domain.fundexecution {
             quotaDAO.^create(employee.employeeId, 'CNY', money('1000'), 3, money('1000'))
             budgetDAO.^create(costCenter, 'CNY', money('1000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, amount)
-            applicationService.submit(employee, application, new Date())
+            application.submit(employee, new Date())
             application.currentProposal.advanceForm.approveAndActivate(new Date())
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             arrangement.declare('验收出纳', new Date())
@@ -126,7 +130,7 @@ package rmb.domain.fundexecution {
             if (employeeDAO.findByEmployeeId('E-APPROVER-UC1302') === null) {
                 employeeDAO.^create('E-APPROVER-UC1302', '验收审批人')
             }
-            dutyService.assign(DutyCode.financeApproval, 'E-APPROVER-UC1302')
+            dutyDAO.assign(DutyCode.financeApproval, 'E-APPROVER-UC1302')
         }
 
         private op importStatement(bankRef : String, signedAmount : String) : BankStatement {
@@ -145,16 +149,16 @@ package rmb.domain.fundexecution {
         }
 
         private op grantReleasePermission(accountId : String) : void {
-            val account := accountService.provisionAccount(accountId)
-            accountService.resetPassword(account, 'temp-pass-1')
-            accountService.changePassword(account, 'temp-pass-1', 'new-pass-1')
-            val resource := rbacService.findResource('fundexecution')
-            val selectedResource := if (resource === null) rbacService.createResource('fundexecution', '资金执行') else resource
-            val existingAction := rbacService.findAction('fundexecution', 'releaseMatch')
+            val account := accountDAO.^create(accountId)
+            account.resetToTemporaryPassword('temp-pass-1')
+            account.changeOwnPassword('temp-pass-1', 'new-pass-1')
+            val resource := resourceDAO.findByCode('fundexecution')
+            val selectedResource := if (resource === null) resourceDAO.^create('fundexecution', '资金执行') else resource
+            val existingAction := actionDAO.findAction('fundexecution', 'releaseMatch')
             val selectedAction := if (existingAction === null) selectedResource.createAction('releaseMatch', '解除资金匹配') else existingAction
-            val role := rbacService.createRole('role-' + accountId, '资金匹配办理人')
-            rbacService.grantPermission(role, selectedAction)
-            rbacService.assignRole(account, role)
+            val role := roleDAO.^create('role-' + accountId, '资金匹配办理人')
+            role.grant(selectedAction)
+            account.assignRole(role)
         }
 
         private op money(amount : String) : Money {

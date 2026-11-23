@@ -56,14 +56,43 @@ package  rmb.domain.organization{
             state resigned "离职"
 
             command resign
+            command changeProfile
 
             start() {
                 next state onjob
             }
 
+            // 离职员工档案只读由状态适用范围结构性保证，不在 dao / service 重复断言（UC-11-01 V6）
             on onjob {
                 input resign() {
                     next state resigned
+                }
+
+                // 整体维护（UC-11-01 V3）：姓名与收款账户一次校验、一次落值，不依赖事务回滚撤销半写入；
+                // 费用归属候选归外部系统（REV-ORG-05），不在档案维护。
+                input changeProfile(newName : String, newAccountNo : String, newAccountName : String) {
+                    Assert(newName !== null && newName.trim.length > 0, 'Employee name must not be blank')
+                    val trimmedName := newName.trim
+                    var no = ''
+                    if (newAccountNo !== null) {
+                        no = newAccountNo.trim
+                    }
+                    var nm = ''
+                    if (newAccountName !== null) {
+                        nm = newAccountName.trim
+                    }
+                    Assert((no.length == 0) == (nm.length == 0), '收款账号与户名必须同时填写')
+                    if (no.length > 0) {
+                        Assert(nm == trimmedName, '收款户名须与员工姓名一致')
+                    }
+                    name := trimmedName
+                    if (no.length == 0) {
+                        accountNo := null
+                        accountName := null
+                    } else {
+                        accountNo := no
+                        accountName := nm
+                    }
                 }
             }
         }
@@ -87,56 +116,17 @@ package  rmb.domain.organization{
             #[from Employee as e where e.employeeId = {employeeId}].uniqueResult
         }
 
-        // 可维护的档案：不存在或已离职时拒绝（UC-11-01 V6）
-        op requireEditable(employeeId : String) : Employee {
+        // 保存收款账户只做解析与委托：账户规则住在员工自身的 changeProfile（UC-11-01 V3、V5）
+        op updateReceivingAccount(employeeId : String, newAccountNo : String, newAccountName : String) : void {
             val employee := findByEmployeeId(employeeId)
             Assert(employee !== null, '员工档案不存在')
-            Assert(!employee.isResigned, '离职员工档案只读')
-            employee
+            employee.changeProfile(employee.name, newAccountNo, newAccountName)
         }
 
-        // 修改姓名；已有收款账户时要求户名同步一致（UC-11-01 V3）
-        op updateName(employeeId : String, newName : String) : void {
-            val employee := requireEditable(employeeId)
-            Assert(newName !== null && newName.trim.length > 0, 'Employee name must not be blank')
-            Assert(employee.accountName === null || employee.accountName == newName.trim,
-                '收款户名须与员工姓名一致，请先清空或同步更新收款账户')
-            employee.name := newName.trim
-        }
-
-        op clearReceivingAccount(employeeId : String) : void {
-            val employee := requireEditable(employeeId)
-            employee.accountNo := null
-            employee.accountName := null
-        }
-
-        // 保存收款账户：账号与户名同时提供或同时留空；户名须等于姓名（UC-11-01 V3、V5）
-        op updateReceivingAccount(employeeId : String, newAccountNo : String, newAccountName : String) : void {
-            val employee := requireEditable(employeeId)
-            var no = ''
-            if (newAccountNo !== null) {
-                no = newAccountNo.trim
-            }
-            var nm = ''
-            if (newAccountName !== null) {
-                nm = newAccountName.trim
-            }
-            Assert((no.length == 0) == (nm.length == 0), '收款账号与户名必须同时填写')
-            if (no.length == 0) {
-                employee.accountNo := null
-                employee.accountName := null
-            } else {
-                Assert(nm == employee.name, '收款户名须与员工姓名一致')
-                employee.accountNo := no
-                employee.accountName := nm
-            }
-        }
-
-        // 离职登记：在职 → 离职（终态）；绑定账号终止由应用层按 UC-11-02 编排
+        // 离职登记：解析后由员工自身的 resign 迁移；不可重复离职由状态机保证
         op resign(employeeId : String) : Employee {
             val employee := findByEmployeeId(employeeId)
             Assert(employee !== null, '员工档案不存在')
-            Assert(!employee.isResigned, '员工已离职')
             employee.resign
             employee
         }
@@ -153,43 +143,16 @@ package  rmb.domain.organization{
         order by self.id desc
     }
 
-    // 员工档案的建档与维护入口；联动开通与流程身份绑定归访问控制（REV-ORG-04、REV-AC-07）
+    // 员工建档入口（此时尚无员工宿主）；档案维护与离职都是员工自身的用例入口
     service EmployeeService {
         inject employeeDAO : EmployeeDAO
 
         op createEmployee(newEmployeeId : String, newName : String, accountNo : String, accountName : String) : Employee {
             val employee := employeeDAO.^create(newEmployeeId, newName)
             if (accountNo !== null && accountNo.trim.length > 0) {
-                employeeDAO.updateReceivingAccount(newEmployeeId, accountNo, accountName)
+                employee.changeProfile(newName, accountNo, accountName)
             }
             employee
-        }
-
-        // 整体维护：姓名与收款账户一次提交；先整表校验再落库，避免依赖事务回滚撤销半写入（UC-11-01 V3）。
-        // 费用归属候选归外部系统（REV-ORG-05），不在档案维护。
-        op updateProfile(employeeId : String, newName : String, accountNo : String, accountName : String) : Employee {
-            employeeDAO.requireEditable(employeeId)
-            Assert(newName !== null && newName.trim.length > 0, 'Employee name must not be blank')
-            var no = ''
-            if (accountNo !== null) {
-                no = accountNo.trim
-            }
-            var nm = ''
-            if (accountName !== null) {
-                nm = accountName.trim
-            }
-            Assert((no.length == 0) == (nm.length == 0), '收款账号与户名必须同时填写')
-            if (no.length > 0) {
-                Assert(nm == newName.trim, '收款户名须与员工姓名一致')
-            }
-            employeeDAO.clearReceivingAccount(employeeId)
-            employeeDAO.updateName(employeeId, newName)
-            employeeDAO.updateReceivingAccount(employeeId, accountNo, accountName)
-            employeeDAO.findByEmployeeId(employeeId)
-        }
-
-        op resign(employeeId : String) : Employee {
-            employeeDAO.resign(employeeId)
         }
     }
 

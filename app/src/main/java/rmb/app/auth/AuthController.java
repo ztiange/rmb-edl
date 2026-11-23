@@ -17,10 +17,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountService;
+import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.accessctl.Grant;
 import rmb.domain.accessctl.PasswordPolicy;
-import rmb.domain.accessctl.RbacService;
 import rmb.domain.accessctl.Role;
 
 // 登录/登出/会话信息/改密/权限清单（架构文档 §4；UC-12-01/UC-12-02）。
@@ -36,10 +35,7 @@ public class AuthController {
     }
 
     @Autowired
-    private AccountService accountService;
-
-    @Autowired
-    private RbacService rbacService;
+    private AccountDAO accountDAO;
 
     @PostMapping("/login")
     @Transactional
@@ -48,7 +44,7 @@ public class AuthController {
                 || req.password() == null || req.password().isBlank()) {
             return ResponseEntity.status(401).body(Map.of("code", "AUTH_FAILED", "message", "账号或密码错误"));
         }
-        Account account = accountService.authenticate(req.accountId(), req.password());
+        Account account = accountDAO.authenticate(req.accountId(), req.password());
         if (account == null) {
             return ResponseEntity.status(401).body(Map.of("code", "AUTH_FAILED", "message", "账号或密码错误"));
         }
@@ -87,7 +83,7 @@ public class AuthController {
         Account sessionAccount = (Account) request.getAttribute(AuthInterceptor.REQUEST_ACCOUNT);
         // 拦截器事务已提交，传入实体已 detached；生成服务直接修改传入实体，
         // 写操作须在本事务内重新加载为 managed 实体才能持久化
-        Account account = accountService.findByAccountId(sessionAccount.getAccountId());
+        Account account = accountDAO.findByAccountId(sessionAccount.getAccountId());
         // 前置校验给中文错误（V1 旧密码错误 / V2 强度不足）；领域 Assert 仍作为兜底
         if (req.oldPassword() == null || !PasswordPolicy.matches(req.oldPassword(), account.getPasswordHash())) {
             throw ApiRejection.badRequest("OLD_PASSWORD_MISMATCH", "当前密码不正确");
@@ -95,7 +91,7 @@ public class AuthController {
         if (req.newPassword() == null || !PasswordPolicy.isStrong(req.newPassword())) {
             throw ApiRejection.badRequest("WEAK_PASSWORD", "8-64 位，须同时包含字母和数字");
         }
-        accountService.changePassword(account, req.oldPassword(), req.newPassword());
+        account.changeOwnPassword(req.oldPassword(), req.newPassword());
         return Map.of("ok", true, "passwordChangeRequired", false);
     }
 
@@ -105,7 +101,7 @@ public class AuthController {
     public Map<String, Object> permissions(HttpServletRequest request) {
         Account account = (Account) request.getAttribute(AuthInterceptor.REQUEST_ACCOUNT);
         List<String> codes = new ArrayList<>();
-        for (Role role : rbacService.getRolesForAccount(account.getAccountId())) {
+        for (Role role : account.roles()) {
             if (Boolean.TRUE.equals(role.isDisabled())) {
                 continue;
             }

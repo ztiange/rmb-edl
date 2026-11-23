@@ -8,5 +8,7 @@ public interface ClaimOccupationPort {
 
     Boolean isEntryOccupiedByOther(Long entryId, Long excludeOrderId);
 
+    Boolean isInvoiceOccupied(Long invoiceId);
+
     Boolean isInvoiceOccupiedByOther(Long invoiceId, Long excludeOrderId);
 }
