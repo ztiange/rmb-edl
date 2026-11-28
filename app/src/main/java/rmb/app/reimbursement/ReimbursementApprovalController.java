@@ -62,6 +62,9 @@ public class ReimbursementApprovalController {
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
 
+    @Autowired
+    private FilingView filingView;
+
     @GetMapping
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.APPROVE_FILING)
     @Transactional(readOnly = true)
@@ -82,6 +85,19 @@ public class ReimbursementApprovalController {
     @Transactional(readOnly = true)
     public PendingApprovalDto detail(@PathVariable long id) {
         return toDto(requireOwned(id), null);
+    }
+
+    // 审批视角的整单详情：审批人在待办里查看事由、明细与票据后再决定，只读；
+    // 可见范围与批准/驳回同一 requireOwned 判定，非本人名下在办任务按不存在处理。
+    @GetMapping("/{id}/filing")
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.APPROVE_FILING)
+    @Transactional(readOnly = true)
+    public FilingView.FilingDto filing(@PathVariable long id) {
+        ReimbursementOrder filing = requireOwned(id).getFiling();
+        if (filing == null) {
+            throw ApiRejection.notFound("FILING_NOT_FOUND", "报销单不存在");
+        }
+        return filingView.toDto(filing, true);
     }
 
     @PostMapping("/{id}/approve")

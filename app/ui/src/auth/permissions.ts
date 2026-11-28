@@ -44,17 +44,58 @@ export interface NavRoute {
   permission: Permission | readonly Permission[] | null;
 }
 
-export const NAV_ROUTES: readonly NavRoute[] = [
+// 菜单分组：承担一个业务模块的多个页面（如备用金的申请/填报/结清）。
+// 分组自身不是页面，path 只作菜单键与展开选中状态，可见性由可见子项决定。
+export interface NavGroup {
+  path: string;
+  name: string;
+  children: readonly NavRoute[];
+}
+
+export type NavNode = NavRoute | NavGroup;
+
+// 菜单按业务模块组织：一级为主菜单，二级为模块内的页面。
+// 只有一个页面的模块直接作为一级菜单项，不额外套一层无意义的分组。
+export const NAV_ROUTES: readonly NavNode[] = [
   // 统一待办入口：审批、资金办理与资金匹配同一页面；无相关权限的账号落在空态说明
   { path: '/', name: '待办', permission: null },
-  { path: '/reimbursement/direct-filings', name: '直报填报', permission: PERM.fileDirect },
-  { path: '/reimbursement/advance-filings', name: '备用金填报', permission: PERM.fileAdvance },
-  { path: '/authorder/advance-applications', name: '备用金申请', permission: PERM.applyAdvance },
-  { path: '/authorder/advance-settlements', name: '备用金结清', permission: PERM.settleAdvance },
-  { path: '/fundexecution/arrangements', name: '资金办理', permission: PERM.handleArrangement },
-  { path: '/fundexecution/statement-import', name: '流水导入', permission: PERM.importStatements },
-  { path: '/organization/employees', name: '员工管理', permission: PERM.manageEmployee },
-  { path: '/organization/duties', name: '流程职责配置', permission: PERM.configureDuty },
-  { path: '/accessctl/roles', name: '角色与授权', permission: PERM.configureAccess },
-  { path: '/accessctl/accounts', name: '账号管理', permission: PERM.manageAccount },
+  { path: '/reimbursement/direct-filings', name: '直报', permission: PERM.fileDirect },
+  {
+    path: '/advance',
+    name: '备用金',
+    children: [
+      { path: '/authorder/advance-applications', name: '申请', permission: PERM.applyAdvance },
+      { path: '/reimbursement/advance-filings', name: '填报', permission: PERM.fileAdvance },
+      { path: '/authorder/advance-settlements', name: '结清', permission: PERM.settleAdvance },
+    ],
+  },
+  {
+    path: '/fundexecution',
+    name: '资金执行',
+    children: [
+      { path: '/fundexecution/arrangements', name: '资金办理', permission: PERM.handleArrangement },
+      { path: '/fundexecution/statement-import', name: '流水导入', permission: PERM.importStatements },
+    ],
+  },
+  {
+    path: '/organization',
+    name: '组织与员工',
+    children: [
+      { path: '/organization/employees', name: '员工管理', permission: PERM.manageEmployee },
+      { path: '/organization/duties', name: '流程职责配置', permission: PERM.configureDuty },
+    ],
+  },
+  {
+    path: '/accessctl',
+    name: '访问控制',
+    children: [
+      { path: '/accessctl/roles', name: '角色与授权', permission: PERM.configureAccess },
+      { path: '/accessctl/accounts', name: '账号管理', permission: PERM.manageAccount },
+    ],
+  },
 ];
+
+// 路由表只由叶子页面派生：菜单分组没有对应页面，不能参与路由与权限守卫。
+export const NAV_PAGES: readonly NavRoute[] = NAV_ROUTES.flatMap((node) =>
+  'children' in node ? node.children : [node],
+);

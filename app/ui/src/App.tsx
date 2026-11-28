@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Route, Routes } from 'react-router-dom';
 import { RequirePermission } from './auth/RequirePermission';
-import { NAV_ROUTES, PERM } from './auth/permissions';
+import { NAV_PAGES, PERM } from './auth/permissions';
 import BasicLayout from './layouts/BasicLayout';
 import AccountsPage from './pages/AccountsPage';
 import AdvanceApplicationsPage from './pages/AdvanceApplicationsPage';
@@ -19,7 +19,8 @@ import RolesPage from './pages/RolesPage';
 import StatementImportPage from './pages/StatementImportPage';
 import TodoCenterPage from "./pages/TodoCenterPage";
 
-// 路由表由 NAV_ROUTES 派生：菜单与守卫共用同一份路径与权限声明。
+// 路由表由 NAV_PAGES 派生：菜单与守卫共用同一份路径与权限声明；
+// 菜单分组只是组织方式，不产生路由。
 const PAGES: Record<string, ReactNode> = {
   "/": <TodoCenterPage />,
   "/reimbursement/direct-filings": <DirectFilingsPage />,
@@ -40,7 +41,7 @@ export default function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/change-password" element={<ChangePasswordPage />} />
       <Route element={<BasicLayout />}>
-        {NAV_ROUTES.map((route) => (
+        {NAV_PAGES.map((route) => (
           <Route
             key={route.path}
             path={route.path}

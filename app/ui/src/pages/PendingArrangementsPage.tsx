@@ -33,8 +33,11 @@ export default function PendingArrangementsPage() {
   const queryClient = useQueryClient();
   // tab 由 URL 决定：待办卡片按「待办理 / 待匹配」直接跳到对应页签，切页签同步地址便于回退与分享
   const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
   const activeTab =
-    searchParams.get("tab") === "pending-match" ? "pending-match" : "pending";
+    requestedTab === "pending-match" || requestedTab === "matched"
+      ? requestedTab
+      : "pending";
   const [declareTarget, setDeclareTarget] =
     useState<PendingArrangementItem | null>(null);
   const [matchTarget, setMatchTarget] =

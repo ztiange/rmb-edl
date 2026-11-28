@@ -2,32 +2,27 @@ import {
   AccountBookOutlined,
   BankOutlined,
   CarryOutOutlined,
-  CloudUploadOutlined,
   FileTextOutlined,
   LogoutOutlined,
   SafetyCertificateOutlined,
-  SolutionOutlined,
   TeamOutlined,
-  UserOutlined,
 } from "@ant-design/icons";
 import { ProLayout } from '@ant-design/pro-components';
 import { Button, Dropdown, Result, Space, Spin } from 'antd';
 import type { ReactNode } from 'react';
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
-import { NAV_ROUTES, type Permission } from '../auth/permissions';
+import { NAV_ROUTES, type NavRoute, type Permission } from '../auth/permissions';
 
-// 菜单图标按路由声明：侧栏折叠时只显示图标，缺图标会退化成名称首字
+// 菜单图标按一级菜单声明：侧栏折叠时只显示一级图标，缺图标会退化成名称首字；
+// 二级页面在展开态只显示名称，无需图标。
 const MENU_ICONS: Record<string, ReactNode> = {
   "/": <CarryOutOutlined />,
   "/reimbursement/direct-filings": <FileTextOutlined />,
-  "/authorder/advance-applications": <AccountBookOutlined />,
-  "/fundexecution/arrangements": <BankOutlined />,
-  "/fundexecution/statement-import": <CloudUploadOutlined />,
-  "/organization/employees": <TeamOutlined />,
-  "/organization/duties": <SolutionOutlined />,
-  "/accessctl/roles": <SafetyCertificateOutlined />,
-  "/accessctl/accounts": <UserOutlined />,
+  "/advance": <AccountBookOutlined />,
+  "/fundexecution": <BankOutlined />,
+  "/organization": <TeamOutlined />,
+  "/accessctl": <SafetyCertificateOutlined />,
 };
 
 // 主布局：登录守卫 → 待首改分流 → 权限闸门。
@@ -70,14 +65,31 @@ export default function BasicLayout() {
     );
   }
 
-  const routes = NAV_ROUTES.filter((route) => {
+  const visible = (route: NavRoute) => {
     if (route.permission === null) {
       return true;
     }
     return Array.isArray(route.permission)
       ? canAny(route.permission as readonly Permission[])
       : can(route.permission as Permission);
-  }).map(({ path, name }) => ({ path, name, icon: MENU_ICONS[path] }));
+  };
+
+  // 菜单按模块生成两级：分组自身不持权限，全部子项不可见时整组隐藏，
+  // 避免出现点进去只有空子菜单的一级菜单项。
+  const routes = NAV_ROUTES.flatMap((node) => {
+    if ('children' in node) {
+      const children = node.children
+        .filter(visible)
+        .map(({ path, name }) => ({ path, name }));
+      if (children.length === 0) {
+        return [];
+      }
+      return [{ path: node.path, name: node.name, icon: MENU_ICONS[node.path], routes: children }];
+    }
+    return visible(node)
+      ? [{ path: node.path, name: node.name, icon: MENU_ICONS[node.path] }]
+      : [];
+  });
 
   return (
     <ProLayout

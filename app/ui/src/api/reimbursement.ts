@@ -257,6 +257,9 @@ const approvalBase = '/api/reimbursement/approvals';
 
 export const reimbursementApprovalsApi = {
   list: () => api.get<PendingFilingApprovalPage>(approvalBase),
+  // 审批头信息（轮次、职责、动作）与整单详情分开取：只读详情按审批实例定位，不暴露他人单据
+  detail: (id: number) => api.get<PendingFilingApproval>(`${approvalBase}/${id}`),
+  filing: (id: number) => api.get<DirectFiling>(`${approvalBase}/${id}/filing`),
   approve: (id: number, comment: string) =>
     api.post<PendingFilingApproval>(`${approvalBase}/${id}/approve`, { comment }),
   reject: (id: number, comment: string) =>

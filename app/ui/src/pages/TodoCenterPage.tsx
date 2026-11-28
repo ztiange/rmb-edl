@@ -4,6 +4,7 @@ import {
   Button,
   Card,
   Descriptions,
+  Drawer,
   Empty,
   Form,
   Input,
@@ -33,6 +34,7 @@ import {
 } from '../api/workflow';
 import { useAuth } from '../auth/AuthContext';
 import { PERM } from '../auth/permissions';
+import FilingDetailDrawer from '../components/FilingDetailDrawer';
 import { errorText, formatDate, formatElapsed, formatMoney } from '../utils/format';
 
 type Category = 'approval' | 'arrangement' | 'match';
@@ -71,6 +73,52 @@ type TodoEntry =
   | { key: string; category: 'approval'; since: string | null; record: ApprovalTask }
   | { key: string; category: 'arrangement'; since: string | null; record: PendingArrangementItem }
   | { key: string; category: 'match'; since: string | null; record: PendingMatchArrangementItem };
+
+// 资金类待办的明细抽屉：卡片只列关键字段，抽屉补全来源、方向、账户与形成/声明时间；
+// 声明、匹配与解除仍在资金办理页执行，抽屉只提供跳转入口（办理受该页端点门禁）。
+type FundDetail = {
+  subject: string;
+  badge: string;
+  title: string;
+  tab: 'pending' | 'pending-match';
+  fields: { label: string; value: ReactNode }[];
+};
+
+function arrangementDetail(record: PendingArrangementItem): FundDetail {
+  return {
+    subject: record.sourceTypeLabel ?? '资金安排',
+    badge: '待我办理',
+    title: record.sourceDescription ?? '资金安排',
+    tab: 'pending',
+    fields: [
+      { label: '安排编号', value: `#${record.id}` },
+      { label: '资金来源', value: record.sourceDescription ?? '-' },
+      { label: '资金方向', value: record.fundDirectionLabel ?? '-' },
+      { label: '收款账户', value: record.counterpartyAccount ?? '-' },
+      { label: '安排金额', value: formatMoney(record.amount, record.currency) },
+      { label: '安排形成时间', value: formatDate(record.matchingDate) },
+    ],
+  };
+}
+
+function matchDetail(record: PendingMatchArrangementItem): FundDetail {
+  return {
+    subject: record.sourceTypeLabel ?? '资金安排',
+    badge: '待我匹配',
+    title: record.sourceDescription ?? '资金安排',
+    tab: 'pending-match',
+    fields: [
+      { label: '安排编号', value: `#${record.id}` },
+      { label: '资金来源', value: record.sourceDescription ?? '-' },
+      { label: '资金方向', value: record.fundDirectionLabel ?? '-' },
+      { label: '对方账户', value: record.counterpartyAccount ?? '-' },
+      { label: '安排金额', value: formatMoney(record.amount, record.currency) },
+      { label: '声明人', value: record.declaredBy ?? '-' },
+      { label: '声明时间', value: formatDate(record.declaredAt) },
+      { label: '安排形成时间', value: formatDate(record.matchingDate) },
+    ],
+  };
+}
 
 // 排序：跨类型唯一可比的维度是等待时长，等待最久的排最前；无时间的条目排末尾。
 function sortByWaiting(entries: TodoEntry[]): TodoEntry[] {
@@ -149,6 +197,8 @@ export default function TodoCenterPage() {
 
   const [filter, setFilter] = useState<'all' | Category>('all');
   const [decision, setDecision] = useState<{ action: TaskAction; record: ApprovalTask } | null>(null);
+  const [detailApprovalId, setDetailApprovalId] = useState<number | null>(null);
+  const [fundDetail, setFundDetail] = useState<FundDetail | null>(null);
   const [matchError, setMatchError] = useState<{ id: number; text: string } | null>(null);
   const [form] = Form.useForm<{ comment: string }>();
 
@@ -188,6 +238,8 @@ export default function TodoCenterPage() {
   const declareMutation = useMutation({
     mutationFn: (id: number) => fundConfirmationApi.declare(id),
     onSuccess: async () => {
+      // 声明后该安排转入待匹配，抽屉里的原件快照已过期，先关闭再刷新
+      setFundDetail(null);
       message.success('已登记办理声明，该安排转入资金匹配待办');
       await refreshTodo();
     },
@@ -270,17 +322,26 @@ export default function TodoCenterPage() {
           ]}
           sinceLabel="提交于"
           since={record.submittedAt}
-          actions={record.actions.map((action) => (
-            <Button
-              key={action.action}
-              size="small"
-              type={action.action === 'approve' ? 'primary' : 'default'}
-              danger={action.action === 'reject'}
-              onClick={() => openDecision(action, record)}
-            >
-              {action.label}
-            </Button>
-          ))}
+          actions={[
+            ...(record.kind === 'reimbursement'
+              ? [
+                  <Button key="detail" size="small" onClick={() => setDetailApprovalId(record.id)}>
+                    查看详情
+                  </Button>,
+                ]
+              : []),
+            ...record.actions.map((action) => (
+              <Button
+                key={action.action}
+                size="small"
+                type={action.action === 'approve' ? 'primary' : 'default'}
+                danger={action.action === 'reject'}
+                onClick={() => openDecision(action, record)}
+              >
+                {action.label}
+              </Button>
+            )),
+          ]}
         />
       );
     }
@@ -317,7 +378,7 @@ export default function TodoCenterPage() {
                 登记已办理
               </Button>
             </Popconfirm>,
-            <Button key="detail" size="small" onClick={() => navigate('/fundexecution/arrangements?tab=pending')}>
+            <Button key="detail" size="small" onClick={() => setFundDetail(arrangementDetail(record))}>
               查看明细
             </Button>,
           ]}
@@ -348,6 +409,9 @@ export default function TodoCenterPage() {
             onClick={() => autoMatchMutation.mutate(record.id)}
           >
             自动匹配
+          </Button>,
+          <Button key="detail" size="small" onClick={() => setFundDetail(matchDetail(record))}>
+            查看明细
           </Button>,
           <Button key="manual" size="small" onClick={() => navigate('/fundexecution/arrangements?tab=pending-match')}>
             人工匹配
@@ -399,6 +463,62 @@ export default function TodoCenterPage() {
         )}
         {visible.map((entry) => renderEntry(entry))}
       </Space>
+
+      <FilingDetailDrawer approvalId={detailApprovalId} onClose={() => setDetailApprovalId(null)} />
+
+      <Drawer
+        title="资金安排明细"
+        open={fundDetail !== null}
+        width={560}
+        destroyOnHidden
+        onClose={() => setFundDetail(null)}
+        extra={
+          fundDetail ? (
+            <Tag color={fundDetail.tab === 'pending' ? 'blue' : 'cyan'}>{fundDetail.badge}</Tag>
+          ) : null
+        }
+        footer={
+          fundDetail ? (
+            <Space style={{ justifyContent: 'flex-end', width: '100%' }}>
+              <Button onClick={() => setFundDetail(null)}>关闭</Button>
+              <Button
+                type="primary"
+                onClick={() => {
+                  const tab = fundDetail.tab;
+                  setFundDetail(null);
+                  navigate(`/fundexecution/arrangements?tab=${tab}`);
+                }}
+              >
+                到资金办理页处理
+              </Button>
+            </Space>
+          ) : null
+        }
+      >
+        {fundDetail && (
+          <Space direction="vertical" size={16} style={{ width: '100%' }}>
+            <Space size={8} wrap>
+              <Tag color={fundDetail.tab === 'pending' ? 'blue' : 'cyan'} style={{ marginInlineEnd: 0 }}>
+                {fundDetail.subject}
+              </Tag>
+              <Typography.Text strong>{fundDetail.title}</Typography.Text>
+            </Space>
+            <Descriptions column={1} size="small" bordered>
+              {fundDetail.fields.map((item) => (
+                <Descriptions.Item key={item.label} label={item.label}>
+                  {item.value}
+                </Descriptions.Item>
+              ))}
+            </Descriptions>
+            <Alert
+              type="info"
+              showIcon
+              message="声明、匹配与解除在资金办理页执行"
+              description="本抽屉只呈现安排本身，流水凭证以银行流水为准；办理入口在资金办理页对应页签。"
+            />
+          </Space>
+        )}
+      </Drawer>
 
       <Modal
         title={decision ? `${decision.action.label}${SUBJECT[decision.record.kind]}` : ''}

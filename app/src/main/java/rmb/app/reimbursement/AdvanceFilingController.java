@@ -2,7 +2,6 @@ package rmb.app.reimbursement;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -40,7 +39,6 @@ import rmb.domain.organization.Employee;
 import rmb.domain.reimbursement.DirectFilingCriteria;
 import rmb.domain.reimbursement.ExpenseEntry;
 import rmb.domain.reimbursement.ExpenseEntryDAO;
-import rmb.domain.reimbursement.LineInvoice;
 import rmb.domain.reimbursement.ReimbursementLine;
 import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.reimbursement.ReimbursementOrderDAO;
@@ -84,26 +82,11 @@ public class AdvanceFilingController {
             String companyName, String companyTaxpayerNo, List<ApplicationOption> applications) {
     }
 
-    public record InvoiceRefDto(Long id, String invoiceNo, String invoiceCode, BigDecimal faceAmount,
-            String faceCurrency) {
-    }
-
-    public record LineDto(Long id, Long entryId, Date occurredAt, BigDecimal amount, String currency,
-            String scene, String expenseType, String paymentMethod, BigDecimal reimburseAmount,
-            List<InvoiceRefDto> invoices) {
-    }
-
-    public record FilingDto(Long id, String purpose, String costCenter, String costCenterName,
-            String status, String statusLabel, Integer roundNo, String currency,
-            String receivingAccountNo, String receivingAccountName,
-            BigDecimal reimburseTotal, Integer lineCount,
-            Date submittedAt, Date effectiveAt, String rejectedBy, Date rejectedAt, String rejectReason,
-            String abandonedBy, Date abandonedAt, String abandonReason,
-            Long sourceApplicationId, List<LineDto> lines) {
-    }
-
     @Autowired
     private ReimbursementService reimbursementService;
+
+    @Autowired
+    private FilingView filingView;
 
     @Autowired
     private ReimbursementOrderDAO orderDAO;
@@ -145,9 +128,9 @@ public class AdvanceFilingController {
         criteria.setStart(safePage * safeSize);
         criteria.setLimit(safeSize);
 
-        List<FilingDto> items = new ArrayList<>();
+        List<FilingView.FilingDto> items = new ArrayList<>();
         for (ReimbursementOrder order : criteria.list()) {
-            items.add(toDto(order, false));
+            items.add(filingView.toDto(order, false));
         }
         return Map.of("items", items, "total", criteria.count(), "page", safePage, "size", safeSize);
     }
@@ -191,24 +174,24 @@ public class AdvanceFilingController {
     @PostMapping
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
     @Transactional
-    public FilingDto create(@RequestBody CreateRequest req) {
+    public FilingView.FilingDto create(@RequestBody CreateRequest req) {
         Employee employee = currentEmployee.require();
         ExpenseApplication application = requireOwnApplication(req.applicationId(), employee);
-        return toDto(reimbursementService.createOrder(employee, application), true);
+        return filingView.toDto(reimbursementService.createOrder(employee, application), true);
     }
 
     @GetMapping("/{id}")
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
     @Transactional(readOnly = true)
-    public FilingDto detail(@PathVariable long id) {
-        return toDto(requireOwn(id, currentEmployee.require()), true);
+    public FilingView.FilingDto detail(@PathVariable long id) {
+        return filingView.toDto(requireOwn(id, currentEmployee.require()), true);
     }
 
     // 保存草稿（步骤 2–3、V16）：整单替换明细；事由与归属沿申请定格，收款资料不可编辑。
     @PutMapping("/{id}")
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
     @Transactional
-    public FilingDto save(@PathVariable long id, @RequestBody SaveRequest req) {
+    public FilingView.FilingDto save(@PathVariable long id, @RequestBody SaveRequest req) {
         Employee employee = currentEmployee.require();
         ReimbursementOrder order = requireOwn(id, employee);
         requireDraft(order);
@@ -221,14 +204,14 @@ public class AdvanceFilingController {
                     : money(lineReq.reimburseAmount());
             order.addLine(employee, entry, invoicesOf(lineReq.invoiceIds()), amount);
         }
-        return toDto(order, true);
+        return filingView.toDto(order, true);
     }
 
     // 提交（步骤 4）：门禁直读已冻结材料；申请与往来账户已随放款成立，不另建申请、不开户。
     @PostMapping("/{id}/submit")
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
     @Transactional
-    public FilingDto submit(@PathVariable long id) {
+    public FilingView.FilingDto submit(@PathVariable long id) {
         Employee employee = currentEmployee.require();
         ReimbursementOrder order = requireOwn(id, employee);
         requireDraft(order);
@@ -239,19 +222,19 @@ public class AdvanceFilingController {
         }
         reimbursementService.submitAdvanceFiling(employee, order, company.getFullName(),
                 company.getTaxpayerNo(), new Date());
-        return toDto(order, true);
+        return filingView.toDto(order, true);
     }
 
     // 作废草稿（V2）：释放全部征召占用并留痕；原备用金申请与借款往来不受影响。
     @PostMapping("/{id}/abandon")
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
     @Transactional
-    public FilingDto abandon(@PathVariable long id, @RequestBody AbandonRequest req) {
+    public FilingView.FilingDto abandon(@PathVariable long id, @RequestBody AbandonRequest req) {
         Employee employee = currentEmployee.require();
         ReimbursementOrder order = requireOwn(id, employee);
         requireDraft(order);
         order.abandonBy(employee, trim(req.reason()));
-        return toDto(order, true);
+        return filingView.toDto(order, true);
     }
 
     private ReimbursementOrder requireOwn(long id, Employee employee) {
@@ -300,86 +283,6 @@ public class AdvanceFilingController {
             invoices.add(invoice);
         }
         return invoices;
-    }
-
-    // 备用金报销单的事由、归属名与收款账户沿申请定格，单上未冗余存储，投影时回查生效方案。
-    private FilingDto toDto(ReimbursementOrder order, boolean withLines) {
-        BigDecimal total = BigDecimal.ZERO;
-        List<LineDto> lines = new ArrayList<>();
-        for (ReimbursementLine line : order.getLines()) {
-            total = total.add(line.getReimburseAmount().getAmount());
-            if (withLines) {
-                lines.add(toDto(line));
-            }
-        }
-        String purpose = order.getPurpose();
-        String costCenterName = order.getCostCenterName();
-        String receivingAccountNo = order.getReceivingAccountNo();
-        String receivingAccountName = order.getReceivingAccountName();
-        Long sourceApplicationId = order.getSourceApplication() == null ? null : order.getSourceApplication().getId();
-        if (sourceApplicationId != null) {
-            ExpenseApplication application = applicationDAO.findById(sourceApplicationId);
-            ApplicationProposal proposal = application == null ? null : application.getEffectiveProposal();
-            AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
-            if (proposal != null) {
-                purpose = proposal.getPurpose();
-                costCenterName = proposal.getCostCenterName();
-            }
-            if (form != null && form.getReceivingAccount() != null) {
-                receivingAccountNo = form.getReceivingAccount().getAccountNo();
-                receivingAccountName = form.getReceivingAccount().getAccountName();
-            }
-        }
-        String status = statusOf(order);
-        return new FilingDto(order.getId(), purpose, order.getCostCenter(), costCenterName,
-                status, statusLabel(status), order.getRoundNo(), order.getCurrency(),
-                receivingAccountNo, receivingAccountName, total, order.getLines().size(),
-                order.getSubmittedAt(), order.getEffectiveAt(),
-                order.getRejectedBy(), order.getRejectedAt(), order.getRejectReason(),
-                order.getAbandonedBy(), order.getAbandonedAt(), order.getAbandonReason(),
-                sourceApplicationId, lines);
-    }
-
-    private LineDto toDto(ReimbursementLine line) {
-        List<InvoiceRefDto> invoices = new ArrayList<>();
-        for (LineInvoice claimed : line.getClaimedInvoices()) {
-            Invoice invoice = claimed.getInvoice();
-            invoices.add(new InvoiceRefDto(invoice.getId(), invoice.getInvoiceNo(), invoice.getInvoiceCode(),
-                    invoice.getFaceAmount(), invoice.getFaceCurrency()));
-        }
-        invoices.sort(Comparator.comparing(InvoiceRefDto::id));
-        ExpenseEntry entry = line.getExpenseEntry();
-        return new LineDto(line.getId(), entry.getId(), entry.getOccurredAt(),
-                entry.getAmount().getAmount(), entry.getAmount().getCurrency(),
-                entry.getScene(), entry.getExpenseType(), entry.getPaymentMethod(),
-                line.getReimburseAmount().getAmount(), invoices);
-    }
-
-    private String statusOf(ReimbursementOrder order) {
-        if (Boolean.TRUE.equals(order.isAbandoned())) {
-            return "abandoned";
-        }
-        if (Boolean.TRUE.equals(order.isSettled())) {
-            return "settled";
-        }
-        if (Boolean.TRUE.equals(order.isEffective())) {
-            return "effective";
-        }
-        if (Boolean.TRUE.equals(order.isSubmitted())) {
-            return "submitted";
-        }
-        return order.getRejectedAt() == null ? "draft" : "rejected";
-    }
-
-    private String statusLabel(String status) {
-        return switch (status) {
-            case "draft" -> "草稿";
-            case "rejected" -> "已驳回";
-            case "submitted" -> "待审批";
-            case "effective" -> "已认账";
-            case "settled" -> "已结清";
-            default -> "已作废";
-        };
     }
 
     private String trim(String value) {
