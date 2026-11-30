@@ -38,15 +38,16 @@ public class ExpenseEntryController {
 
     private static final String CURRENCY = "CNY";
 
-    public record EntryRequest(Date occurredAt, BigDecimal amount, String scene, String expenseType,
-            String paymentMethod) {
+    // 消费在报销单草稿内登记：filingId 必填（REV-EXP-51，不存在单外消费）
+    public record EntryRequest(Long filingId, Date occurredAt, BigDecimal amount, String scene,
+            String expenseType, String paymentMethod) {
     }
 
     public record VoidRequest(String reason) {
     }
 
-    public record EntryDto(Long id, Date occurredAt, BigDecimal amount, String currency, String scene,
-            String expenseType, String paymentMethod, boolean occupied) {
+    public record EntryDto(Long id, Long filingId, Date occurredAt, BigDecimal amount, String currency,
+            String scene, String expenseType, String paymentMethod, boolean used) {
     }
 
     @Autowired
@@ -67,7 +68,7 @@ public class ExpenseEntryController {
     public List<EntryDto> list() {
         Employee employee = currentEmployee.require();
         List<EntryDto> items = new ArrayList<>();
-        for (ExpenseEntry entry : entryDAO.registeredOfOwner(employee.getId(), EMPLOYEE_SOURCE)) {
+        for (ExpenseEntry entry : entryDAO.registeredOfApplicant(employee.getId(), EMPLOYEE_SOURCE)) {
             items.add(toDto(entry));
         }
         items.sort(Comparator.comparing(EntryDto::occurredAt, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -80,7 +81,11 @@ public class ExpenseEntryController {
     @Transactional
     public EntryDto create(@RequestBody EntryRequest req) {
         Employee employee = currentEmployee.require();
-        return toDto(commands.register(employee, inputOf(req)));
+        if (req.filingId() == null) {
+            throw rmb.app.common.ApiRejection.badRequest("FILING_REQUIRED",
+                    "消费登记须指定所属报销单（在报销单草稿内登记）");
+        }
+        return toDto(commands.register(employee, req.filingId(), inputOf(req)));
     }
 
     @PutMapping("/{id}")
@@ -112,8 +117,10 @@ public class ExpenseEntryController {
     }
 
     private EntryDto toDto(ExpenseEntry entry) {
-        return new EntryDto(entry.getId(), entry.getOccurredAt(), entry.getAmount().getAmount(),
+        return new EntryDto(entry.getId(),
+                entry.getReimbursementOrder() == null ? null : entry.getReimbursementOrder().getId(),
+                entry.getOccurredAt(), entry.getAmount().getAmount(),
                 entry.getAmount().getCurrency(), entry.getScene(), entry.getExpenseType(),
-                entry.getPaymentMethod(), Boolean.TRUE.equals(lineDAO.isEntryOccupied(entry.getId())));
+                entry.getPaymentMethod(), Boolean.TRUE.equals(lineDAO.hasLine(entry.getId())));
     }
 }

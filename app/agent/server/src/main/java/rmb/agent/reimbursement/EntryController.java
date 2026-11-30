@@ -23,6 +23,7 @@ import rmb.agent.channel.Facts;
 import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
 import rmb.app.auth.Permissions;
+import rmb.app.common.ApiRejection;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.core.reimbursement.ExpenseEntryCommands;
 import rmb.app.core.token.AgentScopes;
@@ -44,8 +45,9 @@ public class EntryController {
 
     private static final String EMPLOYEE_SOURCE = "rmb.domain.organization.Employee";
 
-    public record EntryRequest(Date occurredAt, BigDecimal amount, String scene, String expenseType,
-            String paymentMethod) {
+    // 消费在报销单草稿内登记：filingId 必填（REV-EXP-51，不存在单外消费）
+    public record EntryRequest(Long filingId, Date occurredAt, BigDecimal amount, String scene,
+            String expenseType, String paymentMethod) {
     }
 
     public record VoidRequest(String reason) {
@@ -77,7 +79,7 @@ public class EntryController {
     public Facts.EntryList list() {
         Employee employee = subjects.requireEmployee();
         List<Facts.Entry> items = new ArrayList<>();
-        for (ExpenseEntry entry : entryDAO.registeredOfOwner(employee.getId(), EMPLOYEE_SOURCE)) {
+        for (ExpenseEntry entry : entryDAO.registeredOfApplicant(employee.getId(), EMPLOYEE_SOURCE)) {
             items.add(factOf(entry));
         }
         items.sort(Comparator.comparing(Facts.Entry::occurredAt, Comparator.nullsLast(Comparator.reverseOrder()))
@@ -92,7 +94,11 @@ public class EntryController {
     @Transactional
     public Facts.Entry create(@RequestBody EntryRequest req) {
         Employee employee = subjects.requireEmployee();
-        return factOf(commands.register(employee, inputOf(req)));
+        if (req.filingId() == null) {
+            throw ApiRejection.badRequest("FILING_REQUIRED",
+                    "消费登记须指定所属报销单（filingId）");
+        }
+        return factOf(commands.register(employee, req.filingId(), inputOf(req)));
     }
 
     @PutMapping("/{id}")
@@ -122,12 +128,14 @@ public class EntryController {
     }
 
     private Facts.Entry factOf(ExpenseEntry entry) {
-        boolean occupied = Boolean.TRUE.equals(lineDAO.isEntryOccupied(entry.getId()));
-        return new Facts.Entry(entry.getId(), iso(entry.getOccurredAt()),
+        boolean used = Boolean.TRUE.equals(lineDAO.hasLine(entry.getId()));
+        return new Facts.Entry(entry.getId(),
+                entry.getReimbursementOrder() == null ? null : entry.getReimbursementOrder().getId(),
+                iso(entry.getOccurredAt()),
                 entry.getAmount() == null ? null : entry.getAmount().getAmount().toPlainString(),
                 entry.getAmount() == null ? null : entry.getAmount().getCurrency(),
-                entry.getScene(), entry.getExpenseType(), entry.getPaymentMethod(), occupied,
-                actions.forEntry(occupied));
+                entry.getScene(), entry.getExpenseType(), entry.getPaymentMethod(), used,
+                actions.forEntry(used));
     }
 
     private static String iso(Date value) {

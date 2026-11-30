@@ -27,7 +27,7 @@ version: 2
 | 能办 | 只能读 |
 |---|---|
 | 备用金申请：建草稿、改、提交、修订、作废 | 审批结果（`approval`） |
-| 消费登记：登记、修改、作废 | 审批快照（金额、事由、轮次） |
+| 消费登记：在报销单内登记、修改、作废 | 审批快照（金额、事由、轮次） |
 | 收票：收票验真、被拒后纠正重验 | 费用归属与额度（`options`） |
 | 直报填报：建草稿、整单保存、提交、作废 | 有效匹配组（`matches`） |
 | 备用金填报：引用已放款申请、整单保存、提交、作废 | 流水批次（`statementBatches`） |
@@ -110,7 +110,7 @@ version: 2
 | 某张直报填报（含明细与票据） | `rmb_read {objectType:'filing', id}` |
 | 我的备用金填报 | `rmb_read {objectType:'advanceFiling'}` |
 | 某张备用金填报 | `rmb_read {objectType:'advanceFiling', id}` |
-| 可引用的消费主张 | `rmb_read {objectType:'entries'}` |
+| 本单消费明细 | `rmb_read {objectType:'entries'}`（含 `filingId`、`used`） |
 | 可引用的票据 | `rmb_read {objectType:'invoices'}` |
 | 流水导入批次 | `rmb_read {objectType:'statementBatches'}` |
 | 公司开票抬头与税号 | `rmb_read {objectType:'company'}` → `fullName`、`taxpayerNo`、`configured` |
@@ -142,7 +142,8 @@ version: 2
 `configured=false` 表示公司登记还没配：这时收票与填报提交都会被系统拒绝，
 应当如实说明「公司开票信息尚未登记」，请管理员在系统里登记，**不要猜一个抬头**。
 
-消费登记用 `createEntry` / `editEntry`（需 occurredAt、amount、scene、expenseType、paymentMethod），
+消费登记用 `createEntry`——**必须先有报销单草稿并把 `filingId` 传进来**（消费登记即归属该单，不存在单外消费）；
+`editEntry` 修改本单消费（先删行才可改）。字段：occurredAt、amount、scene、expenseType、paymentMethod。
 收票用 `receiveInvoice`（invoiceNo、issuedAt、faceAmount、buyerName、buyerTaxpayerNo），
 被拒票据用 `recheckInvoice` 纠正后重验。
 备用金填报先 `createAdvanceFiling {applicationId}` 引用已放款申请，再 `saveAdvanceFiling {filingId, lines}`。

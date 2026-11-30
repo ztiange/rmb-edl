@@ -146,15 +146,25 @@ class AgentStaffApiTest {
         seedCostCenters("S1001");
         String token = token("S1001");
 
-        // 1. 登记一笔消费
+        // 1. 先建直报草稿，再在本单内登记消费（REV-EXP-51：不存在单外消费）
+        String filingBody = mockMvc.perform(post("/api/agent/filings")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"客户拜访\",\"costCenter\":\"" + COST_CENTER + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long filingId = JsonIds.id(filingBody);
+
         String created = mockMvc.perform(post("/api/agent/entries")
                         .header(BEARER, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":800,"
+                        .content("{\"filingId\":" + filingId
+                                + ",\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":800,"
                                 + "\"scene\":\"客户拜访\",\"expenseType\":\"交通\",\"paymentMethod\":\"personalCard\"}"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filingId").value(filingId))
                 .andExpect(jsonPath("$.amount").value("800"))
-                .andExpect(jsonPath("$.occupied").value(false))
+                .andExpect(jsonPath("$.used").value(false))
                 .andExpect(jsonPath("$.actions.actions[0].action").value("editEntry"))
                 .andReturn().getResponse().getContentAsString();
         long entryId = JsonIds.id(created);
@@ -180,7 +190,7 @@ class AgentStaffApiTest {
                         .content("{\"reason\":\"记错了\"}"))
                 .andExpect(status().isOk());
 
-        // 5. 作废后不再出现在可引用清单
+        // 5. 作废后不再出现在本单有效消费清单
         mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty());
@@ -224,7 +234,6 @@ class AgentStaffApiTest {
         dutyDAO.assign(DutyCode.financeApproval, "S2001");
         seedCostCenters("S1001", "S2001");
         long applicationId = disbursedAdvance("S1001", "3500");
-        long entryId = registerEntry("S1001", "800");
         long invoiceId = receiveInvoice("S1001", "DEV-INV-0101", "800");
         String token = token("S1001");
 
@@ -243,6 +252,18 @@ class AgentStaffApiTest {
                 .andExpect(jsonPath("$.filing.status").value("draft"))
                 .andReturn().getResponse().getContentAsString();
         long filingId = JsonIds.id(created);
+
+        // 2.1 在本单内登记消费（登记即归属该单）
+        String entryBody = mockMvc.perform(post("/api/agent/entries")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"filingId\":" + filingId
+                                + ",\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":800,"
+                                + "\"scene\":\"客户拜访\",\"expenseType\":\"交通\",\"paymentMethod\":\"personalCard\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filingId").value(filingId))
+                .andReturn().getResponse().getContentAsString();
+        long entryId = JsonIds.id(entryBody);
 
         mockMvc.perform(put("/api/agent/advance-filings/" + filingId)
                         .header(BEARER, "Bearer " + token)
@@ -266,8 +287,8 @@ class AgentStaffApiTest {
 
         mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].occupied").value(true))
-                .andExpect(jsonPath("$.items[0].actions.blockedReason").value("已被报销单征召，不能修改或作废"));
+                .andExpect(jsonPath("$.items[0].used").value(true))
+                .andExpect(jsonPath("$.items[0].actions.blockedReason").value("已在本单成行，删行后才能修改或作废"));
     }
 
     // 流水导入：预览分类 → 整批导入 → 批次可查；抬头账号未登记直接拒绝。
@@ -335,15 +356,6 @@ class AgentStaffApiTest {
                 + "\"issuedAt\":\"2026-11-20T10:00:00.000+00:00\",\"faceAmount\":" + amount + ","
                 + "\"faceCurrency\":\"CNY\",\"buyerName\":\"" + buyer + "\","
                 + "\"buyerTaxpayerNo\":\"" + taxpayer + "\"}";
-    }
-
-    private long registerEntry(String employeeId, String amount) {
-        Employee employee = employeeDAO.findByEmployeeId(employeeId);
-        assertNotNull(employee);
-        Money money = new Money();
-        money.setAmount(new BigDecimal(amount));
-        money.setCurrency("CNY");
-        return entryService.register(employee, new Date(), money, "客户拜访", "交通", "personalCard").getId();
     }
 
     private long receiveInvoice(String employeeId, String invoiceNo, String amount) {

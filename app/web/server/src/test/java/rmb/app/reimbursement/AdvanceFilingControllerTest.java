@@ -177,7 +177,7 @@ class AdvanceFilingControllerTest {
                 .andExpect(jsonPath("$.sourceApplicationId").value(applicationId));
 
         // 4. 登记消费 600、收票准入，整单保存明细
-        long entryId = createEntry(applicant, "600", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(applicant, "A-INV-001", "600");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
@@ -212,7 +212,7 @@ class AdvanceFilingControllerTest {
         dutyDAO.assign(DutyCode.financeApproval, "A2011");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1011", "1000");
         long filingId = createFiling(applicant, applicationId);
-        long entryId = createEntry(applicant, "600", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(applicant, "A-INV-011", "600");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
@@ -256,7 +256,7 @@ class AdvanceFilingControllerTest {
         dutyDAO.assign(DutyCode.financeApproval, "A2002");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1002", "1000");
         long filingId = createFiling(applicant, applicationId);
-        long entryId = createEntry(applicant, "128", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(applicant, filingId, "128", "2026-11-20T10:00:00.000+00:00");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -300,7 +300,7 @@ class AdvanceFilingControllerTest {
         dutyDAO.assign(DutyCode.financeApproval, "A2003");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1003", "1000");
         long filingId = createFiling(applicant, applicationId);
-        long entryId = createEntry(applicant, "600", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(applicant, "A-INV-003", "600");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
@@ -348,7 +348,7 @@ class AdvanceFilingControllerTest {
         dutyDAO.assign(DutyCode.financeApproval, "A2004");
         long applicationId = createDisbursedAdvance(owner, approver, cashier, "6222-A1004", "1000");
         long filingId = createFiling(owner, applicationId);
-        long entryId = createEntry(owner, "100", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(owner, filingId, "100", "2026-11-20T10:00:00.000+00:00");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(owner)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -475,12 +475,14 @@ class AdvanceFilingControllerTest {
         return applicationId;
     }
 
-    private long createEntry(MockHttpSession session, String amount, String occurredAt) throws Exception {
+    private long createEntry(MockHttpSession session, long filingId, String amount, String occurredAt)
+            throws Exception {
         MvcResult created = mockMvc.perform(post(ENTRIES)
                         .session(session)
                         .header(CSRF_HEADER, CSRF_VALUE)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"occurredAt\":\"" + occurredAt + "\",\"amount\":" + amount
+                        .content("{\"filingId\":" + filingId + ",\"occurredAt\":\"" + occurredAt
+                                + "\",\"amount\":" + amount
                                 + ",\"scene\":\"差旅\",\"expenseType\":\"交通\",\"paymentMethod\":\"支付宝\"}"))
                 .andExpect(status().isOk())
                 .andReturn();

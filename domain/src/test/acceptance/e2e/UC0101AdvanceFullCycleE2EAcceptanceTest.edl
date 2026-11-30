@@ -142,7 +142,8 @@ package rmb.domain.authorder {
             assertEquals(String.valueOf(payment.matchGroup.getId()), disbursement.matchId)
 
             // 10. 员工登记 1500 元消费主张（UC-02-01 步骤 1–3）
-            val entry := registerEntry(employee, new BigDecimal('1500'))
+            val rebOrder := reimbursementService.createOrder(employee, application)
+            val entry := registerEntry(rebOrder, new BigDecimal('1500'))
             assertTrue(entry.isRegistered)
 
             // 11. 员工上传同额票据，验真与主体校验通过后准入凭证池（UC-16-01 步骤 1–6）
@@ -150,9 +151,8 @@ package rmb.domain.authorder {
             assertTrue(invoice.isAdmitted)
 
             // 12. 创建报销草稿、征召消费与票据并提交 → 排他占用、材料冻结（UC-02-02 步骤 1–3、§7.1）
-            val rebOrder := reimbursementService.createOrder(employee, application)
             rebOrder.addLine(employee, entry, newArrayList(invoice))
-            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+            assertTrue(lineDAO.hasLine(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
@@ -207,7 +207,7 @@ package rmb.domain.authorder {
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
 
             // 18. 检查闭环后的保留事实：消费占用历史保留，预算占用未释放（差额释放归关账，本期不展开）
-            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+            assertTrue(lineDAO.hasLine(entry.getId()))
             assertFalse(occupancyDAO.findByRef(application.effectiveProposal.budgetOccupancyRef).released)
         }
 
@@ -232,8 +232,8 @@ package rmb.domain.authorder {
             confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), 'e2e-adv-cashier', new Date())
         }
 
-        private op registerEntry(owner : Employee, amount : BigDecimal) : ExpenseEntry {
-            entryDAO.^create(applicantRef(owner), new Date(), money(amount), '差旅', '住宿', '支付宝')
+        private op registerEntry(rebOrder : rmb.domain.reimbursement.ReimbursementOrder, amount : BigDecimal) : rmb.domain.reimbursement.ExpenseEntry {
+            entryDAO.^create(rebOrder, new Date(), money(amount), '差旅', '住宿', '支付宝')
         }
 
         private op admitInvoice(owner : Employee, invoiceNo : String, amount : BigDecimal) : Invoice {

@@ -15,10 +15,11 @@ import rmb.domain.reimbursement.ExpenseEntryDAO;
 import rmb.domain.reimbursement.integration.ExpenseEntryService;
 
 /**
- * 消费登记的命令编排（UC-02-01 步骤 2.1）：页面通道与助手通道共用。
+ * 消费登记的命令编排（UC-02-01）：页面通道与助手通道共用。
  *
- * 登记即「我确实花了这笔钱」的事实，草稿期的报销单征召它之后不可改、不可作废；
- * 这些占用校验归领域模型（{@code claimPort.isEntryOccupied}），这里只做控制器级守卫。
+ * 消费在报销单草稿内登记，登记即归属该单（REV-EXP-51），不存在单外消费。
+ * 可写性由所属报销单状态判定；作废时其报销明细随同移除，这些规则由领域模型兜底，
+ * 这里只做控制器级守卫（本人、单据为草稿）。
  */
 @Component
 public class ExpenseEntryCommands {
@@ -37,13 +38,14 @@ public class ExpenseEntryCommands {
     @Autowired
     private ExpenseEntryService entryService;
 
-    public ExpenseEntry register(Employee employee, EntryInput input) {
+    // 在指定报销单草稿内登记：单据归属与本人判定由域服务与领域校验共同保证
+    public ExpenseEntry register(Employee employee, long filingId, EntryInput input) {
         requireMaterial(input);
-        return entryService.register(employee, input.occurredAt(), money(input.amount()),
+        return entryService.register(employee, filingId, input.occurredAt(), money(input.amount()),
                 trim(input.scene()), trim(input.expenseType()), trim(input.paymentMethod()));
     }
 
-    // 修改：已被报销单征召的消费主张由领域拒绝
+    // 修改：所属单据不可写时由领域拒绝
     public ExpenseEntry revise(Employee employee, long id, EntryInput input) {
         ExpenseEntry entry = requireOwn(id, employee);
         requireMaterial(input);
@@ -52,19 +54,20 @@ public class ExpenseEntryCommands {
         return entry;
     }
 
-    // 作废：留痕终止该笔消费主张
+    // 作废：留痕终止该笔消费，其报销明细随同移除（经所属报销单执行）
     public ExpenseEntry voidEntry(Employee employee, long id, String reason) {
         ExpenseEntry entry = requireOwn(id, employee);
-        entry.voidBy(employee, new Date(), trim(reason));
+        entry.getReimbursementOrder().voidEntry(employee, entry, new Date(), trim(reason));
         return entry;
     }
 
     public ExpenseEntry requireOwn(long id, Employee employee) {
         ExpenseEntry entry = entryDAO.findById(id);
-        if (entry == null || entry.getOwner() == null
-                || !Objects.equals(entry.getOwner().getId(), employee.getId())
-                || !EMPLOYEE_SOURCE.equals(entry.getOwner().getSource())) {
-            throw ApiRejection.notFound("ENTRY_NOT_FOUND", "消费主张不存在");
+        if (entry == null || entry.getReimbursementOrder() == null
+                || entry.getReimbursementOrder().getApplicant() == null
+                || !Objects.equals(entry.getReimbursementOrder().getApplicant().getId(), employee.getId())
+                || !EMPLOYEE_SOURCE.equals(entry.getReimbursementOrder().getApplicant().getSource())) {
+            throw ApiRejection.notFound("ENTRY_NOT_FOUND", "消费明细不存在");
         }
         return entry;
     }

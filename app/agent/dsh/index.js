@@ -227,6 +227,7 @@ function readTool() {
 /** 消费主张与票据的请求体：只保留服务端认识的字段，避免把 undefined 塞进去。 */
 function entryMaterial(args) {
   return {
+    filingId: args?.filingId,
     occurredAt: args?.occurredAt,
     amount: args?.amount,
     scene: args?.scene,
@@ -292,8 +293,8 @@ function actTool() {
         approvalId: { type: 'string' },
         arrangementId: { type: 'string' },
         matchId: { type: 'string' },
-        filingId: { type: 'string', description: '直报 / 备用金填报 id。' },
-        entryId: { type: 'string', description: '消费主张 id（编辑、作废、填报明细用）。' },
+        filingId: { type: 'string', description: '报销单（填报草稿）id；消费登记必填，登记即归属该单。' },
+        entryId: { type: 'string', description: '消费明细 id（编辑、作废、填报明细用）。' },
         invoiceId: { type: 'string', description: '票据 id（纠正重验用）。' },
         occurredAt: { type: 'string', description: '消费发生时间，ISO-8601。' },
         scene: { type: 'string', description: '消费场景。' },

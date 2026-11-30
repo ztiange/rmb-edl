@@ -121,9 +121,9 @@ public final class Facts {
             String companyName, String companyTaxpayerNo) {
     }
 
-    // 可被填报引用的消费主张；occupied 表示已被某张报销单征召
-    public record Entry(Long id, String occurredAt, String amount, String currency, String scene,
-            String expenseType, String paymentMethod, boolean occupied, Actions actions) {
+    // 单内消费明细；filingId 是所属报销单，used 表示已在本单成行
+    public record Entry(Long id, Long filingId, String occurredAt, String amount, String currency, String scene,
+            String expenseType, String paymentMethod, boolean used, Actions actions) {
     }
 
     public record EntryList(String asOf, List<Entry> items) {

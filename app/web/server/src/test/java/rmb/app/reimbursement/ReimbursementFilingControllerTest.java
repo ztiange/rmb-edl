@@ -127,7 +127,7 @@ class ReimbursementFilingControllerTest {
                 .andExpect(jsonPath("$.sourceApplicationId").doesNotExist());
 
         // 2. 草稿内登记消费、收票准入，整单保存明细
-        long entryId = createEntry(session, "800", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(session, filingId, "800", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(session, "F-INV-001", "800");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
@@ -162,7 +162,7 @@ class ReimbursementFilingControllerTest {
         String costCenter = "CC-FILE-2";
         MockHttpSession session = sessionOf(newClaimant("F1002", "李四", "6222-F1002", costCenter));
         long filingId = createFiling(session, "直报交通", costCenter);
-        long entryId = createEntry(session, "128", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(session, filingId, "128", "2026-11-20T10:00:00.000+00:00");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -206,7 +206,7 @@ class ReimbursementFilingControllerTest {
         String costCenter = "CC-FILE-3";
         MockHttpSession session = sessionOf(newClaimant("F1003", "王五", "6222-F1003", costCenter));
         long filingId = createFiling(session, "直报住宿", costCenter);
-        long entryId = createEntry(session, "600", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(session, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(session, "F-INV-003", "600");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
@@ -250,7 +250,7 @@ class ReimbursementFilingControllerTest {
         MockHttpSession owner = sessionOf(newClaimant("F1004", "甲", "6222-F1004", costCenter));
         MockHttpSession other = sessionOf(newClaimant("F1005", "乙", "6222-F1005", costCenter));
         long filingId = createFiling(owner, "本人直报", costCenter);
-        long entryId = createEntry(owner, "100", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(owner, filingId, "100", "2026-11-20T10:00:00.000+00:00");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(owner)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -273,7 +273,8 @@ class ReimbursementFilingControllerTest {
         mockMvc.perform(get(BASE).session(other)).andExpect(jsonPath("$.total").value(0));
 
         // 2. 乙不得把自己的消费塞进甲的填报；甲的消费仍归甲
-        long otherEntryId = createEntry(other, "50", "2026-11-20T10:00:00.000+00:00");
+        long otherFilingId = createFiling(other, "乙的直报", costCenter);
+        long otherEntryId = createEntry(other, otherFilingId, "50", "2026-11-20T10:00:00.000+00:00");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(owner)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -307,7 +308,7 @@ class ReimbursementFilingControllerTest {
         String costCenter = "CC-FILE-7";
         MockHttpSession session = sessionOf(newClaimant("F1008", "孙八", "6222-F1008", costCenter));
         long filingId = createFiling(session, "直报住宿", costCenter);
-        long entryId = createEntry(session, "500", "2026-11-20T10:00:00.000+00:00");
+        long entryId = createEntry(session, filingId, "500", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(session, "F-INV-ABA", "500");
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
@@ -343,13 +344,15 @@ class ReimbursementFilingControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("FILING_NOT_DRAFT"));
 
-        // 3. 另起新填报并提交 → 成立新的直报申请与新账户，不沿用原申请
+        // 3. 另起新填报并提交 → 成立新的直报申请与新账户，不沿用原申请；
+        //    原单消费随作废一并作废（REV-EXP-51），新单须重新登记消费，票据已释放可复用
         long secondFilingId = createFiling(session, "直报住宿（重填）", costCenter);
+        long secondEntryId = createEntry(session, secondFilingId, "500", "2026-11-20T10:00:00.000+00:00");
         mockMvc.perform(put(BASE + "/" + secondFilingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(saveBody("直报住宿（重填）", costCenter, entryId, invoiceId, "500")))
+                        .content(saveBody("直报住宿（重填）", costCenter, secondEntryId, invoiceId, "500")))
                 .andExpect(status().isOk());
         mockMvc.perform(post(BASE + "/" + secondFilingId + "/submit")
                         .session(session)
@@ -407,12 +410,14 @@ class ReimbursementFilingControllerTest {
         return idOf(created);
     }
 
-    private long createEntry(MockHttpSession session, String amount, String occurredAt) throws Exception {
+    private long createEntry(MockHttpSession session, long filingId, String amount, String occurredAt)
+            throws Exception {
         MvcResult created = mockMvc.perform(post(ENTRIES)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"occurredAt\":\"" + occurredAt + "\",\"amount\":" + amount
+                        .content("{\"filingId\":" + filingId + ",\"occurredAt\":\"" + occurredAt
+                                + "\",\"amount\":" + amount
                                 + ",\"scene\":\"差旅\",\"expenseType\":\"交通\",\"paymentMethod\":\"支付宝\"}"))
                 .andExpect(status().isOk())
                 .andReturn();

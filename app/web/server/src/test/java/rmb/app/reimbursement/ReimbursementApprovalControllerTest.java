@@ -287,7 +287,8 @@ class ReimbursementApprovalControllerTest {
                         .session(claimant)
                         .header(CSRF_HEADER, CSRF_VALUE)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":" + amount
+                        .content("{\"filingId\":" + filingId
+                                + ",\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":" + amount
                                 + ",\"scene\":\"差旅\",\"expenseType\":\"住宿\",\"paymentMethod\":\"支付宝\"}"))
                 .andExpect(status().isOk())
                 .andReturn();

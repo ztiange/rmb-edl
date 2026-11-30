@@ -146,9 +146,9 @@ package rmb.domain.authorder {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
 
             // 2. 登记消费与票据并批准 1500 元报销 → 认账后公司欠 500，形成补付安排
-            val entry := registerEntry(applicant, new BigDecimal('1500'))
-            val invoice := admitInvoice(applicant, '04430103', '0443', new BigDecimal('1500'))
             val rebOrder := reimbursementService.createOrder(applicant, application)
+            val entry := registerEntry(rebOrder, new BigDecimal('1500'))
+            val invoice := admitInvoice(applicant, '04430103', '0443', new BigDecimal('1500'))
             rebOrder.addLine(applicant, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
@@ -209,9 +209,9 @@ package rmb.domain.authorder {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
 
             // 2. 报销 600 元 → 认账后余额 400，本张报销结清、备用金仍未结清
-            val entry := registerEntry(applicant, new BigDecimal('600'))
-            val invoice := admitInvoice(applicant, '04430104', '0443', new BigDecimal('600'))
             val rebOrder := reimbursementService.createOrder(applicant, application)
+            val entry := registerEntry(rebOrder, new BigDecimal('600'))
+            val invoice := admitInvoice(applicant, '04430104', '0443', new BigDecimal('600'))
             rebOrder.addLine(applicant, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
@@ -253,9 +253,9 @@ package rmb.domain.authorder {
             val account := applicationService.registerDisbursement(application, new Date())
 
             // 2. 报销 1000 元 → 余额归零，报销单与备用金直接结清，无退款或补付安排
-            val entry := registerEntry(applicant, new BigDecimal('1000'))
-            val invoice := admitInvoice(applicant, '04430105', '0443', new BigDecimal('1000'))
             val rebOrder := reimbursementService.createOrder(applicant, application)
+            val entry := registerEntry(rebOrder, new BigDecimal('1000'))
+            val invoice := admitInvoice(applicant, '04430105', '0443', new BigDecimal('1000'))
             rebOrder.addLine(applicant, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
@@ -299,8 +299,8 @@ package rmb.domain.authorder {
             statementImportService.importRows('uc-01-03.csv', 'COMPANY-UC0103', '验收出纳', new Date(), newArrayList(row))
         }
 
-        private op registerEntry(owner : Employee, amount : BigDecimal) : rmb.domain.reimbursement.ExpenseEntry {
-            entryDAO.^create(applicantRef(owner), new Date(), money(amount), '差旅', '住宿', '支付宝')
+        private op registerEntry(rebOrder : rmb.domain.reimbursement.ReimbursementOrder, amount : BigDecimal) : rmb.domain.reimbursement.ExpenseEntry {
+            entryDAO.^create(rebOrder, new Date(), money(amount), '差旅', '住宿', '支付宝')
         }
 
         private op admitInvoice(owner : Employee, invoiceNo : String, invoiceCode : String,

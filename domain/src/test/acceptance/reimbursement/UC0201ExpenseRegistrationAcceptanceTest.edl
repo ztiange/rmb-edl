@@ -32,53 +32,58 @@ package rmb.domain.reimbursement {
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
 
-        // 员工登记本人消费主张，整体修改保持身份，未占用时作废留痕且不再可被征召（UC-02-01 主流程、V1、V2）。
-        test-op registersEditsAndVoidsExpenseClaim() : void {
-            // 1. 员工登记实际消费 → 主张进入个人消费账，不关联报销单、不产生账户交易
+        // 员工在报销单草稿内登记消费，整体修改保持身份，草稿内作废留痕并移除明细（UC-02-01 主流程、V1、V2）。
+        test-op registersEditsAndVoidsExpenseInOrder() : void {
+            // 1. 准备直报填报草稿，并在本单内登记消费 → 消费归属该单，不产生账户交易
             val employee := employeeDAO.^create('UC0201-MAIN', '消费登记人')
-            val entry := entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('128')), '差旅', '餐饮', '微信')
+            seedEmployee(employee, 'CC-UC0201', '6222-UC0201')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报差旅', 'CC-UC0201')
+            val entry := entryDAO.^create(rebOrder, new Date(), money(new BigDecimal('128')), '差旅', '餐饮', '微信')
             assertTrue(entry.isRegistered)
-            assertEquals(1, entryDAO.registeredOfOwner(employee.getId(), 'rmb.domain.organization.Employee').size)
+            assertEquals(1, entryDAO.registeredOf(rebOrder.getId()).size)
+            assertEquals(1, entryDAO.availableOf(rebOrder.getId()).size)
             assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
 
-            // 2. 整体替换消费事实 → 保持消费主张身份及可征召资格
+            // 2. 整体替换消费事实 → 保持消费身份，报销明细尚未成立
             entry.replaceDetail(new Date(), money(new BigDecimal('98')), '差旅', '交通', '支付宝')
             assertTrue(entry.isRegistered)
             assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('98')))
             assertEquals('交通', entry.expenseType)
             assertEquals('支付宝', entry.paymentMethod)
 
-            // 3. 未占用时确认作废 → 留痕且退出个人有效消费账
-            entry.invalidate(employee.name, new Date(), '登记有误')
+            // 3. 草稿内作废 → 留痕且退出本单有效消费
+            rebOrder.voidEntry(employee, entry, new Date(), '登记有误')
             assertTrue(entry.isVoided)
             assertNotNull(entry.voidedAt)
             assertEquals('登记有误', entry.voidReason)
-            assertTrue(entryDAO.registeredOfOwner(employee.getId(), 'rmb.domain.organization.Employee').isEmpty)
+            assertTrue(entryDAO.registeredOf(rebOrder.getId()).isEmpty)
         }
 
-        // 必填缺失及非正金额拒绝登记，已作废主张不可再修改（UC-02-01 V4、V1）。
+        // 必填缺失及非正金额拒绝登记；已作废消费不可再修改（UC-02-01 V4、V1）。
         test-op rejectsInvalidRegistrationAndEditAfterVoid() : void {
-            // 1. 准备一名已确认身份的员工
+            // 1. 准备员工与直报草稿
             val employee := employeeDAO.^create('UC0201-INVALID', '消费校验人')
+            seedEmployee(employee, 'CC-UC0201', '6222-UC0201')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报校验', 'CC-UC0201')
 
-            // 2. 尝试登记缺失场景的消费 → 应被拒绝，不产生主张
+            // 2. 缺失场景 → 拒绝，不产生消费
             try {
-                entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('100')), '', '交通', '现金')
+                entryDAO.^create(rebOrder, new Date(), money(new BigDecimal('100')), '', '交通', '现金')
                 fail('missing expense scene must block registration')
             } catch (e : Exception) {
             }
 
-            // 3. 尝试登记零金额消费 → 应被拒绝，个人消费账仍为空
+            // 3. 零金额 → 拒绝，本单仍无消费
             try {
-                entryDAO.^create(applicantRef(employee), new Date(), money(BigDecimal.ZERO), '差旅', '交通', '现金')
+                entryDAO.^create(rebOrder, new Date(), money(BigDecimal.ZERO), '差旅', '交通', '现金')
                 fail('non-positive expense amount must block registration')
             } catch (e : Exception) {
             }
-            assertTrue(entryDAO.registeredOfOwner(employee.getId(), 'rmb.domain.organization.Employee').isEmpty)
+            assertTrue(entryDAO.registeredOf(rebOrder.getId()).isEmpty)
 
-            // 4. 尝试修改已作废消费 → 应被拒绝，作废事实保留
-            val entry := entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('100')), '差旅', '交通', '现金')
-            entry.invalidate(employee.name, new Date(), '作废')
+            // 4. 作废后修改 → 拒绝，作废事实保留
+            val entry := entryDAO.^create(rebOrder, new Date(), money(new BigDecimal('100')), '差旅', '交通', '现金')
+            rebOrder.voidEntry(employee, entry, new Date(), '作废')
             try {
                 entry.replaceDetail(new Date(), money(new BigDecimal('120')), '差旅', '交通', '现金')
                 fail('voided expense must not be modified')
@@ -87,42 +92,49 @@ package rmb.domain.reimbursement {
             assertTrue(entry.isVoided)
         }
 
-        // 草稿征召占用期间拒绝修改和作废，删行释放后恢复编辑窗口（UC-02-01 V1/V2、UC-02-02 V1/V12）。
-        test-op blocksEditDuringDraftClaimAndReleasesWithLine() : void {
-            // 1. 准备直报填报草稿、有效消费及已准入票据（草稿阶段不成立申请、不开户）
-            val employee := employeeDAO.^create('UC0201-OCCUPIED', '被征召消费人')
+        // 消费被他单引用时不可跨单引用；作废消费时本单明细随同移除（UC-02-01 V2、UC-02-02 §7.1）。
+        test-op voidEntryRemovesLineAndKeepsSameOrderRule() : void {
+            // 1. 准备草稿、消费与已准入票据
+            val employee := employeeDAO.^create('UC0201-OCCUPIED', '被引用消费人')
             seedEmployee(employee, 'CC-UC0201', '6222-UC0201')
-            val entry := entryDAO.^create(applicantRef(employee), new Date(), money(new BigDecimal('100')), '差旅', '交通', '现金')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '直报差旅', 'CC-UC0201')
+            val entry := entryDAO.^create(rebOrder, new Date(), money(new BigDecimal('100')), '差旅', '交通', '现金')
             val invoice := invoiceDAO.^create(applicantRef(employee), '04430201', '0443', new Date(), new BigDecimal('100'), 'CNY', '示例公司', '91310000TEST')
             taxVerifyDAO.^create('04430201', true)
             admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
-            val rebOrder := reimbursementService.createDirectFiling(employee, '直报差旅', 'CC-UC0201')
 
-            // 2. 草稿勾选消费并征召票据 → 消费与票据立即排他占用
+            // 2. 本单成行并绑定票据 → 票据被占用，消费可被本单引用
             val line := rebOrder.addLine(employee, entry, newArrayList(invoice))
-            assertTrue(lineDAO.isEntryOccupied(entry.getId()))
+            assertTrue(lineDAO.hasLine(entry.getId()))
             assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
 
-            // 3. 尝试修改、作废被占用消费 → 均应被拒绝，原消费及有效状态不变
-            try {
-                entry.replaceDetail(new Date(), money(new BigDecimal('200')), '差旅', '交通', '现金')
-                fail('occupied expense must not be modified')
-            } catch (e : Exception) {
-            }
-            try {
-                entry.invalidate(employee.name, new Date(), '不应成功')
-                fail('occupied expense must not be voided')
-            } catch (e : Exception) {
-            }
-            assertTrue(entry.isRegistered)
-            assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('100')))
-
-            // 4. 删除草稿行 → 消费与票据占用释放，消费恢复可修改
-            rebOrder.removeLine(employee, line)
-            assertFalse(lineDAO.isEntryOccupied(entry.getId()))
+            // 3. 作废该消费 → 明细随同移除、票据绑定解除
+            rebOrder.voidEntry(employee, entry, new Date(), '登记有误')
+            assertFalse(lineDAO.hasLine(entry.getId()))
             assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
-            entry.replaceDetail(new Date(), money(new BigDecimal('120')), '差旅', '交通', '现金')
-            assertEquals(0, entry.amount.amount.compareTo(new BigDecimal('120')))
+            assertTrue(rebOrder.lines.isEmpty)
+            assertTrue(entry.isVoided)
+        }
+
+        // 跨单引用拒绝：他单消费不能进入本单明细（图外约束，REV-EXP-51）。
+        test-op rejectsCrossOrderEntry() : void {
+            // 1. 两张直报草稿，消费登记在 A 单
+            val employee := employeeDAO.^create('UC0201-CROSS', '跨单人')
+            seedEmployee(employee, 'CC-UC0201', '6222-UC0201')
+            val orderA := reimbursementService.createDirectFiling(employee, 'A 单', 'CC-UC0201')
+            val orderB := reimbursementService.createDirectFiling(employee, 'B 单', 'CC-UC0201')
+            val entryOfA := entryDAO.^create(orderA, new Date(), money(new BigDecimal('50')), '差旅', '交通', '现金')
+            val invoice := invoiceDAO.^create(applicantRef(employee), '04430202', '0443', new Date(), new BigDecimal('50'), 'CNY', '示例公司', '91310000TEST')
+            taxVerifyDAO.^create('04430202', true)
+            admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
+
+            // 2. B 单尝试引用 A 单的消费 → 拒绝，B 单无明细
+            try {
+                orderB.addLine(employee, entryOfA, newArrayList(invoice))
+                fail('cross-order expense must be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(orderB.lines.isEmpty)
         }
 
         private op seedEmployee(employee : Employee, costCenter : String, payeeAccount : String) : void {

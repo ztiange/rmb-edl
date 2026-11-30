@@ -77,10 +77,10 @@ public class Actions {
 
 
 
-    // 消费主张：被报销单征召后既不能改也不能作废（占用校验仍在领域里兜底）
-    public Facts.Actions forEntry(boolean occupied) {
-        if (occupied) {
-            return Facts.Actions.none("已被报销单征召，不能修改或作废");
+    // 消费明细：已在本单成行时先删行才能改；单据不可写由领域拒绝
+    public Facts.Actions forEntry(boolean used) {
+        if (used) {
+            return Facts.Actions.none("已在本单成行，删行后才能修改或作废");
         }
         return new Facts.Actions(List.of(
                 new Facts.Action("editEntry", "修改", false),

@@ -118,7 +118,6 @@ class AgentFilingApiTest {
         newEmployee("F2001", "李四", "approver");
         dutyDAO.assign(DutyCode.financeApproval, "F2001");
         seedCostCenters("F1001", "F2001");
-        long entryId = registerEntry("F1001", "800");
         long invoiceId = receiveInvoice("F1001", "DEV-INV-8001", "800");
         String token = token("F1001");
 
@@ -135,12 +134,27 @@ class AgentFilingApiTest {
                 .andReturn().getResponse().getContentAsString();
         long filingId = idOf(created);
 
-        // 3. 可引用的消费主张里能看到这一笔，且未被占用
+        // 3. 在本单内登记消费（REV-EXP-51：消费登记即归属该单）
+        String entryBody = mockMvc.perform(post("/api/agent/entries")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"filingId\":" + filingId
+                                + ",\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":800,"
+                                + "\"scene\":\"客户拜访\",\"expenseType\":\"招待费\","
+                                + "\"paymentMethod\":\"personalCard\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filingId").value(filingId))
+                .andExpect(jsonPath("$.amount").value("800"))
+                .andExpect(jsonPath("$.used").value(false))
+                .andReturn().getResponse().getContentAsString();
+        long entryId = idOf(entryBody);
+
+        // 4. 单内消费可查回，且尚未成行
         mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(entryId))
-                .andExpect(jsonPath("$.items[0].amount").value("800"))
-                .andExpect(jsonPath("$.items[0].occupied").value(false));
+                .andExpect(jsonPath("$.items[0].filingId").value(filingId))
+                .andExpect(jsonPath("$.items[0].used").value(false));
 
         // 4. 整单保存：引用该消费主张，报销金额缺省沿用消费金额
         mockMvc.perform(put("/api/agent/filings/" + filingId)
@@ -168,10 +182,10 @@ class AgentFilingApiTest {
                 .andExpect(jsonPath("$.filing.lines[0].invoices[0].id").value(invoiceId))
                 .andExpect(jsonPath("$.filing.actions.actions").isEmpty());
 
-        // 7. 提交后消费主张被占用，不能再次征召
+        // 7. 提交后消费已在单内成行
         mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].occupied").value(true));
+                .andExpect(jsonPath("$.items[0].used").value(true));
     }
 
     // 负向：明细为空的草稿不能提交，拒绝后仍是草稿。
@@ -228,16 +242,6 @@ class AgentFilingApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filing.status").value("abandoned"))
                 .andExpect(jsonPath("$.filing.actions.blockedReason").value("已作废，不可再操作"));
-    }
-
-    private long registerEntry(String employeeId, String amount) {
-        Employee employee = employeeDAO.findByEmployeeId(employeeId);
-        assertNotNull(employee);
-        Money money = new Money();
-        money.setAmount(new BigDecimal(amount));
-        money.setCurrency("CNY");
-        ExpenseEntry entry = entryService.register(employee, new Date(), money, "客户拜访", "招待费", "personalCard");
-        return entry.getId();
     }
 
     private long receiveInvoice(String employeeId, String invoiceNo, String amount) {
