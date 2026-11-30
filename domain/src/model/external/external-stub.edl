@@ -277,13 +277,20 @@ package rmb.domain.external {
         }
     }
 
-    // 税务验真桩：按发票号码查预置结论，未预置视为查验未通过（测试须先播种）。
+    // 税务验真桩：按发票号码查预置结论。
+    // 精确预置优先（允许把某个票号钉死为不通过，负向用例仍可复现）；
+    // 没有精确预置时退回通配行 '*'——联调与演示环境用它放宽为「未预置即通过」，
+    // 通配行由应用层按配置播种，领域本身不读配置。
     service StubTaxVerify implements TaxVerifyPort {
         inject taxVerifyDAO : TaxVerifyFixtureDAO
 
         op verify(invoiceCode : String, invoiceNo : String, issuedAt : Date, amount : BigDecimal) : Boolean {
             val fixture := taxVerifyDAO.findByInvoiceNo(invoiceNo)
-            fixture !== null && fixture.valid
+            if (fixture !== null) {
+                return fixture.valid
+            }
+            val wildcard := taxVerifyDAO.findByInvoiceNo('*')
+            wildcard !== null && wildcard.valid
         }
     }
 
