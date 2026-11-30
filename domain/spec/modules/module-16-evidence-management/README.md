@@ -15,7 +15,7 @@
 ## 关联入口
 
 - [准入规则](../module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md#7-业务规则)与[主体校验](../module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md#71-票据主体校验)由收票用例维护。
-- [报销征召与占用](../module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#71-征召与占用)规定票据使用、占用和释放的条件。
+- [报销选用与占用](../module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#71-单内明细与票据配对)规定票据使用、占用和释放的条件。
 - [核算与关账](../../README.md#52-主用例与支持用例)使用票据证据，证据闭环归属待判定。
 
 <a id="五待评审与待判定"></a>

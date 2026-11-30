@@ -68,7 +68,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 - **令牌三档**：`read` / `propose` / `confirm`，由员工在页面通道签发，服务端只存哈希，撤销即时生效。
 - **只读**：`/api/agent/{me, applications, applications/{id}, applications/options}`。
 - **任务驱动**：`/api/agent/work` 返回待办，每个对象带服务端算好的 `actions` 与 `blockedReason`（D4/D9 落地）。
-- **写侧**：备用金 `create / update / submit / revise / abandon`；审批 `approve / reject`；出纳 `declare`；资金执行 `matches/auto|manual|{id}/release`；直报 `createFiling|saveFiling|submitFiling|abandonFiling`；消费登记 `createEntry|editEntry|voidEntry`；收票 `receiveInvoice|recheckInvoice`；备用金填报 `createAdvanceFiling|saveAdvanceFiling|submitAdvanceFiling|abandonAdvanceFiling`；流水导入 `statements/preview|import|batches`。
+- **写侧**：备用金 `create / update / submit / revise / abandon`；审批 `approve / reject`；出纳 `declare`；资金执行 `matches/auto|manual|{id}/release`；直报 `createFiling|saveFiling|submitFiling|abandonFiling`；消费登记 `createEntry|editEntry|voidEntry`（登记须带 `filingId`，消费归属报销单）；收票 `receiveInvoice|recheckInvoice`；备用金填报 `createAdvanceFiling|saveAdvanceFiling|submitAdvanceFiling|abandonAdvanceFiling`；流水导入 `statements/preview|import|batches`。
 - **管理类不在通道内**：module-11 组织与职责、module-12 访问控制仍只在页面通道——助手令牌是员工令牌，管理员 scope 未定（§9-2）。
 - **直报填报**（UC-02-03）：`/api/agent/filings` 整单建/改/提交/作废，命令与页面通道共用 `DirectFilingCommands`；消费主张与票据只读（`/entries`、`/invoices`），登记与收票仍归各自用例。
 - **确认门**：提交、批准、驳回、声明、匹配、解除都过 `rmb.agent.channel.WriteGuard`；默认拒绝（`CONFIRM_CHANNEL_REQUIRED`），开发测试用 `rmb.agent.dev-direct-confirm=true` + `confirm` 能力放行（见 §9-1）。

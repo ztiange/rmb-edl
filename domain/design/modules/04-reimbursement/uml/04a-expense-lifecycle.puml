@@ -1,11 +1,12 @@
 @startuml
 !include style.puml
-title 04a · 消费主张生命周期
+title 04a · 消费明细生命周期
 state "有效" as Active
 state "已作废" as Abandoned
-[*] --> Active : 登记入个人消费账
-Active --> Active : 修改 [未被占用]\n/ 保留消费身份，整体替换登记内容
-Active --> Abandoned : 作废 [未被占用]\n/ 保留历史，不可再被征召
-Active --> Active : 尝试修改或作废 [已被占用]\n/ 拒绝，原内容与既有占用不变
+[*] --> Active : 在报销单草稿内登记\n（登记即归属该单）
+Active --> Active : 修改 [所属单据为本人草稿]\n/ 保留消费身份，整体替换登记内容
+Active --> Abandoned : 作废 [所属单据为本人草稿]\n/ 保留历史，其报销明细随同移除
+Active --> Abandoned : 所属单据作废\n/ 本单消费一并作废，明细随同终止
+Active --> Active : 尝试修改或作废 [所属单据已提交/已作废]\n/ 拒绝，原内容不变
 Abandoned --> Abandoned : 尝试修改或作废\n/ 拒绝，保持已作废
 @enduml

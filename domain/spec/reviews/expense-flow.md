@@ -29,7 +29,7 @@ UC-02-01 V1/V2 原写「征召后」不可修改或作废。UC-02-02 原区分�
 2026-11-14 经两轮讨论，由草稿可修改、提交时校验的方案改为草稿征召即排他占用，形成 UC2-T12 裁决。此处保留裁决历史，现行规则由下列正文维护。
 
 - 消费修改与作废条件归 [UC-02-01 §7](../modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md#7-业务规则)。
-- 占用的建立、保持、释放及提交校验归 [UC-02-02 §7.1](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#71-征召与占用)，流程、分支与示例引用该规则。
+- 占用的建立、保持、释放及提交校验归 [UC-02-02 §7.1](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#71-单内明细与票据配对)，流程、分支与示例引用该规则。
 - 并发处理仍待评审，见 [UC-02-01 §8](../modules/module-02-reimbursement/use-cases/UC-02-01-消费登记.md#8-异常todo)。
 
 后续收敛移除了消费登记中的报销生命周期复述，以及 UC-16-01 对报销用例的反向引用。术语表仅保留定义和裁决索引，模块说明维护消费关系。
@@ -182,7 +182,7 @@ UC-02-01 把消费登记写成「入账」，与 C5 冲突。UC-01-01 步骤 4.c
 
 **需求已调整 · G-05 / G-06 / G-08**
 
-问题见 [C7](../../doc/design-review.md#c7-材料准备前置化与报销操作流程脱节中)，处理依据为 [REV-EXP-44](../../doc/decisions/2026-11-21-reimbursement-material-preparation.md)。结果入口：[填报流程](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#51-步骤-2填报材料准备与征召)、[续办分支](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#64-材料准备与续办两模式适用)、[验收覆盖状态](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
+问题见 [C7](../../doc/design-review.md#c7-材料准备前置化与报销操作流程脱节中)，处理依据为 [REV-EXP-44](../../doc/decisions/2026-11-21-reimbursement-material-preparation.md)。结果入口：[填报流程](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#51-步骤-2填报材料准备与单内明细)、[续办分支](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#64-材料准备与续办两模式适用)、[验收覆盖状态](../modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
 
 ## 20 直报事由登记被误作独立前置
 

@@ -56,7 +56,7 @@
 | 段 | 主用例 | 业务含义 | 业务结果 |
 |---|---|---|---|
 | 计划（事前授权） | UC1 费用授权 | 费用申请（事由/归属）→ 备用金：审批→放款→欠款成立；直报：随报销提交成立 | [备用金申请](modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)成立员工欠款；直报无独立事前办理，见 [UC-02-03](modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md) |
-| 执行（确认与结算） | UC2 报销 | 填报（含消费登记、收票准入或已有材料选用）→ 提交 → 审批/财务审核 → 认账生效 → 多退少补收付；直报为整单填报一次提交 | 本张报销单结清；借款经济结清为条件性关联结果，见 [UC-02-02 §4](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#4-后置条件) |
+| 执行（确认与结算） | UC2 报销 | 填报（含单内消费登记、收票准入或已有票据选用）→ 提交 → 审批/财务审核 → 认账生效 → 多退少补收付；直报为整单填报一次提交 | 本张报销单结清；借款经济结清为条件性关联结果，见 [UC-02-02 §4](modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#4-后置条件) |
 | 关账（法定收尾） | UC3 核算与关账 | 科目映射 → 分录 → ERP → 凭证号回写 → 关账门禁 → 法律关闭 → 归档 | 法律关闭（凭证回写＋归档） |
 
 **边界说明（防止误读）**：
@@ -75,7 +75,7 @@
 | 支持用例 | 被谁依赖 | 依赖什么 |
 |---|---|---|
 | [资金执行](modules/module-13-fund-execution/README.md)（流水导入＋执行确认） | UC1 / UC2 / UC3 | UC1、UC2 以本模块「已匹配」确认各自登记的「已办理」；UC3 依赖匹配证据（证据闭环归属待判定） |
-| [收票与校验准入](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)（module-02 内支持用例） | UC2；UC3 的证据使用范围待确认 | 提供已准入票据及校验留痕，供报销征召 |
+| [收票与校验准入](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)（module-02 内支持用例） | UC2；UC3 的证据使用范围待确认 | 提供已准入票据及校验留痕，供报销选用 |
 | [流程引擎公共衔接](cross-cutting/workflow-integration.md)（横切约定） | 各业务流程 | 各流程提供责任人查询接口；[流程与责任人索引](cross-cutting/process-responsibilities.md)维护节点与职责入口 |
 | [访问控制](modules/module-12-access-control/README.md) | 全部 | 角色、授权配置、本地账号开通与凭证 |
 | 费控政策配置 | UC1 / UC2 | 额度规则、费用标准、审批矩阵 |

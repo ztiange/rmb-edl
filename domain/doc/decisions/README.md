@@ -89,6 +89,7 @@
 | [REV-EXP-48：流水导入的币种与解析失败口径](2026-11-23-statement-import-currency-and-parse-failure.md) | 保持仅人民币与整批拒绝；文件不带币种列、按 CNY 解析，模型拒绝非 CNY 行；解析失败按前置条件拒绝、不建批次；补充 CUR-20261114-01、关闭 REV-EXP-43 的 V2 待评审 |
 | [REV-EXP-49：外部预算与报销限额接口口径](2026-11-23-external-budget-and-limit-interface.md) | 报销限额来自外部费控系统、与预算桩同接口形态；预算桩消耗只登记事实不扣余额；本期不实现失败注入；限额数据口径与超标处置仍待确认 |
 | [REV-EXP-50：解除资金匹配默认由出纳角色持有](2026-11-23-release-match-default-role.md) | `fundexecution:releaseMatch` 默认授给「出纳」角色，角色分配仍归访问控制可调整；补充 REV-EXP-30 第 6 点 |
+| [REV-EXP-51：消费登记归属报销单](2026-11-30-expense-entry-belongs-to-order.md) | 取代 UC2-T1「先记后组单」；消费随登记归属报销单，报销明细保留并与消费同单，票据仍为企业凭证池 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 

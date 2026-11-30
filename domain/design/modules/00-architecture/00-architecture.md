@@ -41,7 +41,7 @@
 | 依赖方 | 被依赖方 | 依赖内容 | 依据 |
 | --- | --- | --- | --- |
 | 消费与报销 | 费用申请 | 引用申请资格与归属：备用金放款确认后方可关联报销草稿；直报申请至多关联一张报销单 | [REV-EXP-09](../../../doc/decisions/2026-11-14-advance-reference-eligibility.md)、[REV-EXP-26](../../../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md) |
-| 消费与报销 | 消费凭证 | 征召已准入消费凭证，未作废报销单的明细关联构成占用 | [UC-02-02](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[REV-EXP-29](../../../doc/decisions/2026-11-15-evidence-reception-review.md) |
+| 消费与报销 | 消费凭证 | 选用已准入消费凭证并绑定到报销明细；一张票据至多绑定一条明细 | [UC-02-02](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[REV-EXP-29](../../../doc/decisions/2026-11-15-evidence-reception-review.md) |
 | 费用申请 | 往来结算 | 开户与记账：放款确认后开户并登记发放交易，退款、企业补付同经账户服务 | [05 设计书 §3.1](../05-current-account/05-current-account.md)、[REV-EXP-21](../../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md) |
 | 消费与报销 | 往来结算 | 公司认账生效后登记认账交易，冲减往来余额 | [REV-EXP-36](../../../doc/decisions/2026-11-17-transaction-contexts.md) |
 | 费用申请、消费与报销 | 资金执行 | 收付交易同时引用一份资金安排与一份有效匹配；「已办理＋匹配仍有效」是登记门禁 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md)、[UC-13-02](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
