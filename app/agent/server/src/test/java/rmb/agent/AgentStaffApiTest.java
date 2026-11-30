@@ -1,0 +1,451 @@
+package rmb.agent;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import java.math.BigDecimal;
+import java.time.Duration;
+import java.util.Date;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.context.WebApplicationContext;
+
+import rmb.app.core.fund.FundMatchOrchestrator;
+import rmb.app.core.token.AgentTokenService;
+import rmb.domain.Money;
+import rmb.domain.accessctl.AccessCatalogService;
+import rmb.domain.accessctl.Account;
+import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.external.CostCenterFixtureDAO;
+import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
+import rmb.domain.external.BudgetFixtureDAO;
+import rmb.domain.external.QuotaRuleFixtureDAO;
+import rmb.domain.external.TaxVerifyFixtureDAO;
+import rmb.domain.organization.DutyAssignmentDAO;
+import rmb.domain.organization.DutyCode;
+import rmb.domain.organization.EmployeeService;
+import rmb.domain.authorder.AdvanceApplicationForm;
+import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.integration.ExpenseApplicationService;
+import rmb.domain.evidence.Invoice;
+import rmb.domain.fundexecution.BankStatement;
+import rmb.domain.fundexecution.BankStatementDAO;
+import rmb.domain.fundexecution.BankStatementImportService;
+import rmb.domain.fundexecution.BankStatementRow;
+import rmb.domain.fundexecution.FundArrangement;
+import rmb.domain.fundexecution.FundArrangementDAO;
+import rmb.domain.fundexecution.FundDirection;
+import rmb.domain.organization.Employee;
+import rmb.domain.organization.EmployeeDAO;
+import rmb.domain.reimbursement.integration.ExpenseEntryService;
+import rmb.domain.reimbursement.integration.InvoiceReceiptService;
+
+/**
+ * 员工侧办理链：消费登记、收票、备用金填报（UC-02-01 / UC-16-01 / UC-02-02）。
+ *
+ * 三条链在助手通道上都要「能登记 → 能看到 → 能引用」，且占用与门禁与页面通道一致。
+ */
+@SpringBootTest(classes = AgentApplication.class, properties = {
+        "db.url=jdbc:hsqldb:mem=rmb-agent-staff;DB_CLOSE_DELAY=-1",
+        "db.ddl=create",
+        "app.channel=agent",
+        "app.audit.file=target/agent-audit-staff.jsonl",
+        "app.dev.seed=false",
+        "rmb.agent.dev-direct-confirm=true"
+})
+@Transactional
+class AgentStaffApiTest {
+
+    private static final String BEARER = "Authorization";
+    private static final String COST_CENTER = "CC-STAFF-1";
+    private static final String TEMP_PASSWORD = "TempPass#123";
+    private static final String FINAL_PASSWORD = "FinalPass#123";
+
+    @Autowired
+    private WebApplicationContext webContext;
+
+    @Autowired
+    private AgentTokenService tokenService;
+
+    @Autowired
+    private AccountDAO accountDAO;
+
+    @Autowired
+    private EmployeeService employeeService;
+
+    @Autowired
+    private AccessCatalogService catalogService;
+
+    @Autowired
+    private DutyAssignmentDAO dutyDAO;
+
+    @Autowired
+    private CostCenterFixtureDAO costCenterDAO;
+
+    @Autowired
+    private EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO;
+
+    @Autowired
+    private TaxVerifyFixtureDAO taxVerifyDAO;
+
+    @Autowired
+    private ExpenseEntryService entryService;
+
+    @Autowired
+    private InvoiceReceiptService receiptService;
+
+    @Autowired
+    private ExpenseApplicationService applicationService;
+
+    @Autowired
+    private EmployeeDAO employeeDAO;
+
+    @Autowired
+    private QuotaRuleFixtureDAO quotaDAO;
+
+    @Autowired
+    private BudgetFixtureDAO budgetDAO;
+
+    @Autowired
+    private FundArrangementDAO arrangementDAO;
+
+    @Autowired
+    private FundMatchOrchestrator orchestrator;
+
+    @Autowired
+    private BankStatementImportService statementImportService;
+
+    @Autowired
+    private BankStatementDAO statementDAO;
+
+    private MockMvc mockMvc;
+
+    @BeforeEach
+    void setUp() {
+        mockMvc = MockMvcBuilders.webAppContextSetup(webContext).build();
+    }
+
+    // 消费登记：登记 → 出现在可引用清单 → 修改 → 作废后不可再引用。
+    @Test
+    void registersEditsAndVoidsExpenseEntry() throws Exception {
+        newEmployee("S1001", "张三", false);
+        seedCostCenters("S1001");
+        String token = token("S1001");
+
+        // 1. 登记一笔消费
+        String created = mockMvc.perform(post("/api/agent/entries")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":800,"
+                                + "\"scene\":\"客户拜访\",\"expenseType\":\"交通\",\"paymentMethod\":\"personalCard\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value("800"))
+                .andExpect(jsonPath("$.occupied").value(false))
+                .andExpect(jsonPath("$.actions.actions[0].action").value("editEntry"))
+                .andReturn().getResponse().getContentAsString();
+        long entryId = JsonIds.id(created);
+
+        // 2. 列表里能读到它
+        mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].id").value(entryId));
+
+        // 3. 修改金额
+        mockMvc.perform(put("/api/agent/entries/" + entryId)
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":900,"
+                                + "\"scene\":\"客户拜访\",\"expenseType\":\"交通\",\"paymentMethod\":\"personalCard\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.amount").value("900"));
+
+        // 4. 作废（确认动作）
+        mockMvc.perform(post("/api/agent/entries/" + entryId + "/void")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"记错了\"}"))
+                .andExpect(status().isOk());
+
+        // 5. 作废后不再出现在可引用清单
+        mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
+    // 收票：验真准入 → 可引用；购买方抬头不符会被拒并给出原因，纠正后可重验。
+    @Test
+    void receivesInvoiceAndReportsRejection() throws Exception {
+        newEmployee("S1001", "张三", false);
+        seedCostCenters("S1001");
+        String token = token("S1001");
+
+        // 1. 验真桩：票号 0001 通过
+        taxVerifyDAO.create("DEV-INV-0001", true);
+        mockMvc.perform(post("/api/agent/invoices")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invoiceBody("DEV-INV-0001", "800", "示例公司", "91310000TEST")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("admitted"))
+                .andExpect(jsonPath("$.occupied").value(false))
+                .andExpect(jsonPath("$.actions.blockedReason").value("已准入，票面定格"));
+
+        // 2. 抬头不符 → 被拒，并给出可读原因
+        taxVerifyDAO.create("DEV-INV-0002", true);
+        mockMvc.perform(post("/api/agent/invoices")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(invoiceBody("DEV-INV-0002", "500", "别家公司", "91310000OTHER")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("rejected"))
+                .andExpect(jsonPath("$.rejectionReason").isNotEmpty())
+                .andExpect(jsonPath("$.actions.actions[0].action").value("recheckInvoice"));
+    }
+
+    // 备用金填报：引用已放款申请 → 整单保存（消费 + 票据）→ 提交，占用随之生效。
+    @Test
+    void filesAdvanceReimbursementThroughAgent() throws Exception {
+        newEmployee("S1001", "张三", false);
+        newEmployee("S2001", "李四", true);
+        dutyDAO.assign(DutyCode.financeApproval, "S2001");
+        seedCostCenters("S1001", "S2001");
+        long applicationId = disbursedAdvance("S1001", "3500");
+        long entryId = registerEntry("S1001", "800");
+        long invoiceId = receiveInvoice("S1001", "DEV-INV-0101", "800");
+        String token = token("S1001");
+
+        // 1. 可关联申请里只有这笔已放款备用金
+        mockMvc.perform(get("/api/agent/advance-filings/options").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.applications[0].id").value(applicationId))
+                .andExpect(jsonPath("$.applications[0].purpose").value("备用金-差旅"));
+
+        // 2. 建草稿并整单保存
+        String created = mockMvc.perform(post("/api/agent/advance-filings")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"applicationId\":" + applicationId + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.status").value("draft"))
+                .andReturn().getResponse().getContentAsString();
+        long filingId = JsonIds.id(created);
+
+        mockMvc.perform(put("/api/agent/advance-filings/" + filingId)
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lines\":[{\"entryId\":" + entryId + ",\"invoiceIds\":[" + invoiceId + "]}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.lineCount").value(1))
+                .andExpect(jsonPath("$.filing.reimburseTotal").value("800"))
+                .andExpect(jsonPath("$.filing.purpose").value("备用金-差旅"));
+
+        // 3. 待办里出现备用金填报
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].objectType").value("advanceFiling"));
+
+        // 4. 提交 → 待审批；消费与票据被占用
+        mockMvc.perform(post("/api/agent/advance-filings/" + filingId + "/submit")
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.status").value("submitted"));
+
+        mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].occupied").value(true))
+                .andExpect(jsonPath("$.items[0].actions.blockedReason").value("已被报销单征召，不能修改或作废"));
+    }
+
+    // 流水导入：预览分类 → 整批导入 → 批次可查；抬头账号未登记直接拒绝。
+    @Test
+    void previewsAndImportsStatements() throws Exception {
+        newEmployee("S3001", "王五", false);
+        catalogService.bootstrapCashier("S3001");
+        String token = token("S3001");
+
+        // 1. 未登记账号 → 拒绝
+        mockMvc.perform(post("/api/agent/statements/preview")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountNo\":\"UNKNOWN\",\"rows\":[]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("UNREGISTERED_COMPANY_ACCOUNT"));
+
+        // 2. 已登记账号 → 预览一行可入库
+        String rows = "[{\"bankRef\":\"APP-001\",\"occurredAt\":\"2026-11-20T02:00:00.000+00:00\","
+                + "\"amount\":\"800\",\"fundDirection\":\"payment\",\"counterpartyAccount\":\"6222-S1001\","
+                + "\"counterpartyName\":\"张三\",\"rawContent\":\"APP-001|800\"}]";
+        mockMvc.perform(post("/api/agent/statements/preview")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountNo\":\"98990078801700003226\",\"rows\":" + rows + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.newCount").value(1))
+                .andExpect(jsonPath("$.errorCount").value(0));
+
+        // 3. 整批导入 → 批次入库
+        mockMvc.perform(post("/api/agent/statements/import")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"accountNo\":\"98990078801700003226\",\"fileName\":\"agent.csv\",\"rows\":"
+                                + rows + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("stored"))
+                .andExpect(jsonPath("$.newCount").value(1));
+
+        // 4. 批次可查
+        mockMvc.perform(get("/api/agent/statements/batches").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].fileName").value("agent.csv"))
+                .andExpect(jsonPath("$.items[0].statementCount").value(1));
+    }
+
+
+    // 公司登记事实：发票抬头与税号能单独查到，不必绕到填报 options 里。
+    @Test
+    void readsCompanyInvoiceTitleAndTaxpayerNo() throws Exception {
+        newEmployee("S1001", "张三", false);
+        String token = token("S1001");
+
+        mockMvc.perform(get("/api/agent/company").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.configured").value(true))
+                .andExpect(jsonPath("$.fullName").value("示例公司"))
+                .andExpect(jsonPath("$.taxpayerNo").value("91310000TEST"));
+    }
+
+    // 帮手方法 ---------------------------------------------------------------
+
+    private String invoiceBody(String no, String amount, String buyer, String taxpayer) {
+        return "{\"invoiceNo\":\"" + no + "\",\"invoiceCode\":\"0443\","
+                + "\"issuedAt\":\"2026-11-20T10:00:00.000+00:00\",\"faceAmount\":" + amount + ","
+                + "\"faceCurrency\":\"CNY\",\"buyerName\":\"" + buyer + "\","
+                + "\"buyerTaxpayerNo\":\"" + taxpayer + "\"}";
+    }
+
+    private long registerEntry(String employeeId, String amount) {
+        Employee employee = employeeDAO.findByEmployeeId(employeeId);
+        assertNotNull(employee);
+        Money money = new Money();
+        money.setAmount(new BigDecimal(amount));
+        money.setCurrency("CNY");
+        return entryService.register(employee, new Date(), money, "客户拜访", "交通", "personalCard").getId();
+    }
+
+    private long receiveInvoice(String employeeId, String invoiceNo, String amount) {
+        Employee employee = employeeDAO.findByEmployeeId(employeeId);
+        assertNotNull(employee);
+        taxVerifyDAO.create(invoiceNo, true);
+        Invoice invoice = receiptService.receiveAndCheck(employee, invoiceNo, "0443", new Date(),
+                new BigDecimal(amount), "CNY", "示例公司", "91310000TEST", new Date());
+        return invoice.getId();
+    }
+
+    // 一笔已放款的备用金申请：提交 → 批准生效 → 出纳声明 → 流水匹配（放款登记由编排完成）
+    private long disbursedAdvance(String employeeId, String amount) {
+        Employee employee = employeeDAO.findByEmployeeId(employeeId);
+        assertNotNull(employee);
+        Money money = new Money();
+        money.setAmount(new BigDecimal(amount));
+        money.setCurrency("CNY");
+        ExpenseApplication application = applicationService.createAdvanceApplication(
+                employee, employee, "备用金-差旅", COST_CENTER, money);
+        application.submit(employee, new Date());
+        AdvanceApplicationForm form = application.getCurrentProposal().getAdvanceForm();
+        form.approveAndActivate(new Date());
+
+        // 批准即形成付款安排：声明后以一笔同额流水匹配，登记放款
+        FundArrangement arrangement = arrangementOf(application.getId());
+        arrangement.declare("王五", new Date());
+        BankStatementRow row = new BankStatementRow();
+        row.setRowNo(2);
+        row.setBankRef("APP-ADV-" + application.getId());
+        row.setOccurredAt(new Date());
+        row.setAmount(money);
+        row.setFundDirection(FundDirection.payment);
+        row.setCounterpartyAccount(form.getReceivingAccount().getAccountNo());
+        row.setCounterpartyName("张三");
+        row.setRawContent("APP-ADV|" + amount);
+        row.setTransactionStatus(rmb.domain.fundexecution.BankStatementTransactionStatus.successful);
+        statementImportService.importRows("adv.xls", "98990078801700003226", "S3001", new Date(), List.of(row));
+        BankStatement statement = statementDAO.findByAccountAndBankRef("98990078801700003226",
+                "APP-ADV-" + application.getId());
+        orchestrator.confirm(arrangement, List.of(statement), "王五");
+        return application.getId();
+    }
+
+    private FundArrangement arrangementOf(long applicationId) {
+        for (FundArrangement arrangement : arrangementDAO.pendingArrangements()) {
+            if (arrangement.getSource() != null && arrangement.getSource().getId() != null
+                    && arrangement.getSource().getId() == applicationId) {
+                return arrangement;
+            }
+        }
+        throw new IllegalStateException("批准后应形成付款安排");
+    }
+
+    private String token(String accountId) {
+        return tokenService.issue(accountId, Set.of("read", "propose", "confirm"),
+                "agent-sess-" + accountId, Duration.ofMinutes(15)).rawToken();
+    }
+
+    private void newEmployee(String employeeId, String name, boolean approver) {
+        employeeService.createEmployee(employeeId, name, "6222-" + employeeId, name);
+        Account account = accountDAO.findByAccountId(employeeId);
+        assertNotNull(account);
+        account.resetToTemporaryPassword(TEMP_PASSWORD);
+        account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
+        if (approver) {
+            catalogService.bootstrapExpenseApprover(employeeId);
+        } else {
+            catalogService.bootstrapExpenseClaimant(employeeId);
+        }
+    }
+
+    private void seedCostCenters(String... employeeIds) {
+        costCenterDAO.create(COST_CENTER, "测试中心");
+        for (String employeeId : employeeIds) {
+            costCenterAssignmentDAO.grant(employeeId, COST_CENTER);
+            quotaDAO.create(employeeId, "CNY", money("10000"), 3, money("30000"));
+            budgetDAO.create(COST_CENTER, "CNY", money("100000"));
+        }
+    }
+
+    private Money money(String amount) {
+        Money money = new Money();
+        money.setAmount(new BigDecimal(amount));
+        money.setCurrency("CNY");
+        return money;
+    }
+
+    static final class JsonIds {
+        private JsonIds() {
+        }
+
+        static long id(String json) {
+            String key = "\"id\":";
+            int at = json.indexOf(key);
+            assertTrue(at >= 0, "响应里应有 id：" + json);
+            int start = at + key.length();
+            int end = start;
+            while (end < json.length() && Character.isDigit(json.charAt(end))) {
+                end++;
+            }
+            return Long.parseLong(json.substring(start, end));
+        }
+    }
+}

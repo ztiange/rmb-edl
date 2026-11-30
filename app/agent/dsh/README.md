@@ -1,0 +1,85 @@
+# 助手通道的 DSH 客户端
+
+助手通道的「界面」不是网页，而是一个 DSH 插件：员工在页面通道签发令牌，
+DSH 里的助手凭令牌访问助手服务端（默认 `http://127.0.0.1:8082`）。
+
+令牌三档能力：`read`（读）、`propose`（建草稿/改稿）、`confirm`（落锤，仅开发测试）。
+
+
+```
+app/agent/dsh/
+  index.js            # DSH host 插件：7 个工具 + 提示段
+  lib/api.mjs         # 令牌 HTTP 客户端
+  skills/rmb-agent/   # 领域模型 + API 说明（会被拼进系统提示）
+  smoke.mjs           # 不调模型的契约冒烟
+  cordis.patch.yml    # 插件清单
+```
+
+## 1. 先起两个进程
+
+```bash
+cd app && mvn -pl web/server,agent/server -am package
+
+# 双进程联调要点：两个进程必须连同一个数据库。
+# 开发默认的 HSQLDB 嵌入式文件库只能被一个进程打开，双进程请改用 HSQLDB server 模式或 MySQL，
+# 并用 --db.url / --db.driver 覆盖（见 app/core/src/main/resources/rmb-shared.properties 注释）。
+
+# 页面通道（先起，负责开发种子）
+java -jar web/server/target/rmb-web.jar
+
+# 助手通道（不播种，只读同一库）
+# 开发测试允许助手自己确认时加：RMB_AGENT_DEV_CONFIRM=true
+java -jar agent/server/target/rmb-agent.jar
+```
+
+## 2. 签发令牌
+
+页面 UI 不提供助手接入入口；令牌走页面通道的 HTTP 接口签发（需员工自己的会话）：
+
+```bash
+# 1. 登录，拿会话 cookie
+curl -c cookies -H 'Content-Type: application/json' \
+  -d '{"accountId":"E1001","password":"E1001dev1"}' http://127.0.0.1:8081/api/auth/login
+
+# 2. 签发令牌（默认 15 分钟）
+#    只读：{"scopes":["read"]}
+#    可建草稿：{"scopes":["read","propose"]}
+#    开发测试可直连确认：{"scopes":["read","propose","confirm"]} + 助手进程开 RMB_AGENT_DEV_CONFIRM=true
+curl -b cookies -H 'Content-Type: application/json' -H 'X-Requested-With: XMLHttpRequest' \
+  -d '{"scopes":["read","propose"],"agentSessionId":"dsh-1"}' http://127.0.0.1:8081/api/agent-tokens
+```
+
+明文令牌只在签发响应里出现一次；服务端只存哈希。撤销用 `DELETE /api/agent-tokens/{tokenId}`。
+
+## 3. 装进 DSH profile
+
+```bash
+export DSH_HOME="$PWD/.dsh-home"          # 或用你自己的 profile
+dsh <你的 profile> --from-default-profile headless --dump-config >/dev/null
+dsh plugin --profile <你的 profile> add link:"$PWD/app/agent/dsh"
+```
+
+运行助手会话时给出两个环境变量：
+
+```bash
+export RMB_AGENT_BASE=http://127.0.0.1:8082
+export RMB_AGENT_TOKEN=agt_...             # 页面通道签发的那张
+```
+
+## 4. 冒烟（不调模型）
+
+```bash
+RMB_AGENT_BASE=http://127.0.0.1:8082 RMB_AGENT_TOKEN=agt_... node smoke.mjs
+```
+
+断言：`me` 能自述身份、`options` 给出费用归属与额度、`applications` 分页不假装 `total`、
+单条金额是十进制字符串且带 `asOf`、`work` 每条待办带 `actions`。写侧不在冒烟里做（需要确认开关与能力档位）。
+
+## 5. 边界
+
+- **工具与端点解耦**：7 个工具（`me/applications/application/options/work/read/act`）覆盖全部端点，
+  新增用例优先扩 `rmb_read` / `rmb_act` 的对象与动作，而不是新增工具。
+- **确认不由助手完成**：落锤动作在正式环境返回 `CONFIRM_CHANNEL_REQUIRED`，要求员工到页面确认；
+  `RMB_AGENT_DEV_CONFIRM=true` 只用于本地联调与自动化验收。
+- **不越权**：服务端按令牌代表的账号做 RBAC 与数据范围判定；他人单据返回 `not_found`。
+- **可撤销**：令牌在页面通道撤销后，助手进程下一次调用即失效。

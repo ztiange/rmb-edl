@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>edu.fudan.lang.edl</groupId>
+  <artifactId>rmb-edl</artifactId>
+  <version>1.0.0-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <name>RMB EDL application build</name>
+
+  <!-- 应用侧多模块都在 app/ 下：core（共享接入）→ agent（助手 API）→ web（页面与装配）。
+       domain/ 不在反应堆内：它由 domain/build.sh 独立生成、测试并 install，作为库被依赖。 -->
+  <modules>
+    <module>app</module>
+  </modules>
+
+  <properties>
+    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+    <maven.compiler.release>21</maven.compiler.release>
+    <maven.compiler.parameters>true</maven.compiler.parameters>
+    <boot.version>4.0.9</boot.version>
+  </properties>
+
+  <dependencyManagement>
+    <dependencies>
+      <!-- 运行时 BOM 在前：Spring 7.0.10 / Hibernate 7.4.14 优先于 Boot BOM 默认版本。
+           注意：该 BOM 把 starter-web/starter/starter-security 锁在 2.7.18，
+           用到的 Boot starter 必须显式钉住 ${boot.version}（见架构文档 §7.3）。 -->
+      <dependency>
+        <groupId>edu.fudan.langlab</groupId>
+        <artifactId>langlabruntime-dependencies</artifactId>
+        <version>5.0.0</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>${boot.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
+</project>

@@ -8,8 +8,20 @@
 # 本地架构 scratch（pom/XML 已吸收进 app/，目录可安全删除）
 spike-boot/
 
+# 临时 agent 联调测试目录（不入库）
+spike-agent-demo/
+
 # Git worktrees
 .worktrees/
 
 # 本机固定 EDL 工具链（编译器副本，不入库；运行时模型与实现由 maven 依赖 jar 提供，见 domain/build.sh 注释）
 domain/tools/
+
+# 本地 agent skill 联调用的隔离 DSH_HOME（不入库）
+.dsh-home/
+
+# 本机 pnpm 存储（依赖缓存，不入库）
+.pnpm-store/
+
+# 根级运行日志与审计记录
+/logs/

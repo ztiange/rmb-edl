@@ -1,0 +1,5 @@
+# 助手通道的 DSH 客户端：只插入一行；服务地址与令牌由进程环境给出（不写进仓库）。
+- insert:
+    - id: rmb-agent
+      name: dsh-rmb-agent
+      config: {}

@@ -7,11 +7,19 @@ run.log
 # 开发库（HSQLDB 文件库，本地数据不入库）
 data/
 
-# 前端依赖与构建产物
-ui/node_modules/
-ui/dist/
+# HSQLDB 本地库文件（mem= 库名，各 server 本地运行产生）
+mem=*.log
+mem=*.properties
+mem=*.script
 
-# 前端构建产物拷入的静态资源（由 ui/dist 生成）
-src/main/resources/static/
+# 本地运行日志与审计记录
+logs/
+
+# 前端依赖与构建产物（web/ui 子工程）
+node_modules/
+web/ui/dist/
+
+# 前端构建产物拷入的静态资源（由 web/ui/dist 生成）
+web/server/src/main/resources/static/
 
 .DS_Store

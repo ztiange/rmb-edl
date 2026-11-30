@@ -3,7 +3,15 @@
 报销领域的产品工程。仓库布局：
 
 - `domain/`：EDL 领域工程——以用例确认需求，以 UML 领域模型形成设计，再用可执行的 EDL 沉淀模型并验证行为；包含基础金额值对象、账户实体、员工引用和访问控制（本地账号 + RBAC）模型
-- `app/`：应用层工程——Spring 应用层 + `app/ui/` React 前端子工程，唯一部署单元（单 jar 含静态资源）；已落地登录鉴权链路
+- `app/`：应用层工程，两个**平级入口**（各自独立进程）+ 共享接入层：
+  - `app/core/`：共享接入层——鉴权门禁、权限判定、错误契约、REST 审计、助手令牌存储；不承载业务控制器
+  - `app/web/`：页面入口
+    - `app/web/server/`：页面 REST 控制器 + SPA 静态资源（独立进程，默认 8081）
+    - `app/web/ui/`：React 前端子工程
+  - `app/agent/`：助手入口
+    - `app/agent/server/`：`/api/agent/**` 事实形状 API + Bearer 令牌门禁（独立进程，默认 8082）
+    - `app/agent/dsh/`：DSH 插件（助手通道的客户端，非 Maven 模块）
+  - `web` 与 `agent` 互不依赖，只共同依赖 `core`
 - `design/`：产品级工程架构（[应用工程架构](design/application-architecture.md)：app / ui / deploy 形态与纪律）
 
 AI 代理与开发者的工作约定见 [AGENTS.md](AGENTS.md)。
@@ -30,8 +38,11 @@ AI 代理与开发者的工作约定见 [AGENTS.md](AGENTS.md)。
 - `domain/edlconfig.json`：EDL 持久化配置
 - `domain/pom.xml`：生成 Java 代码的运行时依赖与编译配置
 - `domain/build.sh`：生成 EDL Java 源码并编译
-- `app/`：Spring 应用层——入口、登录鉴权（`AuthController`/`AuthInterceptor`/`RequiresPermission`）、装配配置（`app-context.xml`、`application*.properties`）
-- `app/ui/`：React 前端源码（Vite + antd），构建产物拷入 `app/src/main/resources/static/` 随 jar 发布
+- `app/core/`：两个通道共用的接入层——`PermissionGate`/`RequiresPermission`、错误契约、审计、助手令牌存储；`app-context.xml` 与共享配置也在这里
+- `app/web/server/`：页面通道——登录鉴权（`AuthController`/`AuthInterceptor`）、页面控制器、SPA 静态资源
+- `app/web/ui/`：React 前端源码（Vite + antd），构建产物拷入 `app/web/server/src/main/resources/static/` 随 jar 发布
+- `app/agent/server/`：助手通道——`/api/agent/**`、Bearer 令牌门禁、事实形状读模型
+- `app/agent/dsh/`：DSH 插件（助手通道的客户端）
 
 ## 构建
 
@@ -67,16 +78,36 @@ cd domain
 
 ## 运行应用
 
-构建应用层后启动（开发环境，端口 8081）：
+应用侧是多模块反应堆（`app/core` → `app/web/server` / `app/agent/server`），域库由 `domain/build.sh` 先安装到本地仓库。
+在仓库根目录构建：
 
 ```bash
-cd app && mvn package
-java -jar target/rmb-app.jar
+cd domain && ./build.sh
+cd .. && mvn package
 ```
+
+只构建 / 测试一个通道及其依赖：`mvn -pl app/web/server -am package` 或 `mvn -pl app/agent/server -am package`。
+
+两个通道是两个进程，必须连同一个数据库（令牌与业务事实都要跨进程可见）。开发默认的 HSQLDB 嵌入式文件库只能被一个进程打开，
+双进程联调请用 HSQLDB server 模式或 MySQL：
+
+```bash
+# 1. 起共享库（示例：HSQLDB server 模式）
+java -cp ~/.m2/repository/org/hsqldb/hsqldb/2.7.4/hsqldb-2.7.4.jar org.hsqldb.server.Server \
+  --database.0 file:/tmp/rmb-dev/db --dbname.0 rmb --port 9010
+
+# 2. 页面通道（先起，负责开发种子）
+cd app && java -jar web/server/target/rmb-web.jar --db.url='jdbc:hsqldb:hsql://localhost:9010/rmb'
+
+# 3. 助手通道（不播种，只读同一库）
+cd app && java -jar agent/server/target/rmb-agent.jar --db.url='jdbc:hsqldb:hsql://localhost:9010/rmb'
+```
+
+单进程开发仍可只用页面通道（端口 8081，`app/data/devdb`）。
 
 首次启动时开发种子会创建 `admin` 账号，随机初始密码只在控制台打印一次；登录后必须立即修改。开发库为 `app/data/devdb`（HSQLDB 文件库，不入版本库）。
 
-前端开发热更新：`cd app/ui && npm run dev`（5173，代理 `/api` 到 8081）。
+前端开发热更新：`cd app/web/ui && npm run dev`（5173，代理 `/api` 到 8081）。
 
 ## 访问控制模型
 

@@ -6,7 +6,7 @@
 
 rmb-edl 是报销领域的 EDL 工程：以用例确认需求，以 UML 领域模型形成设计，再用可执行的 EDL 沉淀模型并验证行为。
 
-仓库布局：`domain/` 为 EDL 领域工程（需求、设计、模型与测试），`app/` 为应用层工程（Spring 应用层 + `app/ui/` React 前端子工程，唯一部署单元），根级 `design/` 为产品级工程架构。本文领域工程路径均相对仓库根目录，带 `domain/` 前缀。
+仓库布局：`domain/` 为 EDL 领域工程（需求、设计、模型与测试），`app/` 为应用层工程（内含 `core/` 共享接入、`web/` 页面入口、`agent/` 助手入口，两个入口各自独立进程），根级 `design/` 为产品级工程架构。本文领域工程路径均相对仓库根目录，带 `domain/` 前缀。
 
 前版设计与需求位于兄弟工程 `~/Projects/rmb`（`.ddd` 模型 + `spec/`）。移植到本工程须过业务审查，不得直接搬运。
 
@@ -41,7 +41,7 @@ rmb-edl 是报销领域的 EDL 工程：以用例确认需求，以 UML 领域�
 | `domain/src/model/` | EDL 可执行模型 | 承接 UML 领域模型并满足用例需求；包与依赖清晰；可编译可执行 |
 | `domain/src/test/model/` | EDL 模型单元测试；文件为 `*.edl` | 验证模型内部行为与约束；每个测试挂接 spec 锚点 |
 | `domain/src/test/acceptance/` | 针对用例的验收测试；文件按用例编号组织 | 验证主流程及已确认变体的可观察结果；不得以内部单元测试替代。建立首批验收测试时同步接入 `build.sh` |
-| `app/` | 应用层工程：Spring 应用层 + `app/ui/` React 前端子工程，唯一部署单元 | 交互遵循用例需求；分层、API 与构建约定见 [application-architecture.md](design/application-architecture.md) |
+| `app/` | 应用层工程：`core/` 共享接入、`web/` 页面入口、`agent/` 助手入口；两个入口平级、各自独立进程，互不依赖 | 交互遵循用例需求；分层、API 与构建约定见 [application-architecture.md](design/application-architecture.md) |
 | `design/`（根级） | 产品级工程架构（app / ui / deploy），见 [application-architecture.md](design/application-architecture.md) | 不重复领域设计；模块依赖以 domain/design 的 00-architecture 为权威 |
 
 ## 三条核心工作原则
@@ -110,5 +110,5 @@ UML 领域模型表达业务概念与协作设计，EDL 表达可执行模型。
 - 依赖：JDK 21、Maven 3.9+、EDL 编译器 jar（`edl-compiler.jar`）；
 - 构建：在 `domain/` 目录运行 `./build.sh`（生成 EDL Java 源码 → 编译 → 跑已接入构建的测试），编译器查找顺序见根目录 `README.md`；
 - 生成代码位于 `domain/target/edl-gen/` 与 `domain/target/test-edl-gen/`（已 gitignore）；
-- 应用层构建：先 `cd app/ui && npm run build` 并把 `dist/` 拷入 `app/src/main/resources/static/`，再 `cd app && mvn package`；开发运行 `cd app && java -jar target/rmb-app.jar`（端口 8081；开发库路径 `data/devdb` 相对工作目录，必须在 `app/` 下启动才会落到 `app/data/`）；
+- 应用层构建：先 `cd app/web/ui && npm run build` 并把 `dist/` 拷入 `app/web/server/src/main/resources/static/`，再在仓库根目录 `mvn package`（反应堆：`app/core` → `app/web/server` / `app/agent/server`；域库须先由 `domain/build.sh` 安装）；开发运行 `cd app && java -jar web/server/target/rmb-web.jar`（页面通道 8081）与 `java -jar agent/server/target/rmb-agent.jar`（助手通道 8082，需与页面通道连同一数据库；双进程联调见 README）；
 - 修改模型或测试后重新运行 `domain/build.sh`；涉及验收测试时，还须运行其接入后的统一验证命令并确认该用例的主流程与已确认变体全部通过。

@@ -1,0 +1,175 @@
+package rmb.agent.channel;
+
+import java.util.List;
+
+// 助手读侧的事实形状：只给判断要用的事实码与数值，不带页面文案、分页总数与页面组件状态。
+// 金额一律十进制字符串 + 币种（避免浮点与科学计数法），时间一律 ISO-8601 UTC。
+public final class Facts {
+
+    private Facts() {
+    }
+
+    public record Me(String accountId, String employeeId, String employeeName, List<String> scopes,
+            String agentSessionId, String tokenExpiresAt, String asOf) {
+    }
+
+    // 可办动作：由服务端按「状态机 ∧ 权限 ∧ 职责」算出，助手不自行推导（D4/D9）。
+    // requiresConfirmation 的动作属于「替员工落锤」，正式环境须由员工在页面确认。
+    public record Action(String action, String label, boolean requiresConfirmation) {
+    }
+
+    // 当前可办动作；没有可办动作时 blockedReason 说明卡在哪一步，而不是留空让助手猜。
+    public record Actions(List<Action> actions, String blockedReason) {
+
+        public static Actions none(String blockedReason) {
+            return new Actions(List.of(), blockedReason);
+        }
+    }
+
+    public record CostCenter(String code, String name) {
+    }
+
+    public record Application(Long id, String purpose, String costCenter, String costCenterName,
+            String amount, String currency, String status,
+            String receivingAccountNo, String receivingAccountName,
+            String draftedAt, String submittedAt, String effectiveAt,
+            Long approvalId, String approvalOutcome, Actions actions) {
+    }
+
+    public record ApplicationList(String asOf, int page, int size, boolean hasMore,
+            List<Application> items) {
+    }
+
+    public record ApplicationDetail(String asOf, Application application) {
+    }
+
+    public record Options(String asOf, String employeeId, String employeeName,
+            String receivingAccountNo, String receivingAccountName, List<CostCenter> costCenters,
+            String singleLimit, Integer outstandingCountLimit, String outstandingAmountLimit) {
+    }
+
+    // 审批待办：金额与事由取流程启动时的快照（wf §1），不回查单据当前值。
+    public record Approval(Long id, String applicantId, String applicantName, String purpose,
+            String costCenter, String costCenterName, String amount, String currency, Integer roundNo,
+            String dutyCode, String submittedAt, String outcome, Actions actions) {
+    }
+
+    public record ApprovalDetail(String asOf, Approval approval) {
+    }
+
+    public record ApprovalList(String asOf, List<Approval> items) {
+    }
+
+    // 资金安排：声明与匹配都只登记事实，不判定到账。
+    public record Arrangement(Long id, Long sourceId, String sourceType, String sourceDescription,
+            String fundDirection, String counterpartyAccount, String amount, String currency,
+            String matchingDate, String status, String declaredBy, String declaredAt, Actions actions) {
+    }
+
+    public record ArrangementDetail(String asOf, Arrangement arrangement) {
+    }
+
+    public record ArrangementList(String asOf, List<Arrangement> items) {
+    }
+
+    public record Statement(Long id, String bankRef, String counterpartyAccount, String counterpartyName,
+            String amount, String currency, String fundDirection, String occurredAt) {
+    }
+
+    public record StatementList(String asOf, List<Statement> items) {
+    }
+
+    public record Match(Long id, Long arrangementId, String netAmount, String currency,
+            List<Statement> statements, String matchedBy, String matchedAt, Actions actions) {
+    }
+
+    public record MatchList(String asOf, List<Match> items) {
+    }
+
+    // 统一待办：任务驱动的入口——助手先看有哪些事要办，再看每件事能办什么。
+    public record WorkItem(String objectType, Long objectId, String title, String status,
+            String amount, String currency, Actions actions) {
+    }
+
+    public record Work(String asOf, List<WorkItem> items) {
+    }
+    // ---- 直报填报（UC-02-03）----
+    public record InvoiceRef(Long id, String invoiceNo, String invoiceCode) {
+    }
+
+    public record FilingLine(Long id, Long entryId, String occurredAt, String amount, String currency,
+            String scene, String expenseType, String paymentMethod, String reimburseAmount,
+            List<InvoiceRef> invoices) {
+    }
+
+    // 直报填报事实：一次填报同时承载事由、归属、消费明细与票据；提交后申请、开户与报销单同成败。
+    public record Filing(Long id, String purpose, String costCenter, String costCenterName, String status,
+            Integer roundNo, String currency, String receivingAccountNo, String receivingAccountName,
+            String reimburseTotal, Integer lineCount, String submittedAt, String effectiveAt,
+            String rejectedAt, String rejectReason, String abandonedAt, String abandonReason,
+            List<FilingLine> lines, Actions actions) {
+    }
+
+    public record FilingList(String asOf, int page, int size, boolean hasMore, List<Filing> items) {
+    }
+
+    public record FilingDetail(String asOf, Filing filing) {
+    }
+
+    public record FilingOptions(String asOf, String employeeId, String employeeName,
+            String receivingAccountNo, String receivingAccountName, List<CostCenter> costCenters,
+            String companyName, String companyTaxpayerNo) {
+    }
+
+    // 可被填报引用的消费主张；occupied 表示已被某张报销单征召
+    public record Entry(Long id, String occurredAt, String amount, String currency, String scene,
+            String expenseType, String paymentMethod, boolean occupied, Actions actions) {
+    }
+
+    public record EntryList(String asOf, List<Entry> items) {
+    }
+
+    // 可被填报引用的票据；status 为 admitted / rejected / received
+    public record Invoice(Long id, String invoiceNo, String invoiceCode, String issuedAt, String faceAmount,
+            String faceCurrency, String status, boolean occupied, String rejectionReason, Actions actions) {
+    }
+
+    public record InvoiceList(String asOf, List<Invoice> items) {
+    }
+
+    // ---- 备用金填报（UC-02-02）----
+    // 可关联的备用金申请：已放款且未经济结清，余额供分次报销判断
+    public record AdvanceFilingOption(Long id, String purpose, String costCenter, String costCenterName,
+            String amount, String currency, String receivingAccountNo, String receivingAccountName,
+            String balance) {
+    }
+
+    public record AdvanceFilingOptions(String asOf, String employeeId, String employeeName, String companyName,
+            String companyTaxpayerNo, List<AdvanceFilingOption> applications) {
+    }
+
+    public record AdvanceFilingList(String asOf, int page, int size, boolean hasMore, List<Filing> items) {
+    }
+
+    // ---- 银行流水导入（UC-13-01）----
+    public record StatementRow(Integer rowNo, String bankRef, String occurredAt, String amount, String currency,
+            String fundDirection, String kind, String reason) {
+    }
+
+    public record StatementPreview(String asOf, String accountNo, int total, int newCount, int duplicateCount,
+            int errorCount, List<StatementRow> items) {
+    }
+
+    public record StatementBatch(Long id, String fileName, String accountNo, String importedBy, String importedAt,
+            String result, int newCount, int duplicateCount, int errorCount, String errorMessage,
+            int statementCount) {
+    }
+
+    public record StatementBatchList(String asOf, List<StatementBatch> items) {
+    }
+
+    // ---- 公司登记（UC-16-01 §3）----
+    // 员工开票前要填的抬头与税号：不是个人数据，登录且持只读令牌即可查。
+    public record Company(String asOf, boolean configured, String fullName, String taxpayerNo) {
+    }
+}
