@@ -2,6 +2,7 @@ package rmb.domain.authorder {
 
     import java.math.BigDecimal
     import java.util.Date
+    import edu.fudan.langlab.domain.task.TSKTaskStatus
     import edu.fudan.langlab.domain.task.TSKUserOwner
     import edu.fudan.langlab.domain.workflow.ProcessManager
     import rmb.domain.Money
@@ -30,6 +31,7 @@ package rmb.domain.authorder {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
         inject dutyDAO : DutyAssignmentDAO
+        inject advanceTaskOps : AdvanceApplicationTaskOps
         inject approvalService : ExpenseApplicationApprovalService
         inject processManager : ProcessManager
         inject accountDAO : ExpenseCurrentAccountDAO
@@ -159,12 +161,21 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '原始事由', 'CC-UC0101R', money(new BigDecimal('1000')))
+            // 草稿待办：建档即成立
+            assertEquals(1, advanceTaskOps.draftTasksOf(application).size)
+            assertEquals(TSKTaskStatus.processing, advanceTaskOps.draftTasksOf(application).head.getTask().status)
             application.submit(applicant, new Date())
+            // 提交即销办草稿待办
+            assertEquals(TSKTaskStatus.finished, advanceTaskOps.draftTasksOf(application).head.getTask().status)
             val firstProposal := application.currentProposal
             val firstForm := firstProposal.advanceForm
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
             val firstApproval := approvalService.approvalOf(firstForm)
             firstApproval.pendingApproval_reject('请补充公务事由')
+            // 驳回即成立修改待办，归属申请人
+            val revisionTasks := advanceTaskOps.revisionTasksOf(application)
+            assertEquals(1, revisionTasks.size)
+            assertEquals(TSKTaskStatus.processing, revisionTasks.head.getTask().status)
             assertTrue(firstForm.isRejected)
             assertTrue(firstApproval.isFinished)
             assertEquals('REJECTED', firstApproval.outcome)
@@ -174,6 +185,8 @@ package rmb.domain.authorder {
             // 2. 申请人以新内容修订并重提 → 新方案、新形式与新占用，旧事实不被覆盖
             application.currentProposal.advanceForm.revise(applicant, '补充事由后重提', 'CC-UC0101R', money(new BigDecimal('800')))
             application.submit(applicant, new Date())
+            // 重提即销办修改待办
+            assertEquals(TSKTaskStatus.finished, advanceTaskOps.revisionTasksOf(application).head.getTask().status)
             assertEquals(2, application.currentProposal.sequenceNo)
             assertFalse(application.currentProposal.getId() == firstProposal.getId())
             assertFalse(application.currentProposal.advanceForm.getId() == firstForm.getId())
@@ -398,9 +411,18 @@ package rmb.domain.authorder {
             assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('5000')), 3, money(new BigDecimal('20000')))
             budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
+            ensureCashier()
         }
 
         // 待办归属的登录标识：从流程实例当前令牌取得唯一责任人（TSKUserOwner → 员工平台身份）。
+        // 待办理/待匹配待办归属「出纳」职责（task-driven）：形成资金安排前必须有出纳（WF-R3 同口径）。
+        private op ensureCashier() : void {
+            if (employeeDAO.findByEmployeeId('E-CASHIER') === null) {
+                employeeDAO.^create('E-CASHIER', '出纳')
+            }
+            dutyDAO.assign(DutyCode.cashier, 'E-CASHIER')
+        }
+
         private op ownerUserId(approval : ExpenseApplicationApproval) : String {
             val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKUserOwner
             val user := owner.user as EmployeeUser

@@ -92,6 +92,7 @@
 | [REV-EXP-51：消费登记归属报销单](2026-11-30-expense-entry-belongs-to-order.md) | 取代 UC2-T1「先记后组单」；消费随登记归属报销单，报销明细保留并与消费同单，票据仍为企业凭证池 |
 | [REV-EXP-52：消费凭证先选入报销单再配对](2026-11-30-reimbursement-evidence-selection.md) | 凭证选入即由本单独占，解除配对仍留本单，移出或整单作废才释放；提交要求已选凭证全部、恰好配对；部分替代 REV-EXP-51 的独占建立时点与行级关系 |
 | [OPS-DEVDB-01：开发库按新凭证关系重建](2026-11-30-devdb-evidence-schema-reset.md) | 仅授权清理并重建默认开发库；不迁移旧 `LINEINVOICE`，不改变生产或其他环境的迁移要求 |
+| [REV-EXP-53：任务驱动待办统一建模为 task-entity](2026-12-01-task-driven-task-entity.md) | 四类待办统一落 `TSKTask`；出纳侧按「出纳」职责归属、未指定即失败；取代评审 14 的移除与 plan「待办只是投影」的说法 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 

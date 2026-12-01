@@ -67,7 +67,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 
 - **令牌三档**：`read` / `propose` / `confirm`，由员工在页面通道签发，服务端只存哈希，撤销即时生效。
 - **只读**：`/api/agent/{me, applications, applications/{id}, applications/options}`。
-- **任务驱动**：`/api/agent/work` 返回待办，每个对象带服务端算好的 `actions` 与 `blockedReason`（D4/D9 落地）。
+- **任务驱动**：`/api/agent/work` 返回待办，每个对象带服务端算好的 `actions` 与 `blockedReason`（D4/D9 落地）；待办来自任务表 `TSKTask`（[REV-EXP-53](../../domain/doc/decisions/2026-12-01-task-driven-task-entity.md)）。
 - **写侧**：备用金 `create / update / submit / revise / abandon`；审批 `approve / reject`；出纳 `declare`；资金执行 `matches/auto|manual|{id}/release`；直报 `createFiling|saveFiling|submitFiling|abandonFiling`；消费登记 `createEntry|editEntry|voidEntry`（登记须带 `filingId`，消费归属报销单）；收票 `receiveInvoice|recheckInvoice`；备用金填报 `createAdvanceFiling|saveAdvanceFiling|submitAdvanceFiling|abandonAdvanceFiling`；流水导入 `statements/preview|import|batches`。
 - **管理类不在通道内**：module-11 组织与职责、module-12 访问控制仍只在页面通道——助手令牌是员工令牌，管理员 scope 未定（§9-2）。
 - **直报填报**（UC-02-03）：`/api/agent/filings` 整单建/改/提交/作废，命令与页面通道共用 `DirectFilingCommands`；消费主张与票据只读（`/entries`、`/invoices`），登记与收票仍归各自用例。
@@ -84,7 +84,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 |---|---|---|
 | 角色可见事实矩阵 | 行作用域藏在查询谓词里、字段可见性藏在投影里，spec 无声明 | 新立 cross-cutting 文档，作为读侧与投影的唯一输入 |
 | 令牌即身份 | UC-12-03 只覆盖账号密码登录，RBAC 只有 `(resource, action)`，无 on-behalf-of 维 | 新立用例：双凭证、scope 最小化、确认不在令牌、审计三元组 |
-| 统一待办投影 | 已由 `/api/agent/work` 落地为**应用层投影**（不新增模型概念）；页面通道仍是三段列表 | spec 侧补一句「待办是投影、不是概念」，免得后来者把它建模 |
+| 统一待办投影 | 四类待办已按 [REV-EXP-53](../../domain/doc/decisions/2026-12-01-task-driven-task-entity.md) 建模为 `task-entity`（`TSKTask`），`/api/agent/work` 与页面工作台同读任务表 | 已处理：spec 侧由 [流程引擎公共衔接](../../domain/spec/cross-cutting/workflow-integration.md) §1 声明「待办以任务表为准」 |
 | `available_actions` 权威 | 助手侧已收在 `rmb.agent.channel.Actions`；页面侧仍由各 Controller 局部拼 `TaskAction` | 两份口径迟早分叉：要么把 `rmb.agent.channel.Actions` 升为唯一权威并让页面复用，要么写清两者差异 |
 | 接入页缺失 | 助手端报错文案指向"助手接入"页，页面并不存在 | 随 §7 第 1 步补上，或改文案 |
 

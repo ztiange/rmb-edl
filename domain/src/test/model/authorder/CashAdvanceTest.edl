@@ -611,6 +611,7 @@ package rmb.domain.authorder {
             budgetDAO.^create(costCenter, 'CNY', money(budgetAvailable))
             // 提交即进入审批：备用金提交要求「财务审批」职责已指定（UC-11-05 V4）
             ensureFinanceApprover()
+            ensureCashier()
         }
 
         private op ensureFinanceApprover() : Employee {
@@ -621,6 +622,14 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.financeApproval, 'E-APPROVER')
             approver
         }
+        // 待办理/待匹配待办归属「出纳」职责（task-driven）：形成资金安排前必须有出纳（WF-R3 同口径）。
+        private op ensureCashier() : void {
+            if (employeeDAO.findByEmployeeId('E-CASHIER') === null) {
+                employeeDAO.^create('E-CASHIER', '出纳')
+            }
+            dutyDAO.assign(DutyCode.cashier, 'E-CASHIER')
+        }
+
 
         private op money(amount : BigDecimal) : Money {
             val result := new Money

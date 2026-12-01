@@ -134,6 +134,7 @@ class ReimbursementApprovalControllerTest {
         MockHttpSession approver = sessionOf(newApprover("R4002", "审批人"));
         MockHttpSession cashier = sessionOf(newCashier("R4003", "出纳"));
         dutyDAO.assign(DutyCode.financeApproval, "R4002");
+        dutyDAO.assign(DutyCode.cashier, "R4002");
 
         // 2. 整单填报并提交 → 报销单待审批，产生待办
         long filingId = createAndSubmitFiling(claimant, "800");
@@ -210,6 +211,7 @@ class ReimbursementApprovalControllerTest {
         MockHttpSession claimant = sessionOf(newClaimant("R4011", "填报人", "6222-R4011"));
         MockHttpSession approver = sessionOf(newApprover("R4012", "审批人"));
         dutyDAO.assign(DutyCode.financeApproval, "R4012");
+        dutyDAO.assign(DutyCode.cashier, "R4012");
         long filingId = createAndSubmitFiling(claimant, "500");
         ReimbursementOrder order = orderDAO.findById(filingId);
         long approvalId = approvalIdOf(approver);
@@ -243,11 +245,13 @@ class ReimbursementApprovalControllerTest {
         MockHttpSession original = sessionOf(newApprover("R4022", "原审批人"));
         MockHttpSession successor = sessionOf(newApprover("R4023", "继任审批人"));
         dutyDAO.assign(DutyCode.financeApproval, "R4022");
+        dutyDAO.assign(DutyCode.cashier, "R4022");
         createAndSubmitFiling(claimant, "600");
         long approvalId = approvalIdOf(original);
 
         // 2. 改派职责给继任者：只影响之后的解析，不移动已在办任务
         dutyDAO.assign(DutyCode.financeApproval, "R4023");
+        dutyDAO.assign(DutyCode.cashier, "R4023");
 
         // 3. 继任者名下无此在办任务，办理按不存在处理；动作由任务类型声明
         mockMvc.perform(get(APPROVAL_BASE).session(successor)).andExpect(jsonPath("$.total").value(0));

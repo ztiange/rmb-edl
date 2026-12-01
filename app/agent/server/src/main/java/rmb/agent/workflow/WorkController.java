@@ -63,6 +63,9 @@ public class WorkController {
     private IObjectFactory objectFactory;
 
     @Autowired
+    private rmb.app.core.workflow.DomainTaskQuery domainTasks;
+
+    @Autowired
     private Subjects subjects;
 
     @Autowired
@@ -101,13 +104,7 @@ public class WorkController {
         if (!allowed(accountId, Permissions.AUTHORDER, Permissions.APPLY_ADVANCE)) {
             return items;
         }
-        ExpenseApplicationCriteria criteria = objectFactory.createQueryCriteria(ExpenseApplicationCriteria.class);
-        criteria.setApplicantId(employee.getId());
-        criteria.setCategory(ExpenseApplicationCategory.advance);
-        criteria.addDESC("id");
-        criteria.setStart(0);
-        criteria.setLimit(WORK_LIMIT);
-        for (ExpenseApplication application : criteria.list()) {
+        for (ExpenseApplication application : domainTasks.myAdvanceApplications()) {
             Facts.Application fact = applicationFacts.of(application);
             Facts.Actions available = actions.forApplication(application);
             if (available.actions().isEmpty()) {
@@ -126,13 +123,10 @@ public class WorkController {
         if (!allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT)) {
             return items;
         }
-        DirectFilingCriteria criteria = objectFactory.createQueryCriteria(DirectFilingCriteria.class);
-        criteria.setApplicantId(employee.getId());
-        criteria.setDirectFiling(true);
-        criteria.addDESC("id");
-        criteria.setStart(0);
-        criteria.setLimit(WORK_LIMIT);
-        for (ReimbursementOrder order : criteria.list()) {
+        for (ReimbursementOrder order : domainTasks.myFilingOrders()) {
+            if (!Boolean.TRUE.equals(order.getDirectFiling())) {
+                continue;
+            }
             Facts.Filing fact = filingFacts.of(order, false);
             if (fact.actions().actions().isEmpty()) {
                 continue;
@@ -150,13 +144,10 @@ public class WorkController {
         if (!allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE)) {
             return items;
         }
-        DirectFilingCriteria criteria = objectFactory.createQueryCriteria(DirectFilingCriteria.class);
-        criteria.setApplicantId(employee.getId());
-        criteria.setDirectFiling(false);
-        criteria.addDESC("id");
-        criteria.setStart(0);
-        criteria.setLimit(WORK_LIMIT);
-        for (ReimbursementOrder order : criteria.list()) {
+        for (ReimbursementOrder order : domainTasks.myFilingOrders()) {
+            if (!Boolean.FALSE.equals(order.getDirectFiling())) {
+                continue;
+            }
             Facts.Filing fact = filingFacts.of(order, false);
             if (fact.actions().actions().isEmpty()) {
                 continue;
@@ -186,13 +177,13 @@ public class WorkController {
         List<Facts.WorkItem> items = new ArrayList<>();
         boolean canHandle = allowed(accountId, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT);
         if (canHandle) {
-            for (FundArrangement arrangement : arrangementDAO.pendingArrangements()) {
+            for (FundArrangement arrangement : domainTasks.myPendingArrangements()) {
                 if (arrangement.getFundDirection() != FundDirection.payment) {
                     continue;
                 }
                 items.add(arrangementItem(arrangement));
             }
-            for (FundArrangement arrangement : arrangementDAO.declaredArrangements()) {
+            for (FundArrangement arrangement : domainTasks.myMatchingArrangements()) {
                 items.add(arrangementItem(arrangement));
             }
         }

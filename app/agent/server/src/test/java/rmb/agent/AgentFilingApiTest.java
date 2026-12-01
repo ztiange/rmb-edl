@@ -117,6 +117,7 @@ class AgentFilingApiTest {
         newEmployee("F1001", "张三", "claimant");
         newEmployee("F2001", "李四", "approver");
         dutyDAO.assign(DutyCode.financeApproval, "F2001");
+        dutyDAO.assign(DutyCode.cashier, "F2001");
         seedCostCenters("F1001", "F2001");
         long invoiceId = receiveInvoice("F1001", "DEV-INV-8001", "800");
         String token = token("F1001");
@@ -240,6 +241,7 @@ class AgentFilingApiTest {
         newEmployee("F1001", "张三", "claimant");
         newEmployee("F2001", "李四", "approver");
         dutyDAO.assign(DutyCode.financeApproval, "F2001");
+        dutyDAO.assign(DutyCode.cashier, "F2001");
         seedCostCenters("F1001", "F2001");
         String token = token("F1001");
 

@@ -157,6 +157,7 @@ class AdvanceFilingControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("A3001", "王五"));
         seedFixtures("A1001");
         dutyDAO.assign(DutyCode.financeApproval, "A2001");
+        dutyDAO.assign(DutyCode.cashier, "A2001");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1001", "1000");
 
         // 2. 前置信息：可关联申请含该借款，余额 1000，收款账户沿申请
@@ -212,6 +213,7 @@ class AdvanceFilingControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("A3020", "王五"));
         seedFixtures("A1020");
         dutyDAO.assign(DutyCode.financeApproval, "A2020");
+        dutyDAO.assign(DutyCode.cashier, "A2020");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1020", "1000");
         long filingId = createFiling(applicant, applicationId);
         long entryId = createEntry(applicant, filingId, "100", "2026-11-20T10:00:00.000+00:00");
@@ -273,6 +275,7 @@ class AdvanceFilingControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("A3011", "王五"));
         seedFixtures("A1011");
         dutyDAO.assign(DutyCode.financeApproval, "A2011");
+        dutyDAO.assign(DutyCode.cashier, "A2011");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1011", "1000");
         long filingId = createFiling(applicant, applicationId);
         long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
@@ -318,6 +321,7 @@ class AdvanceFilingControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("A3002", "王五"));
         seedFixtures("A1002");
         dutyDAO.assign(DutyCode.financeApproval, "A2002");
+        dutyDAO.assign(DutyCode.cashier, "A2002");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1002", "1000");
         long filingId = createFiling(applicant, applicationId);
         long entryId = createEntry(applicant, filingId, "128", "2026-11-20T10:00:00.000+00:00");
@@ -363,6 +367,7 @@ class AdvanceFilingControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("A3003", "王五"));
         seedFixtures("A1003");
         dutyDAO.assign(DutyCode.financeApproval, "A2003");
+        dutyDAO.assign(DutyCode.cashier, "A2003");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1003", "1000");
         long filingId = createFiling(applicant, applicationId);
         long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
@@ -412,6 +417,7 @@ class AdvanceFilingControllerTest {
         seedFixtures("A1004");
         seedFixtures("A1005");
         dutyDAO.assign(DutyCode.financeApproval, "A2004");
+        dutyDAO.assign(DutyCode.cashier, "A2004");
         long applicationId = createDisbursedAdvance(owner, approver, cashier, "6222-A1004", "1000");
         long filingId = createFiling(owner, applicationId);
         long entryId = createEntry(owner, filingId, "100", "2026-11-20T10:00:00.000+00:00");
@@ -466,6 +472,7 @@ class AdvanceFilingControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("A3006", "王五"));
         seedFixtures("A1006");
         dutyDAO.assign(DutyCode.financeApproval, "A2006");
+        dutyDAO.assign(DutyCode.cashier, "A2006");
         long disbursedId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1006", "1000");
         long draftId = createDraftAdvance(applicant, "500");
 

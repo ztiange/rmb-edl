@@ -119,6 +119,7 @@ class AdvanceApplicationControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("A3001", "王五", "6222-A3001"));
         seedFixtures("A1001", costCenter, "100000");
         dutyDAO.assign(DutyCode.financeApproval, "A2001");
+        dutyDAO.assign(DutyCode.cashier, "A2001");
         dutyDAO.assign(DutyCode.cashier, "A3001");
 
         // 2. 表单前置信息：收款账户来自员工档案，费用归属与单笔上限来自外部系统
@@ -220,6 +221,7 @@ class AdvanceApplicationControllerTest {
         MockHttpSession approver = sessionOf(newApprover("A2002", "李四", "6222-A2002"));
         seedFixtures("A1002", costCenter, "100000");
         dutyDAO.assign(DutyCode.financeApproval, "A2002");
+        dutyDAO.assign(DutyCode.cashier, "A2002");
         long applicationId = createAndSubmit(applicant, "出差调研", costCenter, "1000");
         assertAmount("99000", available(costCenter));
         ExpenseApplication application = applicationDAO.findById(applicationId);
@@ -284,6 +286,7 @@ class AdvanceApplicationControllerTest {
         newApprover("A2003", "李四", "6222-A2003");
         seedFixtures("A1003", costCenter, "500");
         dutyDAO.assign(DutyCode.financeApproval, "A2003");
+        dutyDAO.assign(DutyCode.cashier, "A2003");
         long applicationId = createDraft(applicant, "出差调研", costCenter, "1000");
 
         // 2. 申请 1000 超过可用预算 → 提交被拒，仍为草稿、无审批、预算不变（V5 4.a–4.b）
@@ -346,6 +349,7 @@ class AdvanceApplicationControllerTest {
 
         // 3. 指定财务审批人后重试 → 提交成功、预算占用、待办归属指定审批人
         dutyDAO.assign(DutyCode.financeApproval, "A2004");
+        dutyDAO.assign(DutyCode.cashier, "A2004");
         mockMvc.perform(post(BASE + "/" + applicationId + "/submit")
                         .session(applicant)
                         .header(CSRF_HEADER, "XMLHttpRequest"))
@@ -459,6 +463,7 @@ class AdvanceApplicationControllerTest {
         MockHttpSession bystander = sessionOf(newApprover("A2011", "王五", "6222-A2011"));
         seedFixtures("A1009", costCenter, "100000");
         dutyDAO.assign(DutyCode.financeApproval, "A2010");
+        dutyDAO.assign(DutyCode.cashier, "A2010");
         long applicationId = createAndSubmit(applicant, "出差调研", costCenter, "1000");
         long approvalId = approvalIdOf(applicationDAO.findById(applicationId));
 

@@ -118,6 +118,7 @@ package rmb.domain.authorder {
             // 5. 准备员工主数据与预算事实；审批责任人经流程职责分配，不混入授权角色（UC-01-01 §3、REV-ORG-01D）
             seedFixtures(employee, 'CC-E2E-ADV', '6222-E2E-ADV', new BigDecimal('10000'))
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
+            dutyDAO.assign(DutyCode.cashier, approver.employeeId)
 
             // 6. 员工提交 1000 元备用金申请 → 方案冻结、预算占用（UC-01-01 步骤 1–2）
             val application := applicationService.createAdvanceApplication(employee, employee,

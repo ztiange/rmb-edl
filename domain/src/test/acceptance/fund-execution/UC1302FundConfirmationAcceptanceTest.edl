@@ -110,6 +110,7 @@ package rmb.domain.fundexecution {
         private op newDeclaredArrangement() : FundArrangement {
             // 备用金提交前必须已有财务审批人（UC-11-05），本用例只关心放款后的资金确认
             ensureFinanceApprover()
+            ensureCashier()
             val employee := employeeDAO.^create('UC1302-' + java.util.UUID.randomUUID.toString, '验收申请人')
             val costCenter := 'CC-' + employee.employeeId
             val amount := money('1000')
@@ -132,6 +133,14 @@ package rmb.domain.fundexecution {
             }
             dutyDAO.assign(DutyCode.financeApproval, 'E-APPROVER-UC1302')
         }
+        // 待办理/待匹配待办归属「出纳」职责（task-driven）：形成资金安排前必须有出纳（WF-R3 同口径）。
+        private op ensureCashier() : void {
+            if (employeeDAO.findByEmployeeId('E-CASHIER') === null) {
+                employeeDAO.^create('E-CASHIER', '出纳')
+            }
+            dutyDAO.assign(DutyCode.cashier, 'E-CASHIER')
+        }
+
 
         private op importStatement(bankRef : String, signedAmount : String) : BankStatement {
             val row := new BankStatementRow

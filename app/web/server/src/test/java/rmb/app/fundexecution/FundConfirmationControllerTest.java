@@ -140,6 +140,7 @@ class FundConfirmationControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("C3001", "王五", "6222-C3001"));
         seedFixtures("C1001", "100000");
         dutyDAO.assign(DutyCode.financeApproval, "C2001");
+        dutyDAO.assign(DutyCode.cashier, "C3001");
 
         // 2. 申请审批通过形成 1000 元待办理安排（UC-01-01 步骤 1–7）
         long applicationId = createApprovedApplication(applicant, approver, "1000");
@@ -227,6 +228,7 @@ class FundConfirmationControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("C3002", "王五", "6222-C3002"));
         seedFixtures("C1002", "100000");
         dutyDAO.assign(DutyCode.financeApproval, "C2002");
+        dutyDAO.assign(DutyCode.cashier, "C3002");
         long applicationId = createApprovedApplication(applicant, approver, "1000");
         FundArrangement arrangement = arrangementDAO.findBySource(applicationId, APPLICATION_SOURCE);
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + arrangement.getId() + "/declare")
@@ -276,6 +278,7 @@ class FundConfirmationControllerTest {
     void releasesUnusedMatchAndRestoresArrangement() throws Exception {
         // 1. 准备：一笔无消费方登记链路的 500 元付款安排，声明并由出纳人工匹配
         MockHttpSession cashier = sessionOf(newCashier("C3003", "王五", "6222-C3003"));
+        dutyDAO.assign(DutyCode.cashier, "C3003");
         MockHttpSession applicant = sessionOf(newClaimant("C1003", "张三", "6222-C1003"));
         FundArrangement arrangement = arrangementDAO.create(FundSourceRef.of(9001L, "test.ConfirmationSource"),
                 FundDirection.payment, "6222-RELEASE", money("500"), new Date());

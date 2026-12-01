@@ -417,6 +417,7 @@ package rmb.domain.reimbursement {
             assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('100000')), 10, money(new BigDecimal('1000000')))
             budgetDAO.^create(costCenter, 'CNY', money(new BigDecimal('1000000')))
+            ensureCashier()
         }
 
         // 收票并准入（抬头＝公司全称）：税务发票播种验真通过桩，特殊票据免验。
@@ -473,6 +474,14 @@ package rmb.domain.reimbursement {
             dutyDAO.assign(DutyCode.financeApproval, 'E-APPROVER-RB')
             approver
         }
+        // 待办理/待匹配待办归属「出纳」职责（task-driven）：形成资金安排前必须有出纳（WF-R3 同口径）。
+        private op ensureCashier() : void {
+            if (employeeDAO.findByEmployeeId('E-CASHIER') === null) {
+                employeeDAO.^create('E-CASHIER', '出纳')
+            }
+            dutyDAO.assign(DutyCode.cashier, 'E-CASHIER')
+        }
+
 
         // 直报报销：整单填报草稿，提交时申请生效、开户与报销单提交同成败（UC-02-03）。
         private op directReimbursementOrder(employee : Employee, purpose : String, costCenter : String) : ReimbursementOrder {

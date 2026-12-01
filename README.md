@@ -107,6 +107,8 @@ cd app && java -jar agent/server/target/rmb-agent.jar --db.url='jdbc:hsqldb:hsql
 
 首次启动时开发种子会创建 `admin` 账号，随机初始密码只在控制台打印一次；登录后必须立即修改。开发库为 `app/data/devdb`（HSQLDB 文件库，不入版本库）。
 
+开发种子同时创建审批人与出纳员工（`E1001` 报销经办、`E1002` 财务审批兼出纳），并把「财务审批」与「出纳」职责指定到 `E1002`（`DevSeed.seedDuties`，幂等）。资金安排成立即按「出纳」职责建待办理待办，**出纳职责未指定时认账会整体失败**——新环境先起页面通道播种，或登录后在职责配置页指定出纳（UC-11-05）。
+
 前端开发热更新：`cd app/web/ui && npm run dev`（5173，代理 `/api` 到 8081）。
 
 ## 访问控制模型

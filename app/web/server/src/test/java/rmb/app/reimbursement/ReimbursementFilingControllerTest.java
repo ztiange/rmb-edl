@@ -112,6 +112,7 @@ class ReimbursementFilingControllerTest {
         // 提交即启动报销审批；按「财务审批」职责解析审批人（REV-EXP-47）
         employeeService.createEmployee("F9001", "报销审批人", null, null);
         dutyDAO.assign(DutyCode.financeApproval, "F9001");
+        dutyDAO.assign(DutyCode.cashier, "F9001");
     }
 
     // 主流程：空草稿 → 登记消费 → 收票准入 → 整单保存 → 一次提交（步骤 1–6）。

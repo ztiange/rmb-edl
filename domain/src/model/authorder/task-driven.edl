@@ -1,0 +1,111 @@
+package rmb.domain.authorder {
+
+    import edu.fudan.langlab.domain.task.TSKTaskOwners
+    import edu.fudan.langlab.domain.task.TSKTaskStatus
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.ProcessActorDAO
+    import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 备用金申请的员工待办（UC-01-01）：草稿待提交、驳回待修改，统一落 TSKTask。
+    // 待办身份是申请单而不是申请形式——草稿编辑会整体替换形式对象，挂在形式上会留下无主旧任务。
+    // 归属一律是申请本人（REV-EXP-13），经流程参与者适配为任务系统可识别的负责人（REV-AC-07）。
+
+    // 草稿：建档完成即建，提交或作废即结束；重提会让同一张申请再次触发提交，完成走手工 close()。
+    task-entity AdvanceDraftTask for ExpenseApplication {
+
+        task-start on applicationDrafted {}
+
+        task-name '备用金申请待提交'
+
+        task-finish close() {}
+
+        task-description {
+            if (target.currentProposal === null || target.currentProposal.purpose === null) {
+                '备用金申请草稿待填写并提交'
+            } else {
+                '备用金申请草稿待提交：' + target.currentProposal.purpose
+            }
+        }
+
+        task-owner {
+            taskOwners.asTaskOwner(actorDAO.actorOf(ref-resolve target.applicant as Employee))
+        }
+
+        task-due-date {
+            null
+        }
+
+        inject taskOwners : TSKTaskOwners
+        inject actorDAO : ProcessActorDAO
+    }
+
+    // 驳回：回到可修订状态即建，重提或作废即结束。每轮驳回各建一条，完成走手工方法。
+    task-entity AdvanceRevisionTask for ExpenseApplication {
+
+        task-start on applicationRejected(rejectedAt : Date) {}
+
+        task-name '备用金申请被驳回待修改'
+
+        task-finish closeOnResubmit() {}
+
+        task-description {
+            '备用金申请被驳回，修改后重新提交'
+        }
+
+        task-owner {
+            taskOwners.asTaskOwner(actorDAO.actorOf(ref-resolve target.applicant as Employee))
+        }
+
+        task-due-date {
+            null
+        }
+
+        inject taskOwners : TSKTaskOwners
+        inject actorDAO : ProcessActorDAO
+    }
+
+    // 待办收口：只结束该申请仍在办理的草稿与驳回待办；目标字段不在 criteria 属性作用域，先取候选再按目标过滤。
+    service AdvanceApplicationTaskOps {
+
+        // 本申请的草稿待办
+        op draftTasksOf(application : ExpenseApplication) : Iterable<AdvanceDraftTask> {
+            #[from AdvanceDraftTask as t].list.filter[it.getTarget() !== null && it.getTarget().getId() == application.getId()]
+        }
+
+        // 本申请的驳回待办（每轮驳回一条）
+        op revisionTasksOf(application : ExpenseApplication) : Iterable<AdvanceRevisionTask> {
+            #[from AdvanceRevisionTask as t].list.filter[it.getTarget() !== null && it.getTarget().getId() == application.getId()]
+        }
+
+        op closeOpenTasks(application : ExpenseApplication) : void {
+            Assert(application !== null, '费用申请不能为空')
+            for (draftTask : #[from AdvanceDraftTask as t].list) {
+                val target := draftTask.getTarget()
+                if (target !== null && target.getId() == application.getId()
+                        && draftTask.getTask() !== null && draftTask.getTask().status == TSKTaskStatus.processing) {
+                    draftTask.close()
+                }
+            }
+            for (revisionTask : #[from AdvanceRevisionTask as t].list) {
+                val target := revisionTask.getTarget()
+                if (target !== null && target.getId() == application.getId()
+                        && revisionTask.getTask() !== null && revisionTask.getTask().status == TSKTaskStatus.processing) {
+                    revisionTask.closeOnResubmit()
+                }
+            }
+        }
+    }
+
+    // 提交或作废都结束本申请的两类员工待办；草稿待办不靠 task-finish on（重提会再次触发 submitted）。
+    entity-events-listener AdvanceApplicationTaskEvents for ExpenseApplication {
+        inject ops : AdvanceApplicationTaskOps
+
+        on approvalSubmitted(submittedAt : Date) {
+            ops.closeOpenTasks(^entity)
+        }
+
+        on applicationAbandoned(abandonedAt : Date) {
+            ops.closeOpenTasks(^entity)
+        }
+    }
+}

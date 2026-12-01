@@ -127,6 +127,7 @@ class AdvanceSettlementControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("S3001", "王五"));
         seedFixtures("S1001");
         dutyDAO.assign(DutyCode.financeApproval, "S2001");
+        dutyDAO.assign(DutyCode.cashier, "S3001");
         long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-S1001", "1000");
 
         // 2. 结清清单：本人可见，余额方向为员工欠公司，可发起退款但尚无退款安排
@@ -220,6 +221,7 @@ class AdvanceSettlementControllerTest {
         seedFixtures("S1011");
         seedFixtures("S1012");
         dutyDAO.assign(DutyCode.financeApproval, "S2011");
+        dutyDAO.assign(DutyCode.cashier, "S3011");
         long applicationId = createDisbursedAdvance(borrower, approver, cashier, "6222-S1011", "800");
 
         // 2. 他人清单不含该借款，代发起按「不存在」处理，不暴露存在性
@@ -265,6 +267,7 @@ class AdvanceSettlementControllerTest {
         MockHttpSession cashier = sessionOf(newCashier("S3021", "王五"));
         seedFixtures("S1021");
         dutyDAO.assign(DutyCode.financeApproval, "S2021");
+        dutyDAO.assign(DutyCode.cashier, "S3021");
         long applicationId = createDisbursedAdvance(borrower, approver, cashier, "6222-S1021", "500");
         mockMvc.perform(post(SETTLEMENT_BASE + "/" + applicationId + "/refund")
                         .session(borrower)

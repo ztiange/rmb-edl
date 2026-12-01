@@ -232,6 +232,7 @@ class AgentStaffApiTest {
         newEmployee("S1001", "张三", false);
         newEmployee("S2001", "李四", true);
         dutyDAO.assign(DutyCode.financeApproval, "S2001");
+        dutyDAO.assign(DutyCode.cashier, "S2001");
         seedCostCenters("S1001", "S2001");
         long applicationId = disbursedAdvance("S1001", "3500");
         long invoiceId = receiveInvoice("S1001", "DEV-INV-0101", "800");

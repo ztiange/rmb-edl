@@ -74,6 +74,7 @@ package rmb.domain.authorder.integration {
                 create AdvanceApplicationForm(application, copyMoney(amount), application.receivingAccountSnapshot()),
                 new Date())
             application.replaceCurrentProposal(proposal)
+            application.openDraft()
             application
         }
 

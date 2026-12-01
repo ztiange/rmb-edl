@@ -148,6 +148,10 @@ package rmb.domain.reimbursement {
 
         event submitted(companyName : String, companyTaxpayerNo : String, submittedAt : Date)
         event approved(approvedBy : String, approvedAt : Date)
+        // 待办事实（task-driven）：草稿成立、驳回回草稿、草稿作废。
+        event draftOpened()
+        event rejected(rejectedBy : String, rejectedAt : Date, reason : String)
+        event abandoned(abandonedBy : String, abandonedAt : Date, reason : String)
 
         // 填报仅限本人办理且只作用于草稿（REV-EXP-13）；类别前提由具体入口补充。
         private op assertDraftOperator(operator : Employee) : void {
@@ -405,6 +409,7 @@ package rmb.domain.reimbursement {
 
             start() {
                 next state draft
+                emit draftOpened()
             }
 
             on draft {
@@ -436,6 +441,7 @@ package rmb.domain.reimbursement {
                     this.abandonedAt := abandonedAt
                     this.abandonReason := reason
                     next state abandoned
+                    emit abandoned(abandonedBy, abandonedAt, reason)
                 }
             }
 
@@ -459,6 +465,7 @@ package rmb.domain.reimbursement {
                     this.rejectedAt := rejectedAt
                     this.rejectReason := reason
                     next state draft
+                    emit rejected(rejectedBy, rejectedAt, reason)
                 }
             }
 

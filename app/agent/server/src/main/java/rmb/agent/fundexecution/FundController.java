@@ -67,6 +67,9 @@ public class FundController {
     private FundFacts facts;
 
     @Autowired
+    private rmb.app.core.workflow.DomainTaskQuery domainTasks;
+
+    @Autowired
     private WriteGuard guard;
 
     @Autowired
@@ -79,13 +82,13 @@ public class FundController {
     @Transactional(readOnly = true)
     public Facts.ArrangementList arrangements() {
         List<Facts.Arrangement> items = new ArrayList<>();
-        for (FundArrangement arrangement : arrangementDAO.pendingArrangements()) {
+        for (FundArrangement arrangement : domainTasks.myPendingArrangements()) {
             if (arrangement.getFundDirection() != FundDirection.payment) {
                 continue;
             }
             items.add(facts.of(arrangement));
         }
-        for (FundArrangement arrangement : arrangementDAO.declaredArrangements()) {
+        for (FundArrangement arrangement : domainTasks.myMatchingArrangements()) {
             items.add(facts.of(arrangement));
         }
         return new Facts.ArrangementList(java.time.Instant.now().toString(), items);

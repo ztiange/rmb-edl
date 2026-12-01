@@ -130,6 +130,7 @@ class AgentWriteApiTest {
         newEmployee("A3001", "王五", "bootstrapCashier");
         seedFixtures("A1001");
         dutyDAO.assign(DutyCode.financeApproval, "A2001");
+        dutyDAO.assign(DutyCode.cashier, "A2001");
         dutyDAO.assign(DutyCode.cashier, "A3001");
         String claimant = token("A1001");
         String approver = token("A2001");
@@ -213,6 +214,7 @@ class AgentWriteApiTest {
         newEmployee("A3001", "王五", "bootstrapCashier");
         seedFixtures("A1001");
         dutyDAO.assign(DutyCode.financeApproval, "A2001");
+        dutyDAO.assign(DutyCode.cashier, "A2001");
         dutyDAO.assign(DutyCode.cashier, "A3001");
         String claimant = token("A1001");
         String approver = token("A2001");
@@ -298,6 +300,7 @@ class AgentWriteApiTest {
         // 1. 一笔独立付款安排（无来源单据），出纳声明并由助手人工匹配
         newEmployee("A3001", "王五", "bootstrapCashier");
         seedFixtures("A3001");
+        dutyDAO.assign(DutyCode.cashier, "A3001");
         String cashier = token("A3001");
         FundArrangement arrangement = arrangementDAO.create(
                 FundSourceRef.of(9001L, "test.AgentConfirmationSource"),

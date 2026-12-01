@@ -57,6 +57,9 @@ public class FundArrangementController {
     private FundArrangementDAO arrangementDAO;
 
     @Autowired
+    private rmb.app.core.workflow.DomainTaskQuery domainTasks;
+
+    @Autowired
     private FundConfirmationService confirmationService;
 
     @Autowired
@@ -72,7 +75,7 @@ public class FundArrangementController {
     @Transactional(readOnly = true)
     public Map<String, Object> pending() {
         List<PendingArrangementDto> items = new ArrayList<>();
-        for (FundArrangement arrangement : arrangementDAO.pendingArrangements()) {
+        for (FundArrangement arrangement : domainTasks.myPendingArrangements()) {
             if (arrangement.getFundDirection() != FundDirection.payment) {
                 continue;
             }
@@ -87,7 +90,7 @@ public class FundArrangementController {
     @Transactional(readOnly = true)
     public Map<String, Object> pendingMatch() {
         List<PendingMatchArrangementDto> items = new ArrayList<>();
-        for (FundArrangement arrangement : arrangementDAO.declaredArrangements()) {
+        for (FundArrangement arrangement : domainTasks.myMatchingArrangements()) {
             items.add(toPendingMatchDto(arrangement));
         }
         return Map.of("items", items, "total", items.size());

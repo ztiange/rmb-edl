@@ -113,6 +113,7 @@ class AgentConfirmInChatTest {
         // 提交要解析审批责任人：财务审批职责必须已指定到有该角色的员工
         newEmployee("C2001", "李四", "bootstrapApprover");
         dutyDAO.assign(DutyCode.financeApproval, "C2001");
+        dutyDAO.assign(DutyCode.cashier, "C2001");
         seedFixtures(EMPLOYEE_ID);
         String claimant = token(EMPLOYEE_ID, Set.of(READ, PROPOSE, CONFIRM));
 
@@ -214,6 +215,7 @@ class AgentConfirmInChatTest {
         newEmployee(EMPLOYEE_ID, "张三", "bootstrapClaimant");
         newEmployee("C2001", "李四", "bootstrapApprover");
         dutyDAO.assign(DutyCode.financeApproval, "C2001");
+        dutyDAO.assign(DutyCode.cashier, "C2001");
         seedFixtures(EMPLOYEE_ID);
         String claimant = token(EMPLOYEE_ID, Set.of(READ, PROPOSE, CONFIRM));
         String approver = token("C2001", Set.of(READ, PROPOSE, CONFIRM));
