@@ -21,8 +21,9 @@ app/agent/dsh/
 cd app && mvn -pl web/server,agent/server -am package
 
 # 双进程联调要点：两个进程必须连同一个数据库。
-# 开发默认的 HSQLDB 嵌入式文件库只能被一个进程打开，双进程请改用 HSQLDB server 模式或 MySQL，
-# 并用 --db.url / --db.driver 覆盖（见 app/core/src/main/resources/rmb-shared.properties 注释）。
+# 开发运行用 Docker 里的 PostgreSQL（rmb-postgres:5433/rmb_edl），由 scripts/rmb-dev.sh 起停；
+# 手工启动时用 --db.driver=org.postgresql.Driver --db.url=... --db.user=postgres --db.password=postgres，
+# 并带 -Dhibernate.auto_quote_keyword=true（运行时存在 user 保留字表）。
 
 # 页面通道（先起，负责开发种子）
 java -jar web/server/target/rmb-web.jar

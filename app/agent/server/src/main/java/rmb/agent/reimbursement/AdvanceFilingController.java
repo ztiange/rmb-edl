@@ -42,6 +42,7 @@ import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.reimbursement.DirectFilingCriteria;
 import rmb.domain.reimbursement.ReimbursementOrder;
+import rmb.domain.reimbursement.ReimbursementOrderDAO;
 
 /**
  * 备用金填报（UC-02-02 步骤 1–4、V2、V11、V16）：引用已放款备用金申请整单填报消费与票据。
@@ -96,6 +97,9 @@ public class AdvanceFilingController {
     @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
 
+    @Autowired
+    private ReimbursementOrderDAO orderDAO;
+
     // 本人备用金填报列表：offset 分页，不假装 total；每条带服务端算出的可办动作
     @GetMapping
     @RequiresAgentScope(AgentScopes.READ)
@@ -145,6 +149,7 @@ public class AdvanceFilingController {
                 continue;
             }
             ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(), APPLICATION_SOURCE);
+            ReimbursementOrder activeOrder = orderDAO.activeOf(application.getId(), APPLICATION_SOURCE);
             applications.add(new Facts.AdvanceFilingOption(application.getId(), proposal.getPurpose(),
                     proposal.getCostCenter(), proposal.getCostCenterName(),
                     form.getAmount() == null ? null : form.getAmount().getAmount().toPlainString(),
@@ -152,7 +157,8 @@ public class AdvanceFilingController {
                     form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountNo(),
                     form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountName(),
                     account == null || account.getBalance() == null ? null
-                            : account.getBalance().getAmount().toPlainString()));
+                            : account.getBalance().getAmount().toPlainString(),
+                    activeOrder == null ? null : activeOrder.getId()));
         }
         return new Facts.AdvanceFilingOptions(Instant.now().toString(), employee.getEmployeeId(),
                 employee.getName(), company == null ? null : company.getFullName(),

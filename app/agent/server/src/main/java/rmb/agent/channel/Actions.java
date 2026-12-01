@@ -11,6 +11,7 @@ import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.MatchGroup;
+import rmb.domain.reimbursement.ReimbursementApproval;
 
 /**
  * 可办动作的服务端计算（D4/D9）：能不能办 = 状态机 ∧ 权限 ∧ 职责。
@@ -48,6 +49,16 @@ public class Actions {
         return new Facts.Actions(List.of(
                 new Facts.Action("approve", "批准", true),
                 new Facts.Action("reject", "驳回", true)), null);
+    }
+
+    // 报销审批：备用金报销与直报共用同一流程；动作名与备用金申请审批区分开，避免助手拿错端点
+    public Facts.Actions forFilingApproval(ReimbursementApproval approval) {
+        if (!"PENDING".equals(approval.getOutcome())) {
+            return Facts.Actions.none("已出结论（" + approval.getOutcome() + "）");
+        }
+        return new Facts.Actions(List.of(
+                new Facts.Action("approveFiling", "批准报销", true),
+                new Facts.Action("rejectFiling", "驳回报销", true)), null);
     }
 
     // 资金安排：声明归出纳（退款由借款员工本人办），匹配归资金执行

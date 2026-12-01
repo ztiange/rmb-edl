@@ -21,7 +21,6 @@ package rmb.domain.authorder {
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
-    import rmb.domain.expenseaccount.ExpenseCurrentAccount
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
@@ -158,13 +157,26 @@ package rmb.domain.authorder {
 
             // 6. 出纳办理声明并完成流水匹配 → 登记补付事实，往来归零，本张报销结清
             supplement.declare('验收出纳', new Date())
-            matchArrangement(supplement, 'B-UC0202D-SUPPLEMENT', 'COMPANY-UC0202D')
             settlementService.registerAdjustmentSettled(rebOrder, supplement, new Date())
+            matchArrangement(supplement, 'B-UC0202D-SUPPLEMENT', 'COMPANY-UC0202D')
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
             assertNotNull(rebOrder.settledAt)
             assertTrue(lineDAO.hasLine(entry.getId()))
             assertEquals(2, account.entries.size)
+
+            // 7. 本张结清后可在同一申请上补报：新建草稿绑定原申请，事由与归属沿申请只读（V8、REV-EXP-55）
+            val supplementFiling := reimbursementService.createDirectFilingOn(employee,
+                applicationDAO.findById(rebOrder.sourceApplication.getId()))
+            assertTrue(supplementFiling.isDraft)
+            assertEquals(rebOrder.sourceApplication.getId(), supplementFiling.sourceApplication.getId())
+            assertEquals('直报住宿', supplementFiling.purpose)
+            try {
+                reimbursementService.createDirectFilingOn(employee,
+                    applicationDAO.findById(rebOrder.sourceApplication.getId()))
+                fail('active supplement must block another order on the same application')
+            } catch (e : Exception) {
+            }
         }
 
         // 备用金报销跨申请放款、四行五票、中间张、独立退款、平账及差额补付，区分本张结清与借款经济结清（UC-02-02 V5/V6/V7/V11/V13）。
@@ -239,15 +251,15 @@ package rmb.domain.authorder {
             approveOrder(supplementOrder)
             assertTrue(supplementOrder.isEffective)
             assertEquals(0, supplementAccount.balance.amount.compareTo(new BigDecimal('-500')))
-            val supplement := arrangementDAO.findUnmatchedPaymentBySource(supplementApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val supplement := arrangementDAO.findSupplementBySource(supplementApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(supplement)
             assertEquals(0, supplement.amount.amount.compareTo(new BigDecimal('500')))
             assertNull(arrangementDAO.findBySource(supplementOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
 
             // 7. 差额补付办理并匹配 → 交回报销登记本张结清，同时完成备用金经济结清
             supplement.declare('验收出纳', new Date())
-            matchArrangement(supplement, 'B-UC0202A-SUPPLEMENT', 'COMPANY-UC0202A')
             settlementService.registerAdjustmentSettled(supplementOrder, supplement, new Date())
+            matchArrangement(supplement, 'B-UC0202A-SUPPLEMENT', 'COMPANY-UC0202A')
             assertEquals(0, supplementAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(supplementOrder.isSettled)
             assertTrue(supplementApplication.effectiveProposal.advanceForm.isEconomicallySettled)
@@ -542,14 +554,14 @@ package rmb.domain.authorder {
             assertEquals(1, matchingTasks.size)
             assertEquals(TSKTaskStatus.processing, matchingTasks.head.getTask().status)
 
-            // 5. 流水匹配成立并登记结清 → 匹配待办销办，本张报销结清
+            // 5. 执行确认后系统登记补付并结清本张报销；流水核对成立后销办匹配待办
+            settlementService.registerAdjustmentSettled(rebOrder, supplement, new Date())
+            assertTrue(rebOrder.isSettled)
             matchArrangement(supplement, 'B-UC0202-TASK', 'COMPANY-UC0202T')
             assertFalse(arrangementDAO.declaredArrangements.exists[it == supplement])
             assertTrue(supplement.isMatched)
             // 匹配成立即销办待匹配任务
             assertEquals(TSKTaskStatus.finished, arrangementTaskOps.matchingTasksOf(supplement).head.getTask().status)
-            settlementService.registerAdjustmentSettled(rebOrder, supplement, new Date())
-            assertTrue(rebOrder.isSettled)
         }
 
         // 待办归属的登录标识：从流程实例当前令牌取得唯一责任人（TSKUserOwner → 员工平台身份）。
@@ -587,8 +599,8 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             arrangement.declare('验收出纳', new Date())
-            matchArrangement(arrangement, bankRef, 'COMPANY-UC0202A')
             applicationService.registerDisbursement(application, new Date())
+            matchArrangement(arrangement, bankRef, 'COMPANY-UC0202A')
             application
         }
 

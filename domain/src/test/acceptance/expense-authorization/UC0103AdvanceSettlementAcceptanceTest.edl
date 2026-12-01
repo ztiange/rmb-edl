@@ -85,12 +85,19 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             payment.declare('验收出纳', new Date())
-            matchPayment(payment, 'B-UC0103-PAY')
             val account := applicationService.registerDisbursement(application, new Date())
+            matchPayment(payment, 'B-UC0103-PAY')
             assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
 
-            // 3. 发起全额退款并办理、匹配 → 形成待登记的退款事实，金额取当前往来余额
+            // 3. 放款后系统预建空白草稿；发起结清时系统自动作废该空白草稿（UC-01-01 步骤 10、UC-01-03 §7、REV-EXP-55）
+            val emptyDraft := reimbursementService.prebuildAfterDisbursement(application)
+            assertTrue(emptyDraft.isDraft)
+            reimbursementService.abandonEmptyDraftOf(application)
+            assertTrue(emptyDraft.isAbandoned)
+            assertEquals('系统', emptyDraft.abandonedBy)
+
+            // 4. 发起全额退款并办理、匹配 → 形成待登记的退款事实，金额取当前往来余额
             val refundArrangement := settlementInitiateService.initiateRefund(application)
             assertEquals(0, refundArrangement.amount.amount.compareTo(new BigDecimal('1000')))
             assertEquals('6222-UC0103', refundArrangement.counterpartyAccount)
@@ -98,7 +105,7 @@ package rmb.domain.authorder {
             matchRefund(refundArrangement, 'B-UC0103-REFUND')
             assertTrue(refundArrangement.isMatched)
 
-            // 4. 登记员工退款交易 → 余额归零，备用金形式经济结清，账户保留退款交易上下文
+            // 5. 登记员工退款交易 → 余额归零，备用金形式经济结清，账户保留退款交易上下文
             val settledAccount := transactionService.registerRefund(application,
                 String.valueOf(refundArrangement.matchGroup.getId()),
                 new Date(), refundArrangement.amount)
@@ -114,7 +121,7 @@ package rmb.domain.authorder {
             assertTrue(settledAccount.entries.get(1).transaction instanceof RefundTransaction)
             assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
 
-            // 5. 结清后再发起退款或重复登记 → 应被拒绝，余额与交易事实不变
+            // 6. 结清后再发起退款或重复登记 → 应被拒绝，余额与交易事实不变
             try {
                 settlementInitiateService.initiateRefund(application)
                 fail('settled advance should not initiate another refund')
@@ -149,8 +156,8 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             payment.declare('验收出纳', new Date())
-            matchPayment(payment, 'B-UC0103S-PAY')
             val account := applicationService.registerDisbursement(application, new Date())
+            matchPayment(payment, 'B-UC0103S-PAY')
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
 
             // 2. 登记消费与票据并批准 1500 元报销 → 认账后公司欠 500，形成补付安排
@@ -170,7 +177,7 @@ package rmb.domain.authorder {
             assertEquals(recognition.getId(), account.entries.get(1).transaction.getId())
             assertEquals(recognition, account.entries.get(1).transaction)
             assertTrue(account.entries.get(1).transaction instanceof RecognitionTransaction)
-            val supplementArrangement := arrangementDAO.findUnmatchedPaymentBySource(
+            val supplementArrangement := arrangementDAO.findSupplementBySource(
                 application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(supplementArrangement)
             assertEquals(0, supplementArrangement.amount.amount.compareTo(new BigDecimal('500')))
@@ -178,8 +185,8 @@ package rmb.domain.authorder {
 
             // 4. 补付办理并匹配 → 登记企业补付交易，余额归零，报销单结清且备用金形式经济结清
             supplementArrangement.declare('验收出纳', new Date())
-            matchPayment(supplementArrangement, 'B-UC0103S-SUPPLEMENT')
             val settledAccount := settlementService.registerAdjustmentSettled(rebOrder, supplementArrangement, new Date())
+            matchPayment(supplementArrangement, 'B-UC0103S-SUPPLEMENT')
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
             assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
@@ -188,7 +195,6 @@ package rmb.domain.authorder {
             assertEquals(1, supplements.size)
             val supplementTransaction := supplements.head
             assertEquals(application.getId(), supplementTransaction.application.getId())
-            assertEquals(String.valueOf(supplementArrangement.matchGroup.getId()), supplementTransaction.matchId)
             assertEquals(supplementTransaction.getId(), settledAccount.entries.get(2).transaction.getId())
             assertEquals(supplementTransaction, settledAccount.entries.get(2).transaction)
             assertTrue(settledAccount.entries.get(2).transaction instanceof SupplementTransaction)
@@ -213,8 +219,8 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             payment.declare('验收出纳', new Date())
-            matchPayment(payment, 'B-UC0103P-PAY')
             val account := applicationService.registerDisbursement(application, new Date())
+            matchPayment(payment, 'B-UC0103P-PAY')
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
 
             // 2. 报销 600 元 → 认账后余额 400，本张报销结清、备用金仍未结清
@@ -259,8 +265,8 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             payment.declare('验收出纳', new Date())
-            matchPayment(payment, 'B-UC0103B-PAY')
             val account := applicationService.registerDisbursement(application, new Date())
+            matchPayment(payment, 'B-UC0103B-PAY')
 
             // 2. 报销 1000 元 → 余额归零，报销单与备用金直接结清，无退款或补付安排
             val rebOrder := reimbursementService.createOrder(applicant, application)
@@ -273,7 +279,7 @@ package rmb.domain.authorder {
             assertTrue(rebOrder.isSettled)
             assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
             assertNull(arrangementDAO.findRefundBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
-            assertNull(arrangementDAO.findUnmatchedPaymentBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(arrangementDAO.findSupplementBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
 
             // 3. 已结清申请再发起退款 → 应被拒绝，不形成新安排
             try {

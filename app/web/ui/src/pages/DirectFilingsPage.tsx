@@ -26,7 +26,8 @@ const EMPTY_FORM = { purpose: '', costCenter: '' };
 
 // 直报填报（步骤 10，UC-02-03）：列表只呈现本人填报（REV-EXP-13）；
 // 新建先落一份空草稿，再进入整页编辑器填写消费、票据与明细。
-// 一次提交前不产生费用申请与往来账户；作废为终态，继续报销须另起新填报（REV-EXP-46）。
+// 一次提交前不产生费用申请与往来账户；同一申请至多一张活动报销单，
+// 已结清或已作废的填报可「再报一笔」在原申请上重建（V8、REV-EXP-55）。
 export default function DirectFilingsPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -51,6 +52,16 @@ export default function DirectFilingsPage() {
     onSuccess: async (created) => {
       setCreateOpen(false);
       form.resetFields();
+      await queryClient.invalidateQueries({ queryKey: ['direct-filings'] });
+      navigate(`/reimbursement/direct-filings/${created.id}`);
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  // 再报一笔：在同一已生效直报申请上重建报销草稿，事由与归属沿申请只读（V8、REV-EXP-55）
+  const supplementMutation = useMutation({
+    mutationFn: (applicationId: number) => directFilingsApi.createOnApplication(applicationId),
+    onSuccess: async (created) => {
       await queryClient.invalidateQueries({ queryKey: ['direct-filings'] });
       navigate(`/reimbursement/direct-filings/${created.id}`);
     },
@@ -165,11 +176,21 @@ export default function DirectFilingsPage() {
             },
             {
               title: '操作',
-              width: 120,
+              width: 180,
               render: (_value, record) => (
-                <a onClick={() => navigate(`/reimbursement/direct-filings/${record.id}`)}>
-                  {record.status === 'draft' || record.status === 'rejected' ? '编辑' : '查看'}
-                </a>
+                <Space size="middle">
+                  <a onClick={() => navigate(`/reimbursement/direct-filings/${record.id}`)}>
+                    {record.status === 'draft' || record.status === 'rejected' ? '编辑' : '查看'}
+                  </a>
+                  {record.sourceApplicationId != null
+                    && (record.status === 'settled' || record.status === 'abandoned') && (
+                      <a
+                        onClick={() => supplementMutation.mutate(record.sourceApplicationId as number)}
+                      >
+                        再报一笔
+                      </a>
+                    )}
+                </Space>
               ),
             },
           ]}

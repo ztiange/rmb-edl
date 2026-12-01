@@ -11,3 +11,11 @@ testdb.script
 testdb.tmp/
 
 .DS_Store
+
+# Eclipse（本机生成的工程元数据；.classpath 里的 jar 路径是本机 ~/.m2 绝对路径，不入库）
+.project
+.classpath
+.settings/
+bin/
+src-gen/
+runtime-models/

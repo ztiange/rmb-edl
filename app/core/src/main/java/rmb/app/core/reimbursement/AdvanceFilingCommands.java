@@ -39,10 +39,11 @@ public class AdvanceFilingCommands {
     @Autowired
     private FilingLocks locks;
 
-    // 新建草稿（步骤 1）：引用已放款备用金申请，币种与费用归属沿生效方案定格
+    // 新建草稿（步骤 1）：引用已放款备用金申请，币种与费用归属沿生效方案定格。
+    // 放款后首张已由系统预建，已有活动草稿时返回该单，不重复建单（REV-EXP-55）。
     public ReimbursementOrder create(Employee employee, Long applicationId) {
         ExpenseApplication application = access.requireOwnApplication(applicationId, employee);
-        return reimbursementService.createOrder(employee, application);
+        return reimbursementService.ensureOrder(employee, application);
     }
 
     // 保存草稿（步骤 2–3、V16）：整单替换明细；事由与归属沿申请定格，收款资料不可编辑

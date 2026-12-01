@@ -36,7 +36,8 @@ package rmb.domain.fundexecution {
         inject taskOwners : TSKTaskOwners
     }
 
-    // 待匹配：声明办理后建，匹配成立即结束；解除匹配回到「已办理」会重新发出 awaitingMatch，
+    // 待匹配：执行确认后建，匹配成立即结束；付款安排此时已成立放款或补付，待匹配表示待核对；
+    // 退款安排仍待确认到账。解除匹配回到「已办理」会重新发出 awaitingMatch，
     // 每轮各建一条任务。同一安排因此可能有多条扩展，完成只能手工调用 closeOnMatching()——
     // task-finish on 会以 uniqueResult 取扩展，第二轮即抛 NonUniqueResultException。
     task-entity ArrangementMatchingTask for FundArrangement {

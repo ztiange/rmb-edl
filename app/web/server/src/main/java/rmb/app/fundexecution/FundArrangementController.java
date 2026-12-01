@@ -20,6 +20,7 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
+import rmb.app.core.fund.FundMatchOrchestrator;
 import rmb.domain.fundexecution.BankStatement;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
@@ -29,9 +30,9 @@ import rmb.domain.fundexecution.FundSourceRef;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeUser;
 
-// 资金安排（步骤 7，UC-01-01 步骤 7–8、UC-13-02 §7.1）：
-// 待办理 → 出纳声明「已办理」→ 进入待匹配列表；匹配候选按对方账号与基准日期取已入库流水。
-// 声明只登记事实，不动账、不改写流水；匹配成立后由确认端点联动放款登记。
+// 资金安排（UC-01-01 步骤 7–9、UC-13-02 §7.1）：
+// 待办理 → 出纳执行确认（登记「已办理」）→ 进入待匹配列表；匹配候选按对方账号与基准日期取已入库流水。
+// 付款安排在确认时即登记放款/补付；流水核对只记录匹配，不改写流水与资金事实。
 @RestController
 @RequestMapping("/api/fundexecution/arrangements")
 public class FundArrangementController {
@@ -57,10 +58,13 @@ public class FundArrangementController {
     private FundArrangementDAO arrangementDAO;
 
     @Autowired
-    private rmb.app.core.workflow.DomainTaskQuery domainTasks;
+    private rmb.app.core.workflow.TaskCenter taskCenter;
 
     @Autowired
     private FundConfirmationService confirmationService;
+
+    @Autowired
+    private FundMatchOrchestrator orchestrator;
 
     @Autowired
     private SessionSystemUserService systemUserService;
@@ -75,7 +79,8 @@ public class FundArrangementController {
     @Transactional(readOnly = true)
     public Map<String, Object> pending() {
         List<PendingArrangementDto> items = new ArrayList<>();
-        for (FundArrangement arrangement : domainTasks.myPendingArrangements()) {
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myPendingArrangements()) {
+            FundArrangement arrangement = task.target();
             if (arrangement.getFundDirection() != FundDirection.payment) {
                 continue;
             }
@@ -90,8 +95,8 @@ public class FundArrangementController {
     @Transactional(readOnly = true)
     public Map<String, Object> pendingMatch() {
         List<PendingMatchArrangementDto> items = new ArrayList<>();
-        for (FundArrangement arrangement : domainTasks.myMatchingArrangements()) {
-            items.add(toPendingMatchDto(arrangement));
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myMatchingArrangements()) {
+            items.add(toPendingMatchDto(task.target()));
         }
         return Map.of("items", items, "total", items.size());
     }
@@ -108,7 +113,7 @@ public class FundArrangementController {
             throw ApiRejection.forbidden("REFUND_DECLARATION_BY_OWNER_ONLY",
                     "退款办理声明须由借款员工本人在备用金结清页办理，出纳不代声明");
         }
-        arrangement.declare(employee.getName(), new Date());
+        orchestrator.declare(arrangement, employee.getName());
         return toPendingMatchDto(arrangement);
     }
 

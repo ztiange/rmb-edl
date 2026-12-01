@@ -4,13 +4,13 @@
                  xsi:schemaLocation="https://jakarta.ee/xml/ns/persistence/orm https://jakarta.ee/xml/ns/persistence/orm_3_0.xsd"
                  version="3.0">
   <!-- 测试运行时同时加载 edldomain 流程实体；显式表名避免通用词与平台实体冲突。 -->
-  <entity class="rmb.domain.accessctl.impl.AccountImpl" name="RmbAccount">
+  <entity class="rmb.domain.accessctl.Account" name="RmbAccount">
     <table name="rmb_account"/>
   </entity>
-  <entity class="rmb.domain.accessctl.impl.RoleImpl" name="RmbRole">
+  <entity class="rmb.domain.accessctl.Role" name="RmbRole">
     <table name="rmb_role"/>
   </entity>
-  <entity class="rmb.domain.accessctl.impl.GrantImpl" name="RmbGrant">
+  <entity class="rmb.domain.accessctl.Grant" name="RmbGrant">
     <table name="rmb_grant"/>
   </entity>
 </entity-mappings>

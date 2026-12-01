@@ -58,18 +58,18 @@ public class AdvanceApprovalController {
     @Autowired
     private IObjectFactory objectFactory;
 
+    @Autowired
+    private rmb.app.core.workflow.TaskCenter taskCenter;
+
     // 待审批列表：只呈现本人名下在办的备用金审批任务（归属快照），不暴露他人待办
     @GetMapping
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
     @Transactional(readOnly = true)
     public Map<String, Object> list() {
         List<PendingApprovalDto> items = new ArrayList<>();
-        for (TSKTask task : taskQuery.myProcessingTasks()) {
-            BusinessProcess process = ApprovalTaskQuery.processOf(task);
-            if (process instanceof ExpenseApplicationApproval approval
-                    && "PENDING".equals(approval.getOutcome())) {
-                items.add(toDto(approval, task));
-            }
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplicationApproval> task
+                : taskCenter.myAdvanceApprovals()) {
+            items.add(toDto(task.target(), task.task()));
         }
         return Map.of("items", items, "total", items.size());
     }

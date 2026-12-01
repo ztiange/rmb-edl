@@ -161,7 +161,8 @@ function readTool() {
   return {
     name: 'rmb_read',
     description:
-      '按对象类型读取事实：approval（审批单，省略 id 取本人待办列表）、arrangement（资金安排，省略 id 取列表）、' +
+      '按对象类型读取事实：approval（备用金申请审批单，省略 id 取本人待办列表）、filingApproval（报销审批单，省略 id 取本人待办列表）、' +
+      'filingApprovalFiling（报销审批单所审的整单，含明细与票据，需审批单 id）、arrangement（资金安排，省略 id 取列表）、' +
       'candidates（某安排的候选流水，需 arrangementId）、matches（有效匹配组）、filing / advanceFiling（两种填报）、' +
       'entries（消费主张）、invoices（票据）、statementBatches（流水批次）、company（公司开票抬头与税号）。' +
       '只读；不属本人的对象返回 not_found。',
@@ -173,6 +174,8 @@ function readTool() {
           type: 'string',
           enum: [
             'approval',
+            'filingApproval',
+            'filingApprovalFiling',
             'arrangement',
             'candidates',
             'matches',
@@ -184,7 +187,7 @@ function readTool() {
             'company',
           ],
         },
-        id: { type: 'string', description: '对象 id；candidates 时传安排 id。' },
+        id: { type: 'string', description: '对象 id；candidates 时传安排 id，filingApprovalFiling 时传审批单 id。' },
       },
       required: ['objectType'],
     },
@@ -196,6 +199,11 @@ function readTool() {
         switch (args?.objectType) {
           case 'approval':
             return ok(id ? await client().approval(id, requestId) : await client().approvals(requestId))
+          case 'filingApproval':
+            return ok(id ? await client().filingApproval(id, requestId) : await client().filingApprovals(requestId))
+          case 'filingApprovalFiling':
+            if (!id) return { status: 'error', message: 'filingApprovalFiling 需要 id（报销审批单 id）' }
+            return ok(await client().filingApprovalFiling(id, requestId))
           case 'arrangement':
             return ok(id ? await client().arrangement(id, requestId) : await client().arrangements(requestId))
           case 'candidates':
@@ -275,6 +283,8 @@ function actTool() {
             'abandonApplication',
             'approve',
             'reject',
+            'approveFiling',
+            'rejectFiling',
             'declare',
             'matchAuto',
             'matchManual',
@@ -308,7 +318,7 @@ function actTool() {
           description: '待确认凭据：上一次调用返回的 confirmation.proposalId。只在这个动作刚被确认过时使用一次。',
         },
         applicationId: { type: 'string' },
-        approvalId: { type: 'string' },
+        approvalId: { type: 'string', description: '审批单 id（approve / reject 为备用金申请审批单；approveFiling / rejectFiling 为报销审批单，取自待办 objectId）。' },
         arrangementId: { type: 'string' },
         matchId: { type: 'string' },
         filingId: { type: 'string', description: '报销单（填报草稿）id；消费登记必填，登记即归属该单。' },
@@ -365,7 +375,7 @@ function actTool() {
         purpose: { type: 'string', description: '公务事由（建/改/修订时必填）。' },
         costCenter: { type: 'string', description: '费用归属码（建/改/修订时必填）。' },
         amount: { type: 'string', description: '申请金额，十进制字符串（建/改/修订时必填）。' },
-        comment: { type: 'string', description: '审批意见（approve / reject 必填）。' },
+        comment: { type: 'string', description: '审批意见（approve / reject / approveFiling / rejectFiling 必填）。' },
         reason: { type: 'string', description: '作废原因。' },
         statementIds: { type: 'array', items: { type: 'string' }, description: '人工匹配选中的流水 id。' },
       },
@@ -391,6 +401,10 @@ function actTool() {
             return ok(await client().approve(args?.approvalId, args?.comment, args?.confirm, requestId))
           case 'reject':
             return ok(await client().reject(args?.approvalId, args?.comment, args?.confirm, requestId))
+          case 'approveFiling':
+            return ok(await client().approveFiling(args?.approvalId, args?.comment, args?.confirm, requestId))
+          case 'rejectFiling':
+            return ok(await client().rejectFiling(args?.approvalId, args?.comment, args?.confirm, requestId))
           case 'declare':
             return ok(await client().declare(args?.arrangementId, args?.confirm, requestId))
           case 'matchAuto':
@@ -477,7 +491,7 @@ function promptSection() {
         '',
         '### 可用工具',
         '- rmb_work：待办列表；每条带服务端算好的 actions 与卡点原因。**判断「接下来做什么」先看这里。**',
-        '- rmb_read：按对象类型读审批单 / 资金安排 / 候选流水 / 有效匹配组。',
+        '- rmb_read：按对象类型读审批单（备用金申请审批 approval、报销审批 filingApproval 及其整单 filingApprovalFiling）/ 资金安排 / 候选流水 / 有效匹配组。',
         '- rmb_act：办理动作；action 只能取对象 actions[].action 里出现过的值。',
         '- rmb_me：确认你现在代表谁、令牌能用多久。',
         '- rmb_applications / rmb_application / rmb_options：备用金申请与申请前置事实。',

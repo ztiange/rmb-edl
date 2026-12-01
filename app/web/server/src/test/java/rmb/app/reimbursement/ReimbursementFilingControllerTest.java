@@ -440,9 +440,9 @@ class ReimbursementFilingControllerTest {
                 .andExpect(jsonPath("$.code").value("FILING_NOT_DRAFT"));
     }
 
-    // V2（驳回后）：驳回回草稿后仍可作废；已成立的申请保留但不再复用，另起新填报成立新申请（REV-EXP-46）。
+    // V2/V8（驳回后）：驳回回草稿后仍可作废；已成立的申请保留，可在其上重新建单，同一申请至多一张活动单（REV-EXP-55）。
     @Test
-    void abandonsRejectedFilingWithoutReusingItsApplication() throws Exception {
+    void rebuildsRejectedFilingOnItsApplicationAfterAbandon() throws Exception {
         // 1. 提交后被驳回 → 回草稿，报销单已绑定首份直报申请
         String costCenter = "CC-FILE-7";
         MockHttpSession session = sessionOf(newClaimant("F1008", "孙八", "6222-F1008", costCenter));
@@ -484,25 +484,41 @@ class ReimbursementFilingControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("FILING_NOT_DRAFT"));
 
-        // 3. 另起新填报并提交 → 成立新的直报申请与新账户，不沿用原申请；
-        //    原单消费随作废一并作废（REV-EXP-51），新单须重新登记消费，票据已释放可复用
-        long secondFilingId = createFiling(session, "直报住宿（重填）", costCenter);
-        long secondEntryId = createEntry(session, secondFilingId, "500", "2026-11-20T10:00:00.000+00:00");
-        selectEvidence(session, secondFilingId, invoiceId);
-        mockMvc.perform(put(BASE + "/" + secondFilingId)
+        // 3. 在原申请上重新建单（V8、REV-EXP-55）：绑定同一申请，事由与归属沿申请只读；
+        //    原单消费随作废一并作废（REV-EXP-51），新单重新登记消费，票据已释放可复用
+        MvcResult rebuiltResult = mockMvc.perform(post(BASE + "/from-application/" + firstApplicationId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("draft"))
+                .andExpect(jsonPath("$.sourceApplicationId").value(firstApplicationId))
+                .andExpect(jsonPath("$.purpose").value("直报住宿"))
+                .andReturn();
+        long rebuiltFilingId = idOf(rebuiltResult);
+
+        // 4. 同一申请已有活动单时再次补报 → 拒绝，既有活动单不变
+        mockMvc.perform(post(BASE + "/from-application/" + firstApplicationId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isBadRequest());
+
+        // 5. 补齐材料并提交 → 不成立新申请、不重复开户，报销单仍引用原申请
+        long rebuiltEntryId = createEntry(session, rebuiltFilingId, "500", "2026-11-20T10:00:00.000+00:00");
+        selectEvidence(session, rebuiltFilingId, invoiceId);
+        mockMvc.perform(put(BASE + "/" + rebuiltFilingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content(saveBody("直报住宿（重填）", costCenter, secondEntryId, invoiceId, "500")))
+                        .content(saveBody("直报住宿", costCenter, rebuiltEntryId, invoiceId, "500")))
                 .andExpect(status().isOk());
-        mockMvc.perform(post(BASE + "/" + secondFilingId + "/submit")
+        mockMvc.perform(post(BASE + "/" + rebuiltFilingId + "/submit")
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("submitted"));
-        ReimbursementOrder second = orderDAO.findById(secondFilingId);
-        assertNotEquals(firstApplicationId, second.getSourceApplication().getId());
-        assertEquals(2, sizeOf(accountDAO.accountsOfEmployee(employeeIdOf("F1008"), EMPLOYEE_SOURCE)));
+        ReimbursementOrder rebuilt = orderDAO.findById(rebuiltFilingId);
+        assertEquals(firstApplicationId, rebuilt.getSourceApplication().getId());
+        assertEquals(1, sizeOf(accountDAO.accountsOfEmployee(employeeIdOf("F1008"), EMPLOYEE_SOURCE)));
     }
 
     // V4：员工主数据缺收款账户时拒绝建档，不产生填报（REV-EXP-28）。

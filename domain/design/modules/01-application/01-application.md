@@ -31,7 +31,7 @@
 | 备用金提交 | 额度与预算门禁通过后冻结材料、建立审批流程（审批人按「财务审批」职责解析） | 方案冻结，进入待审批；占用或审批人解析失败则阻断提交 |
 | 直报申请成立 | 直报报销单整单提交时与开户、报销单提交同成败成立；不独立办理 | 直报形式生效，开立余额为零的往来账户 |
 | 审批结果登记 | 登记批准或驳回（原样全额，见图 01a） | 批准备用金生效并形成放款安排；驳回退回可修改并释放本轮预算 |
-| 放款登记 | 「已办理＋匹配仍有效」时登记放款事实 | 开立账户、登记发放交易与正向往来变动，员工欠款成立 |
+| 放款登记 | 执行确认（「已办理」）后登记放款事实 | 开立账户、登记发放交易与正向往来变动，员工欠款成立 |
 | 备用金结清 | 按实际往来余额办理退款、差额补付或零余额平账 | 余额归零，备用金经济结清 |
 | 草稿作废 | 提交前放弃备用金申请 | 留痕不可再提交，另起新申请 |
 | 供报销引用 | 提供申请资格与事由、归属、收款账户快照 | 备用金创建报销即引用；直报提交时成立并绑定唯一报销单 |
@@ -67,7 +67,7 @@
 
 状态主体是具体形式子类，不是申请单：
 
-- **备用金形式**：草稿 → 待审批 → 已驳回 / 已生效待放款 → 已放款 → 经济结清，草稿可作废。关键迁移：提交守卫「门禁通过、预算占用成功且审批流程建立成功」；驳回释放本轮预算；批准原样全额并形成放款安排；放款登记守卫「已办理且匹配仍有效」，迁移同时开立费用往来账户、登记备用金发放交易及往来变动；经济结清守卫「对应往来余额归零」。
+- **备用金形式**：草稿 → 待审批 → 已驳回 / 已生效待放款 → 已放款 → 经济结清，草稿可作废。关键迁移：提交守卫「门禁通过、预算占用成功且审批流程建立成功」；驳回释放本轮预算；批准原样全额并形成放款安排；放款登记守卫「已办理」执行确认，迁移同时开立费用往来账户、登记备用金发放交易及往来变动，不等待流水匹配；经济结清守卫「对应往来余额归零」。放款成立后由报销侧据此预建首张空白报销草稿（[REV-EXP-55](../../../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)）。
 - **直报形式**：无独立草稿、提交与作废状态；报销单整单提交时随申请登记生效并开立零余额账户，不进入审批与放款状态（UC-02-03 步骤 6、[REV-EXP-45](../../../doc/decisions/2026-11-21-direct-report-unified-submission.md)）。
 
 账户关闭不进入形式状态机；关闭时点、前置条件与直报本期暂不关闭的选择见 §6 与 [05 设计书 §2.4](../05-current-account/05-current-account.md)。
@@ -100,7 +100,7 @@
 | 成立直报申请 | 报销（经编排） | 申请人、事由、费用归属 | 与报销单提交同一事务内登记生效并开立零余额账户；同成败、不独立办理 | [UC-02-03 步骤 6、V3](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md) |
 | 修订直报申请 | 报销（经编排） | 申请标识、本轮事由与费用归属 | 驳回后同一申请新增方案版本并重新生效，不重复开户 | UC-02-03 V5 |
 | 登记审批结果 | 审批流程（经编排） | 流程实例标识、结论（批准/驳回）、审批人、处理时间、意见或驳回原因 | 批准：形式生效、确定生效方案、形成放款安排；驳回：退回可修改、释放本轮预算，旧流程保留 | UC-01-01 步骤 5–6、V3 |
-| 登记放款 | 应用编排 | 申请标识、放款安排及有效匹配 | 形式转入已放款；开户、登记发放交易与正向往来变动，员工欠款成立 | UC-01-01 步骤 10 |
+| 登记放款 | 应用编排 | 申请标识、放款安排及执行确认 | 形式转入已放款；开户、登记发放交易与正向往来变动，员工欠款成立；报销侧据此预建首张空白报销草稿（[REV-EXP-55](../../../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)） | UC-01-01 步骤 9–10 |
 | 发起结清 | 借款员工或财务 | 申请标识 | 核验已放款且正余额，按余额形成退款安排 | [UC-01-03 步骤 1–3](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md) |
 | 登记结清收付 | 应用编排 | 结清安排（退款/补付）及有效匹配 | 登记退款或补付交易与往来变动，冲减对应欠款 | UC-01-03 步骤 6–7、V2 |
 | 登记经济结清 | 应用编排 | 申请标识 | 守卫对应往来余额归零：形式转入经济结清；平账路径无收付 | UC-01-03 步骤 8、V3 |
@@ -110,7 +110,7 @@
 
 | 接口 | 调用方 | 输入（业务事实） | 结果 | 用例锚点 |
 | --- | --- | --- | --- | --- |
-| 查询申请引用资格与内容 | 报销 | 申请标识 | 备用金的分类、事由、费用归属、收款账户快照及引用资格；不满足资格时拒绝关联。直报不查询预建资格，随整单提交成立 | [UC-02-02 §7](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md) |
+| 查询申请引用资格与内容 | 报销 | 申请标识 | 备用金的分类、事由、费用归属、收款账户快照及引用资格；不满足资格时拒绝关联。直报不查询预建资格，随整单提交成立；放款后首张报销草稿由报销侧按放款事件预建 | [UC-02-02 §7](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[REV-EXP-55](../../../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md) |
 
 余额与变动历史查询经往来结算服务（见 §3.4），不在本模块另建查询接口；员工维度余额汇总属查询投影。
 
@@ -135,7 +135,7 @@
 
 **放款登记**
 
-- 门禁为「已办理＋匹配仍有效」，匹配事实由资金执行提供，本模块不判定到账；登记后该匹配进入禁止直接解除的范围（[UC-13-02 §7.3](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md)）。
+- 门禁为「已办理」执行确认，放款不等待流水匹配；匹配事实由资金执行事后核对提供，本模块不判定到账；付款匹配不作为放款登记依据（[UC-13-02 §7.3](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md)）。
 - 放款未完成时保留既有事实前向恢复，已生效申请不回退、不重新审批（[UC-01-01 §4](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)）。
 
 **发起结清、收付登记与经济结清**
@@ -146,7 +146,7 @@
 
 **申请引用资格与内容查询**
 
-- 备用金仅放款确认后可被报销草稿关联（[REV-EXP-09](../../../doc/decisions/2026-11-14-advance-reference-eligibility.md)）；直报由一次整单提交成立一份申请并绑定唯一报销单，作废后申请保留但不再具有引用资格（[REV-EXP-26](../../../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md)、[REV-EXP-46](../../../doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)）。
+- 备用金仅执行确认后可被报销草稿关联（[REV-EXP-09](../../../doc/decisions/2026-11-14-advance-reference-eligibility.md)、[REV-EXP-54](../../../doc/decisions/2026-12-01-payment-on-execution-confirmation.md)）；直报由一次整单提交成立一份申请并绑定唯一报销单，作废后申请保留但不再具有引用资格（[REV-EXP-26](../../../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md)、[REV-EXP-46](../../../doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)）。
 - 事由、费用归属与收款账户沿申请快照，报销单不自带；生效后人员资料变更不影响当前申请。费用归属保存外部成本中心编码与名称，名称只用于展示，不随外部改名回写（[REV-ORG-05](../../../doc/decisions/2026-11-19-cost-center-external-catalog.md)）。
 
 **账户关闭（本模块作为调用方）**
@@ -162,7 +162,7 @@
 | 外部 | 接口内容 | 用途 |
 | --- | --- | --- |
 | 往来结算 | `openAccount`、`postTransaction`、`closeAccount`、`findByApplication`、`balanceOf`、`entriesOf`（[05 §3.1](../05-current-account/05-current-account.md)） | 两类开户、放款与结清记账、关闭、余额与变动历史查询 |
-| 资金执行 | 安排形成请求、办理声明、匹配确认与有效性核对 | 放款与结清收付的「已办理＋已匹配」门禁 |
+| 资金执行 | 安排形成请求、执行确认、匹配确认与有效性核对 | 放款以「已办理」成立；退款登记以匹配有效为前提 |
 | 预算系统（外部权威） | 预算占用、释放 | 备用金提交门禁、驳回释放；本应用只保存冻结引用 |
 | 审批流程引擎 | 流程实例建立与结论登记、节点责任人解析接口 | 备用金事前审批；参与者解析约定见[流程引擎公共衔接](../../../spec/cross-cutting/workflow-integration.md) |
 | 组织与员工（流程职责） | 按职责码读取唯一责任人 | 提交时确定备用金审批人（「财务审批」）；未指定则提交失败（[UC-11-05](../../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)） |
@@ -170,7 +170,7 @@
 
 ### 3.5 消息接口
 
-申请生效、放款确认、经济结清等消息接口后续补充，当前不定义。
+申请生效、执行确认、经济结清等消息接口后续补充，当前不定义。
 
 ## 4. 扩展
 
@@ -188,8 +188,8 @@
 | 申请单、方案与形式多态结构，方案版本与形式替换 | [UC-01-01 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[REV-EXP-20](../../../doc/decisions/2026-11-15-expense-application-proposal.md)、[REV-EXP-22](../../../doc/decisions/2026-11-15-form-owned-state-machines.md)、[REV-EXP-24](../../../doc/decisions/2026-11-15-form-polymorphic-behavior.md) |
 | 直报申请随整单提交同成败成立，不独立办理 | [UC-02-03 步骤 5–6、V3/V5](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[REV-EXP-45](../../../doc/decisions/2026-11-21-direct-report-unified-submission.md)、[REV-EXP-46](../../../doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md) |
 | 审批流程归备用金形式、直报无处理记录 | [REV-EXP-23](../../../doc/decisions/2026-11-15-approval-record-on-advance-form.md)、[UC-01-01 §2](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md) |
-| 备用金放款确认后开户、直报随整单提交开零余额账户 | [UC-01-01 步骤 10](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-02-03 步骤 6](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[REV-EXP-21](../../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[REV-EXP-45](../../../doc/decisions/2026-11-21-direct-report-unified-submission.md)、[05 设计书 §5](../05-current-account/05-current-account.md) |
-| 放款与结清门禁「已办理＋匹配仍有效」、登记后禁止直接解除 | [UC-01-01 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-01-03 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)、[UC-13-02 §7.3](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
+| 备用金执行确认后开户、直报随整单提交开零余额账户 | [UC-01-01 步骤 9](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-02-03 步骤 6](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)、[REV-EXP-21](../../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md)、[REV-EXP-45](../../../doc/decisions/2026-11-21-direct-report-unified-submission.md)、[05 设计书 §5](../05-current-account/05-current-account.md) |
+| 放款以执行确认成立；退款匹配登记后禁止直接解除，付款匹配以关账为界 | [UC-01-01 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-01-03 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)、[UC-13-02 §7.3](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md)、[REV-EXP-54](../../../doc/decisions/2026-12-01-payment-on-execution-confirmation.md) |
 | 结清入口、方向与金额，补付平账交回报销 | [UC-01-03 §6–§7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)、[REV-EXP-15](../../../doc/decisions/2026-11-14-independent-advance-settlement.md)、[REV-EXP-15A](../../../doc/decisions/2026-11-14-advance-settlement-directions.md) |
 | 三类具体交易归费用授权、不另设借款对象 | [REV-EXP-35](../../../doc/decisions/2026-11-17-expense-authorization-transactions.md)、[REV-EXP-36](../../../doc/decisions/2026-11-17-transaction-contexts.md)、[05 设计书 §4.2](../05-current-account/05-current-account.md) |
 | 资金安排来源与引用链、申请单不持有安排集合 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md)、图 06i |

@@ -107,7 +107,8 @@ public class FilingFacts {
                 selectedInvoices,
                 unpairedInvoices,
                 lines,
-                actions.forFiling(status, order.getSourceApplication() != null));
+                // 类别看单上的直报标志，不看有无来源申请：直报提交时申请同样生效，驳回回草稿后不能用它判类别
+                actions.forFiling(status, Boolean.FALSE.equals(order.getDirectFiling())));
     }
 
     public String statusOf(ReimbursementOrder order) {

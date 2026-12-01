@@ -470,8 +470,8 @@ package rmb.domain.authorder {
             assertEquals(secondApproval, approvalService.approvalOf(secondForm))
         }
 
-        // UC-01-01 步骤 7–10 + 借款时点：只有「已办理＋已匹配」后才成立借款、开账户并登记流水。
-        test-op registersDisbursementOnlyAfterMatch() : void {
+        // UC-01-01 步骤 7–9 + 借款时点：执行确认后即成立借款、开账户并登记流水；流水核对为事后证据（REV-EXP-54）。
+        test-op registersDisbursementAfterExecutionConfirmation() : void {
             // 1. 准备员工、提交并批准，形成 1000 元放款安排
             val employee := employeeDAO.^create('E010', '冯二')
             seedFixtures('E010', 'CC-010', '6222-0010', '冯二', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
@@ -486,26 +486,14 @@ package rmb.domain.authorder {
             assertNull(disbursementDAO.findByApplication(application.getId()))
             assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
 
-            // 3. 安排未声明或未匹配时登记放款 → 应被拒绝
+            // 3. 待办理时登记放款 → 应被拒绝；执行确认后登记 → 开立往来账户并登记备用金发放交易与欠款流水
             try {
                 applicationService.registerDisbursement(application, new Date())
-                fail('unmatched arrangement should not register disbursement')
+                fail('pending arrangement should not register disbursement')
             } catch (e : Exception) {
             }
             assertNull(disbursementDAO.findByApplication(application.getId()))
             arrangement.declare('出纳A', new Date())
-            try {
-                applicationService.registerDisbursement(application, new Date())
-                fail('declared but unmatched arrangement should not register disbursement')
-            } catch (e : Exception) {
-            }
-            assertNull(disbursementDAO.findByApplication(application.getId()))
-
-            // 4. 导入等额出账流水并确认 → 安排转已匹配
-            matchArrangement(arrangement, 'B-1001', '6222-0010', 'COMPANY-001')
-            assertTrue(arrangement.isMatched)
-
-            // 5. 登记放款 → 此刻才开立往来账户并登记备用金发放交易与欠款流水
             val account := applicationService.registerDisbursement(application, new Date())
             assertTrue(advanceForm(application).isDisbursed)
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
@@ -517,12 +505,17 @@ package rmb.domain.authorder {
             val transaction := disbursementDAO.findByApplication(application.getId())
             assertNotNull(transaction)
             assertEquals(application.getId(), transaction.application.getId())
-            assertEquals(arrangement.matchGroup.getId(), Long.parseLong(transaction.matchId))
             assertEquals(transaction.getId(), account.entries.get(0).transaction.getId())
             assertEquals(transaction, account.entries.get(0).transaction)
             assertTrue(account.entries.get(0).transaction instanceof DisbursementTransaction)
 
-            // 6. 重复登记 → 应被拒绝，欠款不翻倍
+            // 4. 导入等额出账流水并核对 → 安排转已匹配；发放交易与余额不变
+            matchArrangement(arrangement, 'B-1001', '6222-0010', 'COMPANY-001')
+            assertTrue(arrangement.isMatched)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(transaction, disbursementDAO.findByApplication(application.getId()))
+
+            // 5. 重复登记 → 应被拒绝，欠款不翻倍
             try {
                 applicationService.registerDisbursement(application, new Date())
                 fail('duplicate disbursement should be rejected')
@@ -531,7 +524,7 @@ package rmb.domain.authorder {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertEquals(1, account.entries.size)
 
-            // 7. 后置条件：预算占用保留，不因放款完成而释放
+            // 6. 后置条件：预算占用保留，不因放款完成而释放
             assertFalse(occupancyDAO.findByRef(application.effectiveProposal.budgetOccupancyRef).released)
             assertEquals(0, budgetDAO.budgetFor('CC-010', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
         }
@@ -638,11 +631,10 @@ package rmb.domain.authorder {
             result
         }
 
-        // 放款：出纳声明 → 流水导入 → 执行确认 → 登记放款（此时成立借款）。
+        // 放款：出纳执行确认 → 登记放款（此时成立借款）；流水核对可按需另行发起。
         private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ExpenseCurrentAccount {
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
-            val form := advanceForm(application)
-            matchArrangement(arrangement, bankRef, form.receivingAccount.accountNo, companyAccount)
+            arrangement.declare('出纳A', new Date())
             applicationService.registerDisbursement(application, new Date())
         }
 

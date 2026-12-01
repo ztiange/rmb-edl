@@ -40,11 +40,11 @@
 
 | 依赖方 | 被依赖方 | 依赖内容 | 依据 |
 | --- | --- | --- | --- |
-| 消费与报销 | 费用申请 | 引用申请资格与归属：备用金放款确认后方可关联报销草稿；直报申请至多关联一张报销单 | [REV-EXP-09](../../../doc/decisions/2026-11-14-advance-reference-eligibility.md)、[REV-EXP-26](../../../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md) |
+| 消费与报销 | 费用申请 | 引用申请资格与归属：备用金执行确认后方可关联报销草稿；直报申请至多关联一张报销单 | [REV-EXP-09](../../../doc/decisions/2026-11-14-advance-reference-eligibility.md)、[REV-EXP-26](../../../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md) |
 | 消费与报销 | 消费凭证 | 报销声明 `ConsumptionEvidenceRef`，只取金额、币种与开票日期；凭证先选入报销单并建立单级占用，再与本单明细配对。来源绑定由消费凭证模块适配，准入凭证实体不反向依赖报销 | [UC-02-02](../../../spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md)、[REV-EXP-52](../../../doc/decisions/2026-11-30-reimbursement-evidence-selection.md)、[04i](../04-reimbursement/uml/04i-evidence-integration.svg) |
-| 费用申请 | 往来结算 | 开户与记账：放款确认后开户并登记发放交易，退款、企业补付同经账户服务 | [05 设计书 §3.1](../05-current-account/05-current-account.md)、[REV-EXP-21](../../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md) |
+| 费用申请 | 往来结算 | 开户与记账：执行确认后开户并登记发放交易，退款、企业补付同经账户服务 | [05 设计书 §3.1](../05-current-account/05-current-account.md)、[REV-EXP-21](../../../doc/decisions/2026-11-15-advance-loan-at-disbursement.md) |
 | 消费与报销 | 往来结算 | 公司认账生效后登记认账交易，冲减往来余额 | [REV-EXP-36](../../../doc/decisions/2026-11-17-transaction-contexts.md) |
-| 费用申请、消费与报销 | 资金执行 | 收付交易同时引用一份资金安排与一份有效匹配；「已办理＋匹配仍有效」是登记门禁 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md)、[UC-13-02](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md) |
+| 费用申请、消费与报销 | 资金执行 | 退款交易引用有效匹配；付款交易在「已办理」后创建，不以匹配为条件；退款登记门禁为「已办理＋匹配仍有效」 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md)、[UC-13-02](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md) |
 | 费用申请、消费与报销 | 资金执行（引用契约） | 资金执行定义 `FundSourceRef`；备用金安排绑定费用申请单，直报补付安排绑定报销单 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md)、图 06i |
 | 全部业务模块 | 访问控制 | 受保护动作执行前经权限判定：账号正常、角色启用、授权启用 | [UC-12-01](../../../spec/modules/module-12-access-control/use-cases/UC-12-01-角色与权限配置.md)、[REV-AC-01](../../../doc/decisions/2026-11-15-account-state-integrity.md) |
 | 费用申请 | 组织与员工 | 保存申请方案时取得收款账户；户名须与申请人一致；费用归属经本模块声明的外部成本中心只读契约按员工查询 | [REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)、[REV-ORG-05](../../../doc/decisions/2026-11-19-cost-center-external-catalog.md)、[REV-EXP-19](../../../doc/decisions/2026-11-15-advance-receiving-account-required.md)、[REV-EXP-28](../../../doc/decisions/2026-11-15-direct-receiving-account.md) |

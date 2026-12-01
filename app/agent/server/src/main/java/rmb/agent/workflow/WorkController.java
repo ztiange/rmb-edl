@@ -25,6 +25,7 @@ import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.MatchGroup;
 import rmb.domain.fundexecution.MatchGroupDAO;
 import rmb.domain.reimbursement.DirectFilingCriteria;
+import rmb.domain.reimbursement.ReimbursementApproval;
 import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.organization.Employee;
 import rmb.agent.channel.Actions;
@@ -63,7 +64,7 @@ public class WorkController {
     private IObjectFactory objectFactory;
 
     @Autowired
-    private rmb.app.core.workflow.DomainTaskQuery domainTasks;
+    private rmb.app.core.workflow.TaskCenter taskCenter;
 
     @Autowired
     private Subjects subjects;
@@ -79,6 +80,9 @@ public class WorkController {
 
     @Autowired
     private ApprovalController approvals;
+
+    @Autowired
+    private FilingApprovalController filingApprovals;
 
     @Autowired
     private FundFacts fundFacts;
@@ -104,13 +108,15 @@ public class WorkController {
         if (!allowed(accountId, Permissions.AUTHORDER, Permissions.APPLY_ADVANCE)) {
             return items;
         }
-        for (ExpenseApplication application : domainTasks.myAdvanceApplications()) {
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myAdvanceApplications()) {
+            ExpenseApplication application = task.target();
             Facts.Application fact = applicationFacts.of(application);
             Facts.Actions available = actions.forApplication(application);
             if (available.actions().isEmpty()) {
                 continue;
             }
-            items.add(new Facts.WorkItem("expenseApplication", application.getId(), fact.purpose(),
+            items.add(new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                    "expenseApplication", application.getId(), fact.purpose(),
                     fact.status(), fact.amount(), fact.currency(), available));
         }
         return items;
@@ -123,7 +129,8 @@ public class WorkController {
         if (!allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT)) {
             return items;
         }
-        for (ReimbursementOrder order : domainTasks.myFilingOrders()) {
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<ReimbursementOrder> task : taskCenter.myFilingOrders()) {
+            ReimbursementOrder order = task.target();
             if (!Boolean.TRUE.equals(order.getDirectFiling())) {
                 continue;
             }
@@ -131,7 +138,8 @@ public class WorkController {
             if (fact.actions().actions().isEmpty()) {
                 continue;
             }
-            items.add(new Facts.WorkItem("directFiling", order.getId(), fact.purpose(),
+            items.add(new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                    "directFiling", order.getId(), fact.purpose(),
                     fact.status(), fact.reimburseTotal(), fact.currency(), fact.actions()));
         }
         return items;
@@ -144,7 +152,8 @@ public class WorkController {
         if (!allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE)) {
             return items;
         }
-        for (ReimbursementOrder order : domainTasks.myFilingOrders()) {
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<ReimbursementOrder> task : taskCenter.myFilingOrders()) {
+            ReimbursementOrder order = task.target();
             if (!Boolean.FALSE.equals(order.getDirectFiling())) {
                 continue;
             }
@@ -152,22 +161,33 @@ public class WorkController {
             if (fact.actions().actions().isEmpty()) {
                 continue;
             }
-            items.add(new Facts.WorkItem("advanceFiling", order.getId(), fact.purpose(),
+            items.add(new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                    "advanceFiling", order.getId(), fact.purpose(),
                     fact.status(), fact.reimburseTotal(), fact.currency(), fact.actions()));
         }
         return items;
     }
 
-    // 审批人侧：只取本人名下在办任务（流程启动时的责任人快照）
+    // 审批人侧：只取本人名下在办任务（流程启动时的责任人快照）；备用金申请审批与报销审批各按自己的权限取数
     private List<Facts.WorkItem> approvalWork(String accountId) {
         List<Facts.WorkItem> items = new ArrayList<>();
-        if (!allowed(accountId, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)) {
-            return items;
+        if (allowed(accountId, Permissions.AUTHORDER, Permissions.APPROVE_ADVANCE)) {
+            for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplicationApproval> task : taskCenter.myAdvanceApprovals()) {
+                ExpenseApplicationApproval approval = task.target();
+                Facts.Approval fact = approvals.factOf(approval);
+                items.add(new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                        "advanceApproval", approval.getId(), fact.purpose(),
+                        "pending", fact.amount(), fact.currency(), fact.actions()));
+            }
         }
-        for (ExpenseApplicationApproval approval : approvals.pendingOwned()) {
-            Facts.Approval fact = approvals.factOf(approval);
-            items.add(new Facts.WorkItem("advanceApproval", approval.getId(), fact.purpose(),
-                    "pending", fact.amount(), fact.currency(), fact.actions()));
+        if (allowed(accountId, Permissions.REIMBURSEMENT, Permissions.APPROVE_FILING)) {
+            for (rmb.app.core.workflow.TaskCenter.EntityTask<ReimbursementApproval> task : taskCenter.myReimbursementApprovals()) {
+                ReimbursementApproval approval = task.target();
+                Facts.Approval fact = filingApprovals.factOf(approval);
+                items.add(new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                        "reimbursementApproval", approval.getId(), fact.purpose(),
+                        "pending", fact.amount(), fact.currency(), fact.actions()));
+            }
         }
         return items;
     }
@@ -177,20 +197,21 @@ public class WorkController {
         List<Facts.WorkItem> items = new ArrayList<>();
         boolean canHandle = allowed(accountId, Permissions.FUNDEXECUTION, Permissions.HANDLE_ARRANGEMENT);
         if (canHandle) {
-            for (FundArrangement arrangement : domainTasks.myPendingArrangements()) {
+            for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myPendingArrangements()) {
+                FundArrangement arrangement = task.target();
                 if (arrangement.getFundDirection() != FundDirection.payment) {
                     continue;
                 }
-                items.add(arrangementItem(arrangement));
+                items.add(arrangementItem(task));
             }
-            for (FundArrangement arrangement : domainTasks.myMatchingArrangements()) {
-                items.add(arrangementItem(arrangement));
+            for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myMatchingArrangements()) {
+                items.add(arrangementItem(task));
             }
         }
         if (allowed(accountId, Permissions.FUNDEXECUTION, Permissions.RELEASE_MATCH)) {
             for (MatchGroup matchGroup : matchGroupDAO.activeMatches()) {
                 Facts.Match fact = fundFacts.of(matchGroup);
-                items.add(new Facts.WorkItem("matchGroup", matchGroup.getId(),
+                items.add(new Facts.WorkItem(null, "matchGroup", "matchGroup", matchGroup.getId(),
                         "匹配组 " + matchGroup.getId(), "active", fact.netAmount(), fact.currency(),
                         fact.actions()));
             }
@@ -198,10 +219,12 @@ public class WorkController {
         return items;
     }
 
-    private Facts.WorkItem arrangementItem(FundArrangement arrangement) {
+    private Facts.WorkItem arrangementItem(rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task) {
+        FundArrangement arrangement = task.target();
         Facts.Arrangement fact = fundFacts.of(arrangement);
         String status = "matched".equals(fact.status()) ? "matched" : fact.status();
-        return new Facts.WorkItem("fundArrangement", arrangement.getId(), fact.sourceDescription(),
+        return new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                "fundArrangement", arrangement.getId(), fact.sourceDescription(),
                 status, fact.amount(), fact.currency(), fact.actions());
     }
 

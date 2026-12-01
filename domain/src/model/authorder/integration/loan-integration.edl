@@ -40,13 +40,12 @@ package rmb.domain.authorder.integration {
         }
     }
 
+    // 解除守卫的「使用」只认退款登记：付款（发放、补付）不再以匹配为依据，
+    // 其匹配属事后核对，解除边界改由关账/证据闭环（UC3）决定（REV-EXP-54）。
     service FundTransactionUsage implements MatchUsagePort {
         op isUsed(matchId : Long) : Boolean {
             val value := String.valueOf(matchId)
-            val disbursed := #[from DisbursementTransaction as t where t.matchId = {value}].list.size > 0
-            val refunded := #[from RefundTransaction as t where t.matchId = {value}].list.size > 0
-            val supplemented := #[from SupplementTransaction as t where t.matchId = {value}].list.size > 0
-            disbursed || refunded || supplemented
+            #[from RefundTransaction as t where t.matchId = {value}].list.size > 0
         }
     }
 
@@ -93,7 +92,8 @@ package rmb.domain.authorder.integration {
             application
         }
 
-        // 步骤 9–10：按「已办理＋已匹配」登记放款；此时才开立往来账户并登记备用金发放交易。
+        // 步骤 9：按执行确认（「已办理」）登记放款；此时开立往来账户并登记备用金发放交易。
+        // 不再要求「已匹配」，流水核对是事后证据核对（REV-EXP-54）。
         op registerDisbursement(application : ExpenseApplication, disbursedAt : Date) : ExpenseCurrentAccount {
             Assert(application !== null, '费用申请不能为空')
             Assert(disbursedAt !== null, '放款时间不能为空')
@@ -105,15 +105,13 @@ package rmb.domain.authorder.integration {
             val sourceName := typeof(ExpenseApplication).getName()
             val arrangement := arrangementDAO.findBySource(application.getId(), sourceName)
             Assert(arrangement !== null, '放款安排不存在')
-            Assert(arrangement.isMatched, '放款尚未确认已匹配，不能登记欠款')
-            Assert(arrangement.matchGroup.isActive, '收付登记必须使用仍然有效的匹配')
+            Assert(arrangement.isDeclared || arrangement.isMatched, '放款安排尚未执行确认，不能登记欠款')
             Assert(disbursementDAO.findByApplication(application.getId()) === null, '该备用金申请已登记发放交易')
             Assert(accountDAO.findByApplication(application.getId(), sourceName) === null, '该备用金申请已开立往来账户')
 
             val account := accountDAO.^create(ref-build ExpenseApplicationRef(application), application.applicant,
                 ExpenseAccountSourceType.advance, disbursedAt, form.amount.currency)
-            val transaction := disbursementDAO.^create(application, String.valueOf(arrangement.matchGroup.getId()),
-                disbursedAt)
+            val transaction := disbursementDAO.^create(application, disbursedAt)
             account.postTransaction(transaction, copyMoney(form.amount), disbursedAt)
             form.markDisbursed(disbursedAt)
             account
@@ -188,14 +186,13 @@ package rmb.domain.authorder.integration {
         }
 
         // 企业补付：公司欠员工时增加余额，承接备用金差额补付与直报补付。
-        op registerSupplement(application : ExpenseApplication, matchId : String,
-                registeredAt : Date, amount : Money) : ExpenseCurrentAccount {
+        // 补付属公司付款，执行确认后即登记，不以匹配为条件。
+        op registerSupplement(application : ExpenseApplication, registeredAt : Date, amount : Money) : ExpenseCurrentAccount {
             Assert(application !== null, '费用申请不能为空')
             Assert(amount !== null && amount.amount.signum() > 0, '补付金额必须为正')
             val account := accountFor(application)
             Assert(account.balance.amount.signum() < 0, '只有公司欠员工时才能登记补付')
-            matchGroupDAO.requireActiveById(matchId)
-            val transaction := supplementDAO.^create(application, matchId, registeredAt)
+            val transaction := supplementDAO.^create(application, registeredAt)
             account.postTransaction(transaction, copyMoney(amount), registeredAt)
             account
         }

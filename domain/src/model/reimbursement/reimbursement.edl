@@ -164,10 +164,13 @@ package rmb.domain.reimbursement {
 
         // 直报填报整单保存（UC-02-03 V1、§7）：收款资料由系统按员工主数据取得后写入，员工不可编辑；
         // 费用归属名称取保存时的外部目录值（REV-ORG-05）。建档、编辑与提交共用本入口。
+        // 补报或作废后重建的草稿绑定已生效申请，事由、归属与收款账户沿申请只读（V8、REV-EXP-55）。
         op refreshDirectFiling(operator : Employee, purpose : String, costCenter : String,
                 account : EmployeeReceivingAccount) : void {
             assertDraftOperator(operator)
             Assert(this.directFiling, '只有直报填报可更新直报信息')
+            Assert(this.sourceApplication === null || this.submittedAt !== null,
+                '补报的事由、费用归属与收款账户沿申请，不能修改')
             Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
             Assert(account !== null && account.accountNo !== null && account.accountNo.trim.length > 0
@@ -185,6 +188,17 @@ package rmb.domain.reimbursement {
         op assertAdvanceDraftOf(operator : Employee) : void {
             assertDraftOperator(operator)
             Assert(!this.directFiling, '只有备用金报销可执行此操作')
+        }
+
+        // 活动报销单：未结清且未作废，即草稿、待审批、已认账待结算三态（REV-EXP-55）。
+        op isActiveFiling() : Boolean {
+            this.settledAt === null && this.abandonedAt === null
+        }
+
+        // UC-01-03 §7：结清发起时由系统作废空白活动草稿并留痕；空白判定（无消费、无明细、无凭证）由服务按查询校验。
+        op voidEmptyDraftBySystem() : void {
+            Assert(this.isDraft && this.submittedAt === null, '只有从未提交的草稿可由系统作废')
+            this.abandon('系统', new Date(), '结清发起时自动作废空白草稿')
         }
 
         // 步骤 2 / UC-02-03 步骤 3：默认沿用消费金额装配明细；草稿允许暂缺凭证配对，提交时由门禁把关。
@@ -470,7 +484,7 @@ package rmb.domain.reimbursement {
             }
 
             on effective {
-                // 步骤 13 / V5 / V7：差额结算完成（补付/退款已匹配）或平账/中间张无差额→结清。
+                // 步骤 13 / V5 / V7：差额结算完成（补付执行确认或退款匹配成立）或平账/中间张无差额→结清。
                 input settle(settledAt : Date) {
                     Assert(settledAt !== null, '结清时间不能为空')
                     this.settledAt := settledAt
@@ -539,7 +553,7 @@ package rmb.domain.reimbursement {
         // 排除已作废业务状态，不依赖运行时通用 active 标记。
         op isEvidenceOccupied(evidenceId : Long, source : String) : Boolean {
             getObjectFactory().createGenericQuery(ReimbursementOrder,
-                "select o from rmb.domain.reimbursement.impl.ReimbursementOrderImpl as o "
+                "select o from rmb.domain.reimbursement.ReimbursementOrder as o "
                 + "join o.selectedEvidences as ev "
                 + "where ev.id = :id and ev.source = :source and o.abandonedAt is null")
                 .setParameter('id', evidenceId)
@@ -549,7 +563,7 @@ package rmb.domain.reimbursement {
 
         op isEvidenceOccupiedByOther(evidenceId : Long, source : String, excludeOrderId : Long) : Boolean {
             getObjectFactory().createGenericQuery(ReimbursementOrder,
-                "select o from rmb.domain.reimbursement.impl.ReimbursementOrderImpl as o "
+                "select o from rmb.domain.reimbursement.ReimbursementOrder as o "
                 + "join o.selectedEvidences as ev "
                 + "where ev.id = :id and ev.source = :source "
                 + "and o.id <> :excludeOrderId and o.abandonedAt is null")
@@ -599,6 +613,47 @@ package rmb.domain.reimbursement {
         op findEffectiveBySourceApplication(applicationId : Long, source : String) : ReimbursementOrder {
             #[from ReimbursementOrder as o where o.sourceApplication.id = {applicationId}].list.findFirst[
                 it.sourceApplication.getSource() == source && it.isEffective
+            ]
+        }
+
+        // 活动报销单：同一费用申请至多一张未结清且未作废的报销单（REV-EXP-55）。
+        op activeOf(applicationId : Long, source : String) : ReimbursementOrder {
+            #[from ReimbursementOrder as o where o.sourceApplication.id = {applicationId}].list.findFirst[
+                it.sourceApplication !== null && it.sourceApplication.getSource() == source
+                    && it.settledAt === null && it.abandonedAt === null
+            ]
+        }
+
+        // 提交时校验：除本单外，该申请不得再有其它活动报销单（REV-EXP-55）。
+        op activeOtherThan(applicationId : Long, source : String, excludeOrderId : Long) : ReimbursementOrder {
+            #[from ReimbursementOrder as o where o.sourceApplication.id = {applicationId}].list.findFirst[
+                it.getId() != excludeOrderId && it.sourceApplication !== null
+                    && it.sourceApplication.getSource() == source
+                    && it.settledAt === null && it.abandonedAt === null
+            ]
+        }
+
+        // 单内是否已登记消费：空白草稿判定按查询取权威结果，避免同会话集合未刷新的假空白（UC-01-03 §7）。
+        op hasEntries(orderId : Long) : Boolean {
+            #[from ExpenseEntry as e where e.reimbursementOrder.id = {orderId}].list.size > 0
+        }
+
+        // UC-02-03 V8：补报或作废后重建——创建即绑定已生效直报申请，事由、归属与收款账户沿申请。
+        op ^createDirectDraftOn(applicant : ApplicantRef, sourceApplication : ExpenseApplicationRef,
+                currency : String, costCenter : String, costCenterName : String, purpose : String,
+                accountNo : String, accountName : String) : ReimbursementOrder {
+            Assert(applicant !== null, '申请人不能为空')
+            Assert(sourceApplication !== null, '费用申请不能为空')
+            Assert(currency !== null && currency.trim.length > 0, '币种不能为空')
+            Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
+            Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
+            create ReimbursementOrder(applicant, currency, costCenter)[
+                it.directFiling := true
+                it.sourceApplication := sourceApplication
+                it.purpose := purpose
+                it.costCenterName := costCenterName
+                it.receivingAccountNo := accountNo
+                it.receivingAccountName := accountName
             ]
         }
     }

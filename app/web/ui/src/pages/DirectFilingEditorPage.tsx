@@ -368,6 +368,8 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   }
 
   const editable = detail.status === 'draft' || detail.status === 'rejected';
+  // 补报或作废后重建：草稿已绑定既有直报申请，事由、归属与收款账户沿申请只读（V8、REV-EXP-55）
+  const boundSupplement = !isAdvance && detail.sourceApplicationId != null && detail.submittedAt == null;
   const options = optionsQuery.data;
   const entries = entriesQuery.data ?? [];
   const invoices = invoicesQuery.data ?? [];
@@ -729,7 +731,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
               <Form.Item label="公务事由" required style={{ marginBottom: 16 }}>
                 <Input.TextArea
                   value={purpose}
-                  disabled={!editable}
+                  disabled={!editable || boundSupplement}
                   rows={3}
                   maxLength={200}
                   showCount
@@ -740,10 +742,15 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                   }}
                 />
               </Form.Item>
-              <Form.Item label="费用归属" required style={{ marginBottom: 0 }}>
+              <Form.Item
+                label="费用归属"
+                required
+                style={{ marginBottom: 0 }}
+                extra={boundSupplement ? '补报的事由与费用归属沿原申请，不可修改' : undefined}
+              >
                 <Select
                   value={costCenter || undefined}
-                  disabled={!editable}
+                  disabled={!editable || boundSupplement}
                   loading={optionsQuery.isLoading}
                   placeholder="选择费用归属"
                   options={(options?.costCenters ?? []).map((item) => ({

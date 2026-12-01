@@ -77,10 +77,11 @@ public class AdvanceFilingController {
     public record SaveRequest(List<LineRequest> lines) {
     }
 
-    // 可关联的备用金申请：已放款且未经济结清，余额供页面提示分次报销。
+    // 可关联的备用金申请：已放款且未经济结清，余额供页面提示分次报销；
+    // activeOrderId 为放款后系统预建（或员工已建）的活动报销草稿，页面据此进入填报而不是再建（REV-EXP-55）。
     public record ApplicationOption(Long id, String purpose, String costCenter, String costCenterName,
             BigDecimal amount, String currency, String receivingAccountNo, String receivingAccountName,
-            BigDecimal balance) {
+            BigDecimal balance, Long activeOrderId) {
     }
 
     public record OptionsDto(String employeeId, String employeeName,
@@ -168,13 +169,15 @@ public class AdvanceFilingController {
                 continue;
             }
             ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(), APPLICATION_SOURCE);
+            ReimbursementOrder activeOrder = orderDAO.activeOf(application.getId(), APPLICATION_SOURCE);
             applications.add(new ApplicationOption(application.getId(), proposal.getPurpose(),
                     proposal.getCostCenter(), proposal.getCostCenterName(),
                     form.getAmount() == null ? null : form.getAmount().getAmount(),
                     form.getAmount() == null ? null : form.getAmount().getCurrency(),
                     form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountNo(),
                     form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountName(),
-                    account == null || account.getBalance() == null ? null : account.getBalance().getAmount()));
+                    account == null || account.getBalance() == null ? null : account.getBalance().getAmount(),
+                    activeOrder == null ? null : activeOrder.getId()));
         }
         return new OptionsDto(employee.getEmployeeId(), employee.getName(),
                 company == null ? null : company.getFullName(),

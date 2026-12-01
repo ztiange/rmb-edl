@@ -88,24 +88,64 @@ cd .. && mvn package
 
 只构建 / 测试一个通道及其依赖：`mvn -pl app/web/server -am package` 或 `mvn -pl app/agent/server -am package`。
 
-两个通道是两个进程，必须连同一个数据库（令牌与业务事实都要跨进程可见）。开发默认的 HSQLDB 嵌入式文件库只能被一个进程打开，
-双进程联调请用 HSQLDB server 模式或 MySQL：
+两个通道是两个进程，必须连同一个数据库（令牌与业务事实都要跨进程可见）。开发运行使用 Docker 里的
+PostgreSQL 16 容器 `rmb-postgres`（`127.0.0.1:5433`），数据库 `rmb_edl`；容器已存在时脚本直接复用，
+不存在时按默认镜像创建。测试仍用 HSQLDB 内存库，生产是 MySQL，三者互不影响。
 
 ```bash
-# 1. 起共享库（示例：HSQLDB server 模式）
-java -cp ~/.m2/repository/org/hsqldb/hsqldb/2.7.4/hsqldb-2.7.4.jar org.hsqldb.server.Server \
-  --database.0 file:/tmp/rmb-dev/db --dbname.0 rmb --port 9010
-
-# 2. 页面通道（先起，负责开发种子）
-cd app && java -jar web/server/target/rmb-web.jar --db.url='jdbc:hsqldb:hsql://localhost:9010/rmb'
-
-# 3. 助手通道（不播种，只读同一库）
-cd app && java -jar agent/server/target/rmb-agent.jar --db.url='jdbc:hsqldb:hsql://localhost:9010/rmb'
+scripts/rmb-dev.sh start      # 起 PostgreSQL 容器（如需）+ 页面通道 + 助手通道
+scripts/rmb-dev.sh status     # 进程 / 端口 / 容器 / 构建产物是否已过期
+scripts/rmb-dev.sh restart    # 换用最新构建产物重启两个通道
+scripts/rmb-dev.sh stop       # 停两个通道；stop --all 连 PostgreSQL 容器一起停
+scripts/rmb-dev.sh db-start   # 只起 PostgreSQL 容器
+scripts/rmb-dev.sh db-reset   # 停通道后重建 rmb_edl 数据库
+scripts/rmb-dev.sh logs web   # 跟踪日志：web | agent | db（db 走 docker logs）
 ```
 
-单进程开发仍可只用页面通道（端口 8081，`app/data/devdb`）。
+agent-driven 调试有两个项目级 skill（会话语义：起环境、发令牌、开张三/李四的 agent 页面）：
 
-首次启动时开发种子会创建 `admin` 账号，随机初始密码只在控制台打印一次；登录后必须立即修改。开发库为 `app/data/devdb`（HSQLDB 文件库，不入版本库）。
+```bash
+scripts/rmb-agent-dev.sh up          # 后端三件套 + E1001 令牌/env；up --build 先构建
+scripts/rmb-agent-dev.sh status      # 进程/端口/jar/dev-confirm/令牌到期
+scripts/rmb-agent-pages.sh open      # 打开张三 3080、李四 3081 的 agent 页面
+scripts/rmb-agent-pages.sh refresh   # 重开最新启动 URL；restart 用新 token 重启实例
+```
+
+- `.dsh/skills/rmb-agent-dev/` 与 `.dsh/skills/rmb-agent-pages/` 是说明入口；具体命令在 `scripts/`。
+- 两个 DSH web 实例沿用全局 `rmb-agent-web` profile；`restart` 会写该 profile，需在终端运行（agent 沙箱会拦）。
+
+**不要对着 `target/` 里的 jar 直接 `java -jar` 跑开发环境。** Spring Boot 的嵌套 jar 是懒加载：
+已加载的类照常工作，第一次才用到的类则 `ClassNotFoundException`。只要进程起来之后有人 `mvn package`，
+原 jar 被原地重写，进程不会退出、端口还在听，但请求永远得不到响应——首次加载的类往往正好在打异常日志的路径上，
+异常还会打死 Tomcat 的 socket 线程。脚本每次启动把 jar 复制到 `/tmp/rmb-run/jars/` 再运行，
+`target/` 里怎么重建都不影响在跑的进程；`status` 会提示「已更新 → 需 restart 生效」。
+
+手工等价命令（自己负责构建时不在跑）：
+
+```bash
+# 1. 起 PostgreSQL 容器（已有 rmb-postgres 时直接 docker start）
+docker start rmb-postgres
+
+# 2. 页面通道（先起，负责开发种子）
+cd app && java -Dhibernate.auto_quote_keyword=true -jar web/server/target/rmb-web.jar \
+  --db.driver=org.postgresql.Driver \
+  --db.url='jdbc:postgresql://127.0.0.1:5433/rmb_edl' --db.user=postgres --db.password=postgres
+
+# 3. 助手通道（不播种，只读同一库）
+cd app && java -Dhibernate.auto_quote_keyword=true -jar agent/server/target/rmb-agent.jar \
+  --db.driver=org.postgresql.Driver \
+  --db.url='jdbc:postgresql://127.0.0.1:5433/rmb_edl' --db.user=postgres --db.password=postgres
+```
+
+`hibernate.auto_quote_keyword=true` 是 PostgreSQL 必需的：运行时有 `user` 这类保留字表名；
+脚本已带上，手工启动不要漏。PostgreSQL 驱动已加入 `app/core` 依赖；若 jar 尚未重建，脚本会用
+`app/tools/postgresql-*.jar` 外挂。
+
+单进程开发仍可只用页面通道（端口 8081，同一个 `rmb_edl` 库）。
+
+首次启动时开发种子会创建 `admin` 账号，随机初始密码只在控制台打印一次；登录后必须立即修改。开发库是
+`rmb-postgres` 容器里的 `rmb_edl` 数据库（Docker volume，不入版本库）。旧 HSQLDB 的 `app/data/devdb*`
+文件已不再使用，可自行删除。
 
 开发种子同时创建审批人与出纳员工（`E1001` 报销经办、`E1002` 财务审批兼出纳），并把「财务审批」与「出纳」职责指定到 `E1002`（`DevSeed.seedDuties`，幂等）。资金安排成立即按「出纳」职责建待办理待办，**出纳职责未指定时认账会整体失败**——新环境先起页面通道播种，或登录后在职责配置页指定出纳（UC-11-05）。
 

@@ -159,14 +159,30 @@ package rmb.domain.reimbursement {
             } catch (e : Exception) {
             }
 
-            // 3. 另起新填报（新单新消费）并提交 → 成立新的直报申请与新账户，不沿用原申请
-            val second := reimbursementService.createDirectFiling(employee, '直报住宿（重填）', 'CC-UC0203A2')
-            val secondEntry := registerEntry(second, new BigDecimal('300'))
-            val secondInvoice := receiveInvoice(employee, '0443020313', new BigDecimal('300'))
-            addLineWithEvidences(employee, second, secondEntry, newArrayList(secondInvoice), money(new BigDecimal('300')))
-            reimbursementService.submitDirectFiling(employee, second, '示例公司', '91310000TEST', new Date())
-            assertTrue(second.sourceApplication.getId() != firstApplicationId)
-            assertEquals(2, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+            // 3. 在原申请上重建（补报）：绑定同一申请，事由、归属与收款账户沿申请只读；已有活动单时拒绝再建（V8、REV-EXP-55）
+            val rebuilt := reimbursementService.createDirectFilingOn(employee, applicationDAO.findById(firstApplicationId))
+            assertTrue(rebuilt.isDraft)
+            assertEquals(firstApplicationId, rebuilt.sourceApplication.getId())
+            assertEquals('直报住宿', rebuilt.purpose)
+            try {
+                reimbursementService.createDirectFilingOn(employee, applicationDAO.findById(firstApplicationId))
+                fail('active order must block another supplement')
+            } catch (e : Exception) {
+            }
+            try {
+                rebuilt.refreshDirectFiling(employee, '改事由', 'CC-UC0203A2', orderDAO.requireReceivingAccount(employee))
+                fail('supplement purpose must be read-only')
+            } catch (e : Exception) {
+            }
+
+            // 4. 补齐材料并提交 → 不成立新申请、不重复开户，报销单引用原申请
+            val rebuiltEntry := registerEntry(rebuilt, new BigDecimal('300'))
+            val rebuiltInvoice := receiveInvoice(employee, '0443020313', new BigDecimal('300'))
+            addLineWithEvidences(employee, rebuilt, rebuiltEntry, newArrayList(rebuiltInvoice), money(new BigDecimal('300')))
+            reimbursementService.submitDirectFiling(employee, rebuilt, '示例公司', '91310000TEST', new Date())
+            assertTrue(rebuilt.isSubmitted)
+            assertEquals(firstApplicationId, rebuilt.sourceApplication.getId())
+            assertEquals(1, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
         }
 
         // V3/V7：缺票或票面不足阻断提交且整体不生效；补齐后同一草稿可重提（UC-02-03 V3、V7）。

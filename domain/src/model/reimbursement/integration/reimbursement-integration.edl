@@ -23,6 +23,7 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
+    import rmb.domain.fundexecution.FundPurpose
     import rmb.domain.fundexecution.FundSourceRef
     import rmb.domain.fundexecution.integration.CashAdvanceFundService
     import rmb.domain.reimbursement.ExpenseEntry
@@ -160,6 +161,7 @@ package rmb.domain.reimbursement.integration {
         inject approvalService : ReimbursementApprovalService
 
         // 步骤 1（备用金模式）：引用已放款的备用金费用申请；币种与费用归属沿生效方案定格。
+        // 同一申请至多一张活动报销单，已有活动单时不得再建（REV-EXP-55）。
         op createOrder(employee : Employee, application : ExpenseApplication) : ReimbursementOrder {
             Assert(employee !== null, '员工档案不能为空')
             Assert(application !== null, '费用申请不能为空')
@@ -168,8 +170,60 @@ package rmb.domain.reimbursement.integration {
             val proposal := application.effectiveProposal
             Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
                 '备用金申请未完成放款，不能关联报销单')
+            Assert(orderDAO.activeOf(application.getId(), typeof(ExpenseApplication).getName()) === null,
+                '该费用申请已有活动报销单，不能再建')
             orderDAO.^create(ref-build ApplicantRef(employee), ref-build ExpenseApplicationRef(application),
                 proposal.advanceForm.amount.currency, proposal.costCenter)
+        }
+
+        // 进入备用金填报（放款后系统预建与员工手动新建共用）：已有活动草稿时直接返回该单，不重复建单（REV-EXP-55）。
+        op ensureOrder(employee : Employee, application : ExpenseApplication) : ReimbursementOrder {
+            val existing := orderDAO.activeOf(application.getId(), typeof(ExpenseApplication).getName())
+            if (existing !== null) {
+                Assert(existing.isDraft, '该费用申请有正在办理的报销单，不能新建')
+                existing
+            } else {
+                createOrder(employee, application)
+            }
+        }
+
+        // 放款成立后由系统预建首张空白报销草稿；建单失败不影响放款，进入填报时幂等补建（REV-EXP-55）。
+        op prebuildAfterDisbursement(application : ExpenseApplication) : ReimbursementOrder {
+            Assert(application !== null, '费用申请不能为空')
+            val applicant := ref-resolve application.applicant as Employee
+            Assert(applicant !== null, '申请人员工档案不存在')
+            ensureOrder(applicant, application)
+        }
+
+        // UC-02-03 V8：补报或作废后重建——从已生效直报申请进入，事由、归属与收款账户沿申请只读（REV-EXP-55）。
+        op createDirectFilingOn(operator : Employee, application : ExpenseApplication) : ReimbursementOrder {
+            Assert(operator !== null, '员工档案不能为空')
+            Assert(application !== null, '费用申请不能为空')
+            assertSameEmployee(operator, application)
+            Assert(application.category == ExpenseApplicationCategory.direct, '补报须引用直报申请')
+            Assert(application.effectiveProposal !== null, '直报申请尚未生效，不能补报')
+            val proposal := application.currentProposal
+            Assert(proposal !== null && proposal.directForm !== null, '费用申请当前方案不是直报形式')
+            val account := proposal.directForm.receivingAccount
+            Assert(account !== null && account.accountNo !== null && account.accountNo.trim.length > 0
+                && account.accountName !== null && account.accountName.trim.length > 0,
+                '收款账户不完整，不能补报')
+            Assert(orderDAO.activeOf(application.getId(), typeof(ExpenseApplication).getName()) === null,
+                '该直报申请已有活动报销单，不能补报')
+            orderDAO.^createDirectDraftOn(ref-build ApplicantRef(operator),
+                ref-build ExpenseApplicationRef(application), 'CNY', proposal.costCenter,
+                proposal.costCenterName, proposal.purpose, account.accountNo, account.accountName)
+        }
+
+        // UC-01-03 §7：结清发起时自动作废空白活动草稿，有材料的草稿按待评审口径处理（REV-EXP-55）。
+        op abandonEmptyDraftOf(application : ExpenseApplication) : void {
+            Assert(application !== null, '费用申请不能为空')
+            val active := orderDAO.activeOf(application.getId(), typeof(ExpenseApplication).getName())
+            if (active !== null && active.isDraft && active.submittedAt === null
+                    && active.lines.isEmpty && active.selectedEvidences.isEmpty
+                    && !orderDAO.hasEntries(active.getId())) {
+                active.voidEmptyDraftBySystem()
+            }
         }
 
         // UC-02-03 步骤 1–2：建立直报填报草稿；不成立申请、不开户，收款资料由草稿按员工主数据取得。
@@ -184,34 +238,44 @@ package rmb.domain.reimbursement.integration {
 
         // UC-02-03 步骤 4–6：同成败提交——直报申请生效、零余额账户开立与报销单提交在同一事务内完成；
         // 门禁先于申请建立执行，失败时不产生申请、开户或收款方案快照。
+        // V8 补报或作废后重建：申请已生效，只提交新报销单，不新增方案版本、不重复开户（REV-EXP-55）。
         op submitDirectFiling(operator : Employee, rebOrder : ReimbursementOrder, companyName : String,
                 companyTaxpayerNo : String, submittedAt : Date) : void {
             Assert(rebOrder !== null, '报销单不能为空')
             Assert(submittedAt !== null, '提交时间不能为空')
             val employee := ref-resolve rebOrder.applicant as Employee
             Assert(employee !== null, '申请人员工档案不存在')
-            // 提交前刷新收款资料，仍由系统取得；本人、直报与草稿门禁同在此入口。
-            val account := orderDAO.requireReceivingAccount(employee)
-            rebOrder.refreshDirectFiling(operator, rebOrder.purpose, rebOrder.costCenter, account)
-            rebOrder.assertSubmittable(companyName, companyTaxpayerNo)
-            approvalService.ensureApproverAvailable()
-
-            val application := if (rebOrder.sourceApplication === null) {
-                val created := applicationService.createDirectApplication(employee, employee,
-                    rebOrder.purpose, rebOrder.costCenter)
-                created.submit(employee, submittedAt)
-                created
+            if (rebOrder.submittedAt === null && rebOrder.sourceApplication !== null) {
+                Assert(orderDAO.activeOtherThan(rebOrder.sourceApplication.getId(),
+                    rebOrder.sourceApplication.getSource(), rebOrder.getId()) === null,
+                    '该直报申请已有其它活动报销单，不能再提交')
+                rebOrder.assertSubmittable(companyName, companyTaxpayerNo)
+                approvalService.ensureApproverAvailable()
+                rebOrder.submit(companyName, companyTaxpayerNo, submittedAt)
             } else {
-                // V5：驳回后同一申请新增方案版本并重新生效，不重复开户。
-                val existing := ref-resolve rebOrder.sourceApplication as ExpenseApplication
-                Assert(existing !== null, '费用申请不存在')
-                val currentForm := existing.currentProposal.directForm
-                Assert(currentForm !== null, '费用申请当前方案不是直报形式')
-                currentForm.reviseAndSubmit(employee, rebOrder.purpose, rebOrder.costCenter, submittedAt)
-                existing
+                // 提交前刷新收款资料，仍由系统取得；本人、直报与草稿门禁同在此入口。
+                val account := orderDAO.requireReceivingAccount(employee)
+                rebOrder.refreshDirectFiling(operator, rebOrder.purpose, rebOrder.costCenter, account)
+                rebOrder.assertSubmittable(companyName, companyTaxpayerNo)
+                approvalService.ensureApproverAvailable()
+
+                val application := if (rebOrder.sourceApplication === null) {
+                    val created := applicationService.createDirectApplication(employee, employee,
+                        rebOrder.purpose, rebOrder.costCenter)
+                    created.submit(employee, submittedAt)
+                    created
+                } else {
+                    // V5：驳回后同一申请新增方案版本并重新生效，不重复开户。
+                    val existing := ref-resolve rebOrder.sourceApplication as ExpenseApplication
+                    Assert(existing !== null, '费用申请不存在')
+                    val currentForm := existing.currentProposal.directForm
+                    Assert(currentForm !== null, '费用申请当前方案不是直报形式')
+                    currentForm.reviseAndSubmit(employee, rebOrder.purpose, rebOrder.costCenter, submittedAt)
+                    existing
+                }
+                rebOrder.bindSourceApplication(ref-build ExpenseApplicationRef(application))
+                rebOrder.submit(companyName, companyTaxpayerNo, submittedAt)
             }
-            rebOrder.bindSourceApplication(ref-build ExpenseApplicationRef(application))
-            rebOrder.submit(companyName, companyTaxpayerNo, submittedAt)
         }
 
         // UC-02-02 步骤 3–4（备用金形式 V11）：申请与往来账户已随放款成立，提交只做受理门禁并启动报销审批；
@@ -252,7 +316,8 @@ package rmb.domain.reimbursement.integration {
             else
                 proposal.directForm.receivingAccount.accountNo
             Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号缺失，不能形成补付安排')
-            fundArrangementDAO.^create(ref-build FundSourceRef(rebOrder), FundDirection.payment, payeeAccount, copyMoney(amount))
+            fundArrangementDAO.^create(ref-build FundSourceRef(rebOrder), FundDirection.payment, payeeAccount,
+                copyMoney(amount), new Date(), FundPurpose.supplement)
         }
 
         private op copyMoney(amount : Money) : Money {
@@ -263,9 +328,9 @@ package rmb.domain.reimbursement.integration {
         }
     }
 
-    // 差额补付登记：直报沿步骤 9–12；备用金 V13 使用原申请来源，完成后交回本张报销结清。
+    // 差额补付登记：直报沿步骤 9–11；备用金 V13 使用原申请来源，完成后交回本张报销结清。
+    // 补付属公司付款，执行确认（「已办理」）后即登记，流水核对是事后证据核对（REV-EXP-54）。
     service ReimbursementSettlementService {
-        inject arrangementDAO : FundArrangementDAO
         inject transactionService : ExpenseAuthorizationTransactionService
 
         op registerAdjustmentSettled(rebOrder : ReimbursementOrder, arrangement : FundArrangement, settledAt : Date) : ExpenseCurrentAccount {
@@ -281,11 +346,9 @@ package rmb.domain.reimbursement.integration {
                 arrangement.source.getId() == application.getId() && arrangement.source.getSource() == typeof(ExpenseApplication).getName()
             Assert(sourceMatches, '补付安排与报销业务来源不一致')
             Assert(arrangement.fundDirection == FundDirection.payment, '差额结算须为公司补付')
-            Assert(arrangement.isMatched, '收付尚未确认已匹配，不能登记结清')
-            Assert(arrangement.matchGroup.isActive, '收付登记必须使用仍然有效的匹配')
+            Assert(arrangement.isDeclared || arrangement.isMatched, '补付安排尚未执行确认，不能登记结清')
 
-            val matchId := String.valueOf(arrangement.matchGroup.getId())
-            val account := transactionService.registerSupplement(application, matchId, settledAt, arrangement.amount)
+            val account := transactionService.registerSupplement(application, settledAt, arrangement.amount)
             Assert(account.balance.amount.signum() == 0, '结算后往来账户余额须归零')
 
             rebOrder.settle(settledAt)

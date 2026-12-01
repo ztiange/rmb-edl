@@ -26,15 +26,17 @@ version: 2
 
 | 能办 | 只能读 |
 |---|---|
-| 备用金申请：建草稿、改、提交、修订、作废 | 审批结果（`approval`） |
+| 备用金申请：建草稿、改、提交、修订、作废 | 审批结果（`approval`、`filingApproval`） |
 | 消费登记：在报销单内登记、修改、作废 | 审批快照（金额、事由、轮次） |
 | 收票：收票验真、被拒后纠正重验 | 费用归属与额度（`options`） |
 | 直报填报：建草稿、整单保存、提交、作废 | 有效匹配组（`matches`） |
 | 备用金填报：引用已放款申请、整单保存、提交、作废 | 流水批次（`statementBatches`） |
-| 出纳：声明已办理；资金执行：自动/人工匹配、解除匹配 | 公司开票信息（`company`：抬头与税号） |
+| 审批人：批准备用金申请（`approve` / `reject`）、批准报销（`approveFiling` / `rejectFiling`） | 公司开票信息（`company`：抬头与税号） |
+| 出纳：执行确认（声明已办理）；资金执行：自动/人工核对、解除匹配 | |
 | 流水导入：预览分类、整批导入 | |
 
-不在本通道的：审批办理（`approve/reject` 属审批人，见下）、组织与权限管理（管理端操作）。
+不在本通道的：组织与权限管理（管理端操作）。审批办理属审批人：令牌所代表的员工没有审批权限时，
+待办里看不到审批项、办理会被拒绝（`FORBIDDEN`），不要替他找人代批。
 
 注意区分「通道」与「API」：助手通道（进程）与页面通道（进程）是两条独立的入口，
 但同一份权限与领域规则在两边一样；差别只在挂载了哪些端点。
@@ -43,7 +45,7 @@ version: 2
 
 - **申请是聚合根，方案才是内容**。驳回修订会新建第 2 轮方案，旧方案与旧流程不删除、不被覆盖。
 - **审批看的是快照**。审批实例在流程启动时定格了事由、费用归属、金额、轮次、提交时间；之后单据再改也不影响这一轮审批看到的内容。
-- **资金安排来自业务单据**，出纳声明「已办理」，资金执行以流水匹配确认「已匹配」。
+- **资金安排来自业务单据**。出纳执行确认（登记「已办理」）后，付款安排即成立放款/补付；资金执行以流水核对得出「已匹配」，付款为事后核对、退款为到账确认。
 - **流水不可改**：导入即事实；匹配组把一笔或多笔流水与一个安排绑定，净额必须等于安排金额。
 
 ### 1.2 状态机（可办动作的唯一依据）
@@ -71,17 +73,21 @@ version: 2
 | `settled` | 已结算 | 无 |
 | `abandoned` | 已作废 | 无 |
 
-审批（`approval.actions`）：`PENDING` → `approve` / `reject`（都要填意见，且只能全额批准）。
+审批分两种，各自有独立动作名与端点，不要混用：
+- 备用金申请审批（`approval.actions`）：`PENDING` → `approve` / `reject`。
+- 报销审批（`filingApproval.actions`，备用金报销与直报共用）：`PENDING` → `approveFiling` / `rejectFiling`。
+
+两种都要填意见，且只能全额批准（没有「核准金额」）。批准报销即公司认账并形成补付安排；驳回回同一报销单草稿。
 
 资金安排（`arrangement.status`）：`pending` → `declare`；`declared` → `matchAuto` / `matchManual`；`matched` → 无。
 匹配组（`match.actions`）：`active` → `release`。
 
 ### 1.3 不能弄错的业务口径
 
-1. **放款 ≠ 到账**。系统只登记「已放款」与往来余额，从不判定银行到账；不要说「钱已到账」。
+1. **放款 ≠ 到账**。付款在出纳执行确认时即登记放款/补付，不等流水匹配；系统只登记「已放款」与往来余额，从不判定银行到账；不要说「钱已到账」。
 2. **金额是十进制字符串 + 币种**（`"3500.00"` + `CNY`），不要转浮点、不要跨币种求和。
 3. **审批只接受原样全额批准**，没有「核准金额」这回事。
-4. **退款安排的办理声明归借款员工本人**，出纳不能代声明。
+4. **退款安排的执行确认归借款员工本人**，出纳不能代声明；退款仍须流水匹配确认到账后才登记。
 5. **凭证先选入报销单并由本单独占，再与消费明细配对**；草稿允许已选未配对，提交时每行消费都要有已配对票据，且本单已选票据必须全部恰好配对一次。
 6. **直报草稿不产生费用申请与往来账户**；提交时申请生效、开户与报销单提交同成败。
 7. **开票抬头与税号只有一份**：以公司登记为准（`company`），收票时购买方两项必须与它逐字一致；
@@ -91,7 +97,7 @@ version: 2
 
 ### 2.1 先看待办
 
-`rmb_work` 返回当前人的待办列表，每条有 `objectType`、`objectId`、`status`、`actions`。
+`rmb_work` 返回当前人的待办列表，每条有 `taskId`、`taskType`、`objectType`、`objectId`、`status`、`actions`。流程任务（审批）与实体任务（填报/出纳/匹配）在同一个任务表里，`taskType` 说明是哪种待办（`advanceApproval`、`reimbursementApproval`、`filingDraft`、`arrangementPending` 等），`objectType`/`objectId` 说明这条待办该对哪个对象办理；审批类待办的 `objectId` 就是审批单 id，直接作为 `approvalId` 传给对应的 approve / reject 动作。
 **actions 由服务端算好**（状态机 ∧ 权限 ∧ 职责），不要自己从状态推断下一步；`blockedReason` 说明为什么现在没得办。
 
 ### 2.2 读事实
@@ -102,7 +108,9 @@ version: 2
 | 我有哪些申请 | `rmb_applications` |
 | 某张申请 | `rmb_application {id}` |
 | 申请前置事实（费用归属、额度、收款账号） | `rmb_options` |
-| 审批单 | `rmb_read {objectType:'approval', id}` |
+| 审批单（备用金申请审批；省略 id 取本人待办列表） | `rmb_read {objectType:'approval', id}` |
+| 报销审批单（含 `filingId`；省略 id 取本人待办列表） | `rmb_read {objectType:'filingApproval', id}` |
+| 报销审批单所审的整单（含明细与票据） | `rmb_read {objectType:'filingApprovalFiling', id: 审批单id}` |
 | 资金安排 | `rmb_read {objectType:'arrangement', id}` |
 | 某安排的候选流水 | `rmb_read {objectType:'candidates', id: 安排id}` |
 | 有效匹配组 | `rmb_read {objectType:'matches'}` |
@@ -126,7 +134,8 @@ version: 2
 | `reviseApplication` | applicationId + 材料 | 提议 |
 | `abandonApplication` | applicationId, reason | 提议 |
 | `submitApplication` | applicationId | **确认** |
-| `approve` / `reject` | approvalId, comment | **确认** |
+| `approve` / `reject` | approvalId（备用金申请审批单 id）, comment | **确认** |
+| `approveFiling` / `rejectFiling` | approvalId（报销审批单 id，取自待办 `objectId`）, comment | **确认** |
 | `declare` | arrangementId | **确认** |
 | `matchAuto` / `matchManual` | arrangementId（人工另需 statementIds） | **确认** |
 | `releaseMatch` | matchId | **确认** |

@@ -110,5 +110,5 @@ UML 领域模型表达业务概念与协作设计，EDL 表达可执行模型。
 - 依赖：JDK 21、Maven 3.9+、EDL 编译器 jar（`edl-compiler.jar`）；
 - 构建：在 `domain/` 目录运行 `./build.sh`（生成 EDL Java 源码 → 编译 → 跑已接入构建的测试），编译器查找顺序见根目录 `README.md`；
 - 生成代码位于 `domain/target/edl-gen/` 与 `domain/target/test-edl-gen/`（已 gitignore）；
-- 应用层构建：先 `cd app/web/ui && npm run build` 并把 `dist/` 拷入 `app/web/server/src/main/resources/static/`，再在仓库根目录 `mvn package`（反应堆：`app/core` → `app/web/server` / `app/agent/server`；域库须先由 `domain/build.sh` 安装）；开发运行 `cd app && java -jar web/server/target/rmb-web.jar`（页面通道 8081）与 `java -jar agent/server/target/rmb-agent.jar`（助手通道 8082，需与页面通道连同一数据库；双进程联调见 README）；
+- 应用层构建：先 `cd app/web/ui && npm run build` 并把 `dist/` 拷入 `app/web/server/src/main/resources/static/`，再在仓库根目录 `mvn package`（反应堆：`app/core` → `app/web/server` / `app/agent/server`；域库须先由 `domain/build.sh` 安装）；开发运行用 `scripts/rmb-dev.sh start`（起共享库 + 页面通道 8081 + 助手通道 8082，`status` / `restart` / `stop` / `logs` 见 README）。**不要对着 `target/` 里的 jar 直接 `java -jar` 长跑**：构建产物被 `mvn package` 原地重写后，进程不退出、端口还在听，但请求永远得不到响应（嵌套 jar 懒加载失效）；脚本会先把 jar 复制到运行目录再从副本启动；
 - 修改模型或测试后重新运行 `domain/build.sh`；涉及验收测试时，还须运行其接入后的统一验证命令并确认该用例的主流程与已确认变体全部通过。

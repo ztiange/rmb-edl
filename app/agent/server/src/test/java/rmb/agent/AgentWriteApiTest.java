@@ -164,6 +164,9 @@ class AgentWriteApiTest {
                         .header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].objectType").value("advanceApproval"))
+                // 流程任务与实体任务同一套形状：任务壳标识 + 稳定任务类型
+                .andExpect(jsonPath("$.items[0].taskId").isNumber())
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"))
                 .andReturn().getResponse().getContentAsString();
         long approvalId = JsonPathValue.objectId(approvalWork);
 
@@ -185,6 +188,8 @@ class AgentWriteApiTest {
                         .header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].objectType").value("fundArrangement"))
+                .andExpect(jsonPath("$.items[0].taskId").isNumber())
+                .andExpect(jsonPath("$.items[0].taskType").value("arrangementPending"))
                 .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("declare"))
                 .andReturn().getResponse().getContentAsString();
         long arrangementId = JsonPathValue.objectId(cashierWork);
@@ -275,23 +280,26 @@ class AgentWriteApiTest {
                 .andReturn().getResponse().getContentAsString();
         long matchId = JsonPathValue.id(matched);
 
-        // 5. 放款登记成立：申请转为已放款（靠的是匹配后的登记，不是匹配本身）
+        // 5. 放款登记已在执行确认时成立：申请转为已放款，不依赖匹配
         mockMvc.perform(get("/api/agent/applications/" + applicationId).header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.application.status").value("disbursed"))
                 .andExpect(jsonPath("$.application.actions.actions").isEmpty());
 
-        // 6. 匹配组可列出；但这次匹配已被放款登记使用，解除必须被拒绝（§7.3）
+        // 6. 匹配组可列出；付款匹配不作为收付登记依据，可解除且放款事实不变（§7.3、REV-EXP-54）
         mockMvc.perform(get("/api/agent/matches/active").header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].id").value(matchId));
         mockMvc.perform(post("/api/agent/matches/" + matchId + "/release")
                         .header(BEARER, "Bearer " + cashier))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("BUSINESS_REJECTED"));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.actions.blockedReason").value("匹配已解除"));
         mockMvc.perform(get("/api/agent/arrangements/" + arrangementId).header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.arrangement.status").value("matched"));
+                .andExpect(jsonPath("$.arrangement.status").value("declared"));
+        mockMvc.perform(get("/api/agent/applications/" + applicationId).header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.status").value("disbursed"));
     }
 
     // 解除匹配（V7）：没有消费方登记链路的安排，匹配组可整组解除并恢复待匹配。
@@ -401,6 +409,70 @@ class AgentWriteApiTest {
                         .header(BEARER, "Bearer " + proposer))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.application.status").value("draft"));
+    }
+
+    // 驳回后申请人仍有待办：被驳回待修改是申请人的任务，不是审批人的残留（UC-01-01 V3、REV-EXP-53）。
+    @Test
+    void rejectedAdvanceApplicationStaysInApplicantWork() throws Exception {
+        // 1. 准备：申请人、审批人，额度与预算桩，职责已指定
+        newEmployee("A1101", "张三", "bootstrapClaimant");
+        newEmployee("A2101", "李四", "bootstrapApprover");
+        seedFixtures("A1101");
+        dutyDAO.assign(DutyCode.financeApproval, "A2101");
+        dutyDAO.assign(DutyCode.cashier, "A2101");
+        String claimant = token("A1101");
+        String approver = token("A2101");
+
+        // 2. 建草稿并提交 → 审批人待办出现
+        String created = mockMvc.perform(post("/api/agent/applications")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"赴上海出差\",\"costCenter\":\"" + COST_CENTER
+                                + "\",\"amount\":800}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long applicationId = JsonPathValue.id(created);
+        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk());
+        String approvalWork = mockMvc.perform(get("/api/agent/work")
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].objectType").value("advanceApproval"))
+                .andReturn().getResponse().getContentAsString();
+        long approvalId = JsonPathValue.objectId(approvalWork);
+
+        // 3. 审批人驳回 → 申请人待办里出现这张申请，任务是「驳回待修改」，动作是修订/作废
+        mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/reject")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"请补充公务事由\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approval.outcome").value("REJECTED"));
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].objectType").value("expenseApplication"))
+                .andExpect(jsonPath("$.items[0].objectId").value(applicationId))
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceRevision"))
+                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("revise"));
+
+        // 4. 修订后重提 → 申请人待办清空，审批人重新拿到待办
+        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/revise")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"赴上海出差（补充事由）\",\"costCenter\":\"" + COST_CENTER
+                                + "\",\"amount\":800}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].objectType").value("advanceApproval"));
     }
 
     private String token(String accountId) {

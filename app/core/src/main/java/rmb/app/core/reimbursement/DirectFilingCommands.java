@@ -51,19 +51,29 @@ public class DirectFilingCommands {
         return reimbursementService.createDirectFiling(employee, materialPurpose, materialCostCenter);
     }
 
-    // 整单保存（V1）：事由、归属与明细一次替换
+    // 补报或作废后重建（V8）：从已生效直报申请进入，创建即绑定；事由、归属与收款账户沿申请只读（REV-EXP-55）。
+    public ReimbursementOrder createOn(Employee employee, long applicationId) {
+        return reimbursementService.createDirectFilingOn(employee,
+                access.requireOwnDirectApplication(applicationId, employee));
+    }
+
+    // 整单保存（V1）：事由、归属与明细一次替换；绑定既有申请的补报草稿只保存明细
     public ReimbursementOrder save(Employee employee, long id, String purpose, String costCenter,
             List<FilingLines.LineInput> inputs) {
         ReimbursementOrder order = access.requireOwnDirect(id, employee);
         locks.lock(order);
         access.requireDraft(order);
-        String materialPurpose = trim(purpose);
-        String materialCostCenter = trim(costCenter);
-        requireMaterial(materialPurpose, materialCostCenter);
+        // 补报草稿（从未提交且已绑定申请）的事由、归属与收款账户沿申请只读，不接受整单替换
+        boolean boundSupplement = order.getSourceApplication() != null && order.getSubmittedAt() == null;
+        if (!boundSupplement) {
+            String materialPurpose = trim(purpose);
+            String materialCostCenter = trim(costCenter);
+            requireMaterial(materialPurpose, materialCostCenter);
 
-        // 收款资料由系统按员工主数据取得，员工不可编辑
-        order.refreshDirectFiling(employee, materialPurpose, materialCostCenter,
-                requireReceivingAccount(employee));
+            // 收款资料由系统按员工主数据取得，员工不可编辑
+            order.refreshDirectFiling(employee, materialPurpose, materialCostCenter,
+                    requireReceivingAccount(employee));
+        }
         lines.replace(order, employee, inputs);
         return order;
     }

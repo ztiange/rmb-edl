@@ -60,6 +60,9 @@ public class ReimbursementApprovalController {
     private IObjectFactory objectFactory;
 
     @Autowired
+    private rmb.app.core.workflow.TaskCenter taskCenter;
+
+    @Autowired
     private ExpenseApplicationDAO applicationDAO;
 
     @Autowired
@@ -70,12 +73,9 @@ public class ReimbursementApprovalController {
     @Transactional(readOnly = true)
     public Map<String, Object> list() {
         List<PendingApprovalDto> items = new ArrayList<>();
-        for (TSKTask task : taskQuery.myProcessingTasks()) {
-            BusinessProcess process = ApprovalTaskQuery.processOf(task);
-            if (process instanceof ReimbursementApproval approval
-                    && "PENDING".equals(approval.getOutcome())) {
-                items.add(toDto(approval, task));
-            }
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<ReimbursementApproval> task
+                : taskCenter.myReimbursementApprovals()) {
+            items.add(toDto(task.target(), task.task()));
         }
         return Map.of("items", items, "total", items.size());
     }

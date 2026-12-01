@@ -37,9 +37,9 @@ import rmb.agent.channel.WriteGuard;
 /**
  * 出纳与资金执行侧接口（UC-01-01 步骤 7–8、UC-13-02）。
  *
- * 声明只登记「已办理」，匹配只登记「已匹配」；两者都不判定银行到账——
- * 到账是银行的事实，系统只提供匹配事实，员工侧结论是往来余额而不是「已到账」。
- * 匹配之后的放款/退款/补付登记归 FundMatchOrchestrator，与页面通道同一份编排。
+ * 执行确认登记「已办理」，流水核对登记「已匹配」；两者都不判定银行到账——
+ * 到账是银行的事实。付款在登记「已办理」后即成立放款/补付，退款等到账匹配后登记；
+ * 这两段登记归 FundMatchOrchestrator，与页面通道同一份编排。
  */
 @RestController
 @RequestMapping("/api/agent")
@@ -67,7 +67,7 @@ public class FundController {
     private FundFacts facts;
 
     @Autowired
-    private rmb.app.core.workflow.DomainTaskQuery domainTasks;
+    private rmb.app.core.workflow.TaskCenter taskCenter;
 
     @Autowired
     private WriteGuard guard;
@@ -82,14 +82,15 @@ public class FundController {
     @Transactional(readOnly = true)
     public Facts.ArrangementList arrangements() {
         List<Facts.Arrangement> items = new ArrayList<>();
-        for (FundArrangement arrangement : domainTasks.myPendingArrangements()) {
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myPendingArrangements()) {
+            FundArrangement arrangement = task.target();
             if (arrangement.getFundDirection() != FundDirection.payment) {
                 continue;
             }
             items.add(facts.of(arrangement));
         }
-        for (FundArrangement arrangement : domainTasks.myMatchingArrangements()) {
-            items.add(facts.of(arrangement));
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myMatchingArrangements()) {
+            items.add(facts.of(task.target()));
         }
         return new Facts.ArrangementList(java.time.Instant.now().toString(), items);
     }
@@ -137,8 +138,8 @@ public class FundController {
                 new ConfirmInChat.Item("方向", textOf(snapshot.fundDirection())),
                 new ConfirmInChat.Item("金额", snapshot.amount() + " " + snapshot.currency()),
                 new ConfirmInChat.Item("收款账号", textOf(snapshot.counterpartyAccount())),
-                new ConfirmInChat.Item("声明后", "登记声明人与时间，等待银行流水匹配")));
-        arrangement.declare(employee.getName(), new Date());
+                new ConfirmInChat.Item("声明后", "登记声明人与时间；付款安排同时登记放款/补付，流水随后核对")));
+        orchestrator.declare(arrangement, employee.getName());
         return new Facts.ArrangementDetail(java.time.Instant.now().toString(), facts.of(arrangement));
     }
 

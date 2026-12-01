@@ -41,8 +41,8 @@ function refundColor(status: RefundStatus | null): string {
 }
 
 // 备用金结清（步骤 12，UC-01-03 主流程与 V1、V2、V3）：
-// 按实际往来余额分流：员工欠公司由本人或财务发起退款，退款须本人声明已办理后由出纳匹配；
-// 公司欠员工等待报销认账转入的补付匹配；零余额由认账流程直接平账。本页不提供补付发起。
+// 按实际往来余额分流：员工欠公司由本人或财务发起退款，退款须本人执行确认后由出纳匹配到账；
+// 公司欠员工等待报销认账转入的补付，补付出纳执行确认后即登记结清；零余额由认账流程直接平账。本页不提供补付发起。
 export default function AdvanceSettlementsPage() {
   const queryClient = useQueryClient();
   const [refundTarget, setRefundTarget] = useState<AdvanceSettlementItem | null>(null);
@@ -78,7 +78,7 @@ export default function AdvanceSettlementsPage() {
     onSuccess: async () => {
       setDeclareTarget(null);
       await refresh();
-      message.success('已声明办理，退款安排进入待匹配，等待出纳发起流水匹配');
+      message.success('已执行确认，退款安排进入待匹配，等待出纳核对到账');
     },
     onError: (error) => message.error(errorText(error)),
   });
@@ -311,7 +311,7 @@ export default function AdvanceSettlementsPage() {
             <Alert
               type="info"
               showIcon
-              message="声明后安排进入待匹配：出纳按银行流水匹配确认后，系统登记退款、冲减欠款并经济结清。凭证信息以银行流水为准，无需手输凭证号。"
+              message="执行确认后安排进入待匹配：出纳按银行流水核对到账后，系统登记退款、冲减欠款并经济结清。凭证信息以银行流水为准，无需手输凭证号。"
             />
           </Space>
         )}

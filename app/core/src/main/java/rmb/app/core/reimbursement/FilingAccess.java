@@ -70,6 +70,18 @@ public class FilingAccess {
         return application;
     }
 
+    // 可关联的直报申请（补报或作废后重建的引用对象）：本人 + 直报类别；非本人或非直报按不存在处理
+    public ExpenseApplication requireOwnDirectApplication(Long applicationId, Employee employee) {
+        ExpenseApplication application = applicationId == null ? null : applicationDAO.findById(applicationId);
+        if (application == null || application.getCategory() != ExpenseApplicationCategory.direct
+                || application.getApplicant() == null
+                || !Objects.equals(application.getApplicant().getId(), employee.getId())
+                || !EMPLOYEE_SOURCE.equals(application.getApplicant().getSource())) {
+            throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "直报申请不存在");
+        }
+        return application;
+    }
+
     public void requireDraft(ReimbursementOrder order) {
         if (!Boolean.TRUE.equals(order.isDraft())) {
             throw ApiRejection.badRequest("FILING_NOT_DRAFT", "只有草稿可修改、提交或作废");

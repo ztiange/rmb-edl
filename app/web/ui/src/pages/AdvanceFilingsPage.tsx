@@ -68,6 +68,13 @@ export default function AdvanceFilingsPage() {
       message.warning('请选择要报销的备用金申请');
       return;
     }
+    // 放款后系统已预建活动草稿：直接进入该单，不再新建（REV-EXP-55）
+    if (selected?.activeOrderId != null) {
+      setCreateOpen(false);
+      setApplicationId(null);
+      navigate(`/reimbursement/advance-filings/${selected.activeOrderId}`);
+      return;
+    }
     createMutation.mutate({ applicationId });
   };
 
@@ -218,6 +225,11 @@ export default function AdvanceFilingsPage() {
               <Typography.Text type="secondary">
                 收款账户：{selected.receivingAccountNo ?? '-'}（{selected.receivingAccountName ?? '-'}）
               </Typography.Text>
+              {selected.activeOrderId != null && (
+                <Typography.Text type="warning">
+                  该申请已有进行中的报销单（#{selected.activeOrderId}），确认将直接进入该单继续填报。
+                </Typography.Text>
+              )}
             </Space>
           )}
         </Form>

@@ -27,8 +27,8 @@ function renderSource(typeLabel: string | null, description: string | null) {
   );
 }
 
-// 资金办理与执行确认（步骤 7，UC-01-01 步骤 7–10、UC-13-02 主流程 / V1 / V5 / V7）：
-// 待办理 → 声明「已办理」进入待匹配 → 自动匹配优先、失败转人工 → 已匹配可解除（权限 + 未被收付登记使用）。
+// 资金办理与流水核对（UC-01-01 步骤 7–9、UC-13-02 主流程 / V1 / V5 / V7）：
+// 待办理 → 执行确认（登记「已办理」）→ 付款即登记放款/补付，进入待核对 → 自动匹配优先、失败转人工 → 已匹配可解除（权限 + 用途边界）。
 export default function PendingArrangementsPage() {
   const queryClient = useQueryClient();
   // tab 由 URL 决定：待办卡片按「待办理 / 待匹配」直接跳到对应页签，切页签同步地址便于回退与分享
@@ -79,7 +79,7 @@ export default function PendingArrangementsPage() {
   const declareMutation = useMutation({
     mutationFn: (id: number) => fundConfirmationApi.declare(id),
     onSuccess: async () => {
-      message.success("已登记办理声明，安排进入待匹配列表");
+      message.success("已执行确认，付款已登记放款/补付；安排进入待核对列表");
       setDeclareTarget(null);
       await refreshAll();
     },
@@ -143,7 +143,7 @@ export default function PendingArrangementsPage() {
       header={{
         title: "资金办理与执行确认",
         subTitle:
-          "出纳声明「已办理」后以银行流水确认，匹配成立后系统登记备用金放款",
+          "出纳执行确认（声明「已办理」）后即登记放款/补付；流水匹配用于事后核对或退款到账确认",
       }}
     >
       <Tabs
@@ -162,7 +162,7 @@ export default function PendingArrangementsPage() {
                 <Alert
                   type="info"
                   showIcon
-                  message="网银办理完成后，对安排声明「已办理」；凭证信息以银行流水为准"
+                  message="网银办理完成后对安排执行确认（声明「已办理」）；付款安排确认后系统即登记放款/补付，流水随后核对"
                 />
                 {pendingQuery.isError && (
                   <Alert
@@ -254,7 +254,7 @@ export default function PendingArrangementsPage() {
                 <Alert
                   type="info"
                   showIcon
-                  message="从已入库流水中确认声明属实：自动匹配优先，不能成立时人工选择；匹配净额须等于安排金额"
+                  message="以已入库流水核对执行确认：自动匹配优先，不能成立时人工选择；匹配净额须等于安排金额"
                 />
                 {pendingMatchQuery.isError && (
                   <Alert
@@ -351,7 +351,7 @@ export default function PendingArrangementsPage() {
                 <Alert
                   type="info"
                   showIcon
-                  message="匹配已用于放款、退款或补付登记后不得解除；未使用的匹配可整组解除并恢复待匹配"
+                  message="付款匹配在关账/证据闭环前可解除；退款匹配已用于退款登记后不得解除；解除后安排恢复待核对"
                 />
                 {activeMatchesQuery.isError && (
                   <Alert
@@ -460,7 +460,7 @@ export default function PendingArrangementsPage() {
                         <Access permission={PERM.releaseMatch}>
                           <Popconfirm
                             title="解除匹配"
-                            description="整组解除后安排恢复待匹配，需重新匹配；已用于收付登记的匹配会被拒绝"
+                            description="整组解除后安排恢复待核对，需重新匹配；退款匹配已用于退款登记时会被拒绝"
                             okText="解除"
                             cancelText="取消"
                             onConfirm={() => releaseMutation.mutate(record.id)}
@@ -486,7 +486,7 @@ export default function PendingArrangementsPage() {
       />
 
       <Modal
-        title="声明已办理"
+        title="执行确认（登记已办理）"
         open={declareTarget !== null}
         okText="确认声明"
         cancelText="取消"
@@ -509,13 +509,13 @@ export default function PendingArrangementsPage() {
             )}
           </Typography.Text>
           <Typography.Text type="secondary">
-            声明只登记办理事实与声明人、时间；凭证信息以银行流水为准，无需手输凭证号。
+            执行确认只登记已办理事实与声明人、时间；付款安排确认后即登记放款/补付，流水随后核对。凭证信息以银行流水为准，无需手输凭证号。
           </Typography.Text>
         </Space>
       </Modal>
 
       <Modal
-        title="执行确认"
+        title="流水核对"
         width={860}
         open={matchTarget !== null}
         okText="人工匹配"

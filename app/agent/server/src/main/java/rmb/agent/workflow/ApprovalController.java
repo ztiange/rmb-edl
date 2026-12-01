@@ -60,6 +60,9 @@ public class ApprovalController {
     @Autowired
     private Subjects subjects;
 
+    @Autowired
+    private rmb.app.core.workflow.TaskCenter taskCenter;
+
     // 本人名下在办的备用金审批；没有待办时返回空列表而不是报错
     @GetMapping
     @RequiresAgentScope(AgentScopes.READ)
@@ -124,14 +127,12 @@ public class ApprovalController {
         return new Facts.ApprovalDetail(java.time.Instant.now().toString(), factOf(approval));
     }
 
-    // 本人名下仍在办、且尚未出结论的备用金审批
+    // 本人名下仍在办、且尚未出结论的备用金审批（与实体任务同一套取数）
     List<ExpenseApplicationApproval> pendingOwned() {
         List<ExpenseApplicationApproval> items = new ArrayList<>();
-        for (TSKTask task : taskQuery.myProcessingTasks()) {
-            if (ApprovalTaskQuery.processOf(task) instanceof ExpenseApplicationApproval approval
-                    && "PENDING".equals(approval.getOutcome())) {
-                items.add(approval);
-            }
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplicationApproval> task
+                : taskCenter.myAdvanceApprovals()) {
+            items.add(task.target());
         }
         return items;
     }

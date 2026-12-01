@@ -9,6 +9,7 @@ package rmb.domain.fundexecution {
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
     import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.RefundTransactionDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
@@ -26,6 +27,7 @@ package rmb.domain.fundexecution {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
         inject applicationDAO : ExpenseApplicationDAO
+        inject refundDAO : RefundTransactionDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
@@ -259,8 +261,8 @@ package rmb.domain.fundexecution {
             assertEquals(2, matchGroupDAO.historyForArrangement(arrangement).size)
         }
 
-        // 无解除权限或匹配已登记收付时拒绝解除，原有效匹配与安排状态不变（UC-13-02 V7、§7.3）。
-        test-op rejectsUnauthorizedOrUsedMatchRelease() : void {
+        // 无解除权限时拒绝解除；付款匹配不作为收款登记依据，登记放款后仍可解除（UC-13-02 V7、§7.3、REV-EXP-54）。
+        test-op rejectsUnauthorizedReleaseButAllowsPaymentMatchReleaseAfterDisbursement() : void {
             // 1. 建立有效匹配，不给办理账号授予解除动作
             val arrangement := newPaymentArrangement('release-denied', '6222-RELEASE-DENIED', '1000')
             arrangement.declare('出纳A', new Date())
@@ -277,19 +279,38 @@ package rmb.domain.fundexecution {
             assertTrue(arrangement.isMatched)
             assertTrue(matchGroupDAO.existsActiveForStatement(statement))
 
-            // 3. 登记该匹配的放款事实后再尝试解除 → 已使用门禁拒绝，交易与原匹配不变
+            // 3. 登记放款后再解除 → 付款匹配可解除；已登记的放款、借款与往来余额不变
             grantReleasePermission('release-operator-used')
             val application := applicationDAO.findById(arrangement.source.getId())
             applicationService.registerDisbursement(application, new Date())
+            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            releaseService.release(matchedGroup, 'release-operator-used', new Date())
+            assertTrue(matchedGroup.isReleased)
+            assertTrue(arrangement.isDeclared)
+            assertNull(arrangement.matchGroup)
+            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+        }
+
+        // 退款匹配已用于退款登记时禁止直接解除；付款匹配的解除边界另见上一条（UC-13-02 V7、§7.3、REV-EXP-16）。
+        test-op rejectsReleaseOfRefundMatchUsedForRegistration() : void {
+            // 1. 建立有效匹配，并登记一笔引用该匹配的退款交易
+            val arrangement := newPaymentArrangement('release-refund', '6222-RELEASE-REFUND', '1000')
+            arrangement.declare('出纳A', new Date())
+            val statement := importStatement('COMPANY-RELEASE-REFUND', 'B-RELEASE-REFUND', '6222-RELEASE-REFUND', '-1000')
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
+            val application := applicationDAO.findById(arrangement.source.getId())
+            refundDAO.^create(application, String.valueOf(matchedGroup.getId()), new Date())
+            grantReleasePermission('release-refund-operator')
+
+            // 2. 有权限办理人解除 → 应被拒绝，匹配、安排及退款登记事实不变
             try {
-                releaseService.release(matchedGroup, 'release-operator-used', new Date())
-                fail('used match should not be released')
+                releaseService.release(matchedGroup, 'release-refund-operator', new Date())
+                fail('refund match used for registration should not be released')
             } catch (e : Exception) {
             }
             assertTrue(matchedGroup.isActive)
             assertTrue(arrangement.isMatched)
-            assertNotNull(application)
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertEquals(1, refundDAO.listForApplication(application.getId()).size)
         }
 
         private op assertRejected(statementBatch : BankStatementBatch) : void {

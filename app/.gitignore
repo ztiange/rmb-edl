@@ -4,7 +4,10 @@ target/
 # 本地启动日志
 run.log
 
-# 开发库（HSQLDB 文件库，本地数据不入库）
+# 本地开发工具（如未打进 fat jar 的 PostgreSQL 驱动）
+tools/
+
+# 开发库（本地数据，不入库）
 data/
 
 # HSQLDB 本地库文件（mem= 库名，各 server 本地运行产生）

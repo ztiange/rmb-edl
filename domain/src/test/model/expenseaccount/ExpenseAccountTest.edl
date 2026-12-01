@@ -32,7 +32,7 @@ package rmb.domain.expenseaccount {
 
             // 2. 备用金发放交易正数入账 → 余额增加，产生一条流水
             val inflow := money(new BigDecimal('300'))
-            val disbursement := disbursementDAO.^create(application, 'MATCH-1', new Date())
+            val disbursement := disbursementDAO.^create(application, new Date())
             account.postTransaction(disbursement, inflow, new Date())
             assertEquals(1, account.entries.size)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('300')))
@@ -63,7 +63,7 @@ package rmb.domain.expenseaccount {
             val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
             val account := accountDAO.^create(applicationRef(application), applicant,
                 ExpenseAccountSourceType.advance, new Date(), 'CNY')
-            val transaction := disbursementDAO.^create(application, 'MATCH-3', new Date())
+            val transaction := disbursementDAO.^create(application, new Date())
             account.postTransaction(transaction, money(new BigDecimal('500')), new Date())
 
             // 2. 未平账发起关闭 → 成功（是否须平账归调用方判断）
@@ -103,7 +103,7 @@ package rmb.domain.expenseaccount {
             val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
             val account := accountDAO.^create(applicationRef(application), applicant,
                 ExpenseAccountSourceType.advance, new Date(), 'CNY')
-            val transaction := disbursementDAO.^create(application, 'MATCH-4', new Date())
+            val transaction := disbursementDAO.^create(application, new Date())
 
             // 2. 尝试零金额入账 → 应被拒绝
             try {

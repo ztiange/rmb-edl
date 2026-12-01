@@ -25,7 +25,11 @@
 
 ## 直报填报归属调整
 
-原 UC-01-02 直报事由登记（module-01）→ [UC-02-03 直报填报与提交](modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)（module-02）：直报不再单独办理事由登记，事由、费用归属与系统取得的收款账户随整单一次提交成立，提交前及驳回后可随整单修改；收款账户只读、员工不可编辑，同一员工可并存多份草稿，作废后不重建。原 UC-01-02 路径保留导航，编号不复用。迁移依据：[REV-EXP-45](../doc/decisions/2026-11-21-direct-report-unified-submission.md)、[REV-EXP-46](../doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)。
+原 UC-01-02 直报事由登记（module-01）→ [UC-02-03 直报填报与提交](modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)（module-02）：直报不再单独办理事由登记，事由、费用归属与系统取得的收款账户随整单一次提交成立，提交前及驳回后可随整单修改；收款账户只读、员工不可编辑，同一员工可并存多份草稿。原 UC-01-02 路径保留导航，编号不复用。迁移依据：[REV-EXP-45](../doc/decisions/2026-11-21-direct-report-unified-submission.md)、[REV-EXP-46](../doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md)。2026-12-01 起「作废后不重建」由 [REV-EXP-55](../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md) 取代：作废后可在原申请上重建，结清后可补报。
+
+## 报销单创建时点调整
+
+2026-12-01 按 [REV-EXP-55](../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)，备用金放款成立后由系统自动预建首张报销草稿，后续张由员工新建；同一费用申请至多一张活动报销单，直报由「一份申请至多一张报销单」（[REV-EXP-26](../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md)）放宽为串行多张。旧库「系统预建报销单草稿」在放款时点部分恢复，区别于旧库在申请流程中预建的做法。存量已放款申请不回溯补建，员工沿用现有新建入口。
 
 ## 迁移待办入口
 

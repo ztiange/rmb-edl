@@ -31,10 +31,10 @@ import rmb.domain.fundexecution.MatchGroupDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeUser;
 
-// 执行确认（步骤 7，UC-13-02 主流程、V1、V5、V7）：
+// 流水核对（UC-13-02 主流程、V1、V5、V7）：
 // 自动匹配优先，不能成立时转人工；规则校验与匹配组落库归领域确认服务。
-// 匹配成立后系统按「已办理＋已匹配」登记备用金放款（UC-01-01 步骤 10）；
-// 解除匹配以权限与「匹配未被收付登记使用」双重校验（§7.3）。
+// 付款安排在登记「已办理」时已成立放款/补付，核对只记录匹配；退款匹配成立后登记退款（UC-01-03）。
+// 解除匹配以权限与用途边界双重校验：退款匹配未用于退款登记，付款匹配未进入关账（§7.3）。
 @RestController
 @RequestMapping("/api/fundexecution/matches")
 public class FundConfirmationController {

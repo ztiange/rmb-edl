@@ -151,6 +151,15 @@ public class ReimbursementFilingController {
         return filingView.toDto(commands.create(employee, req.purpose(), req.costCenter()), true);
     }
 
+    // 补报或作废后重建（V8）：从已生效直报申请发起，创建即绑定，事由、归属与收款账户沿申请只读（REV-EXP-55）。
+    @PostMapping("/from-application/{applicationId}")
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_DIRECT)
+    @Transactional
+    public FilingView.FilingDto createOnApplication(@PathVariable long applicationId) {
+        Employee employee = currentEmployee.require();
+        return filingView.toDto(commands.createOn(employee, applicationId), true);
+    }
+
     @GetMapping("/{id}")
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_DIRECT)
     @Transactional(readOnly = true)

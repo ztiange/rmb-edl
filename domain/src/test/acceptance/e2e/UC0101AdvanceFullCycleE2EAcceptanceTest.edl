@@ -6,33 +6,45 @@ package rmb.domain.authorder {
 
     import java.math.BigDecimal
     import java.util.Date
+    import java.util.Collection
+    import edu.fudan.langlab.domain.task.ProcessTaskExtension
+    import edu.fudan.langlab.domain.task.TSKTask
+    import edu.fudan.langlab.domain.task.TSKTaskCriteria
+    import edu.fudan.langlab.domain.task.TSKTaskOwners
+    import edu.fudan.langlab.domain.task.TSKTaskStatus
+    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.workflow.BusinessProcess
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.EmployeeUser
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.organization.ProcessActorDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
-    import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceDAO
     import rmb.domain.evidence.InvoiceAdmissionService
     import rmb.domain.evidence.CompanyRegistrationDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
-    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.BankStatementRow
     import rmb.domain.fundexecution.BankStatementDAO
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.ArrangementMatchingTask
+    import rmb.domain.fundexecution.ArrangementPendingTask
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.fundexecution.FundMatchReleaseService
     import rmb.domain.reimbursement.ExpenseEntry
     import rmb.domain.reimbursement.ExpenseEntryDAO
+    import rmb.domain.reimbursement.FilingDraftTask
     import rmb.domain.reimbursement.ReimbursementLineDAO
     import rmb.domain.reimbursement.ReimbursementLine
     import rmb.domain.reimbursement.ReimbursementOrder
     import rmb.domain.reimbursement.ReimbursementOrderDAO
+    import rmb.domain.reimbursement.ReimbursementApproval
     import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.reimbursement.integration.ReimbursementEvidenceService
@@ -44,7 +56,9 @@ package rmb.domain.authorder {
     import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO
     import rmb.domain.external.TaxVerifyFixtureDAO
 
-    // 端到端旅程：备用金完整闭环（spec 阶段4 备用金 E2E 的模型侧验收样本）。
+    // 端到端旅程：备用金完整闭环，全程任务驱动（spec 阶段4 备用金 E2E 的模型侧验收样本，REV-EXP-53）。
+    // 每一步都按「本人待办里领到这件事 → 办理 → 这条待办销办、下一件事落到下一个人」推进；
+    // 单据状态只用来核对业务结果，不再作为「轮到谁办」的依据。
     // 跨越 UC-12-01/02/03（访问控制）、UC-01-01（备用金申请与放款）、UC-13-01/02（流水导入与执行确认）、
     // UC-02-01（消费登记）、UC-16-01（收票与校验准入）、UC-02-02（报销填报与结算）、UC-01-03 V2（差额补付与经济结清）。
     test-case UC0101AdvanceFullCycleE2EAcceptanceTest {
@@ -55,8 +69,6 @@ package rmb.domain.authorder {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
         inject dutyDAO : DutyAssignmentDAO
-        inject approvalService : ExpenseApplicationApprovalService
-        inject accountDAO : ExpenseCurrentAccountDAO
         inject disbursementDAO : DisbursementTransactionDAO
         inject supplementDAO : SupplementTransactionDAO
         inject arrangementDAO : FundArrangementDAO
@@ -64,7 +76,6 @@ package rmb.domain.authorder {
         inject statementImportService : BankStatementImportService
         inject confirmationService : FundConfirmationService
         inject releaseService : FundMatchReleaseService
-        inject transactionService : ExpenseAuthorizationTransactionService
         inject entryDAO : ExpenseEntryDAO
         inject invoiceDAO : InvoiceDAO
         inject admissionService : InvoiceAdmissionService
@@ -81,13 +92,16 @@ package rmb.domain.authorder {
         inject budgetDAO : BudgetFixtureDAO
         inject occupancyDAO : BudgetOccupancyFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
+        inject taskOwners : TSKTaskOwners
+        inject actorDAO : ProcessActorDAO
 
         // 备用金从开通账号、申请审批、放款匹配、消费票据、报销认账到差额补付与两层结清的完整闭环，
-        // 全程以访问控制门禁与资金执行确认衔接（UC-01-01 主流程、UC-01-03 V2、UC-02-02 主流程）。
-        test-op completesAdvanceFullCycleFromAccountToEconomicSettlement() : void {
-            // 1. 管理员开通员工与出纳本地账号，重置临时密码（UC-12-02 流程 D、B）
+        // 三个人各自只从待办里领事办，闭环后待办全部清空（UC-01-01 主流程、UC-01-03 V2、UC-02-02 主流程）。
+        test-op completesAdvanceFullCycleByTasks() : void {
+            // 1. 管理员开通员工、审批人、出纳与本地账号，重置临时密码（UC-12-02 流程 D、B）
             val employee := employeeDAO.^create('E2E-ADV-EMP', '端到端员工')
             val approver := employeeDAO.^create('E2E-ADV-APPROVER', '端到端审批人')
+            val cashier := employeeDAO.^create('E2E-ADV-CASHIER', '端到端出纳')
             val empAccount := accessAccountDAO.^create('e2e-adv-emp')
             val cashierAccount := accessAccountDAO.^create('e2e-adv-cashier')
             empAccount.resetToTemporaryPassword('temp-pass-1')
@@ -115,82 +129,126 @@ package rmb.domain.authorder {
             assertTrue(accessAccountDAO.isAllowed('e2e-adv-emp', 'fundexecution', 'releaseMatch'))
             assertTrue(accessAccountDAO.isAllowed('e2e-adv-cashier', 'fundexecution', 'releaseMatch'))
 
-            // 5. 准备员工主数据与预算事实；审批责任人经流程职责分配，不混入授权角色（UC-01-01 §3、REV-ORG-01D）
+            // 5. 准备员工主数据与预算事实；审批与出纳职责分设两人，待办落到谁手上一目了然（UC-01-01 §3、REV-ORG-01D）
             seedFixtures(employee, 'CC-E2E-ADV', '6222-E2E-ADV', new BigDecimal('10000'))
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
-            dutyDAO.assign(DutyCode.cashier, approver.employeeId)
+            dutyDAO.assign(DutyCode.cashier, cashier.employeeId)
+            assertTrue(myTasks(employee).isEmpty)
+            assertTrue(myTasks(approver).isEmpty)
+            assertTrue(myTasks(cashier).isEmpty)
 
-            // 6. 员工提交 1000 元备用金申请 → 方案冻结、预算占用（UC-01-01 步骤 1–2）
+            // 6. 员工建 1000 元备用金草稿 → 本人待办里出现「备用金申请待提交」，归属本人、指向这张申请（UC-01-01 步骤 1）
             val application := applicationService.createAdvanceApplication(employee, employee,
                 '出差调研', 'CC-E2E-ADV', money(new BigDecimal('1000')))
+            val draftTask := takeTask(employee, 'AdvanceDraftTask')
+            assertEquals(TSKTaskStatus.processing, draftTask.status)
+            assertEquals(employee.employeeId, ownerUserId(draftTask))
+            assertEquals(application.getId(), (draftTask.extension as AdvanceDraftTask).target.getId())
+            assertEquals('备用金申请草稿待提交：出差调研', draftTask.description)
+
+            // 7. 员工提交 → 草稿待办销办、本人无待办；方案冻结、预算占用；审批待办落到审批人（UC-01-01 步骤 2–3）
             application.submit(employee, new Date())
             assertTrue(application.currentProposal.isFrozen)
             assertEquals(0, budgetDAO.budgetFor('CC-E2E-ADV', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
+            assertEquals(TSKTaskStatus.finished, draftTask.status)
+            assertTrue(myTasks(employee).isEmpty)
+            val approval := takeApproval(approver) as ExpenseApplicationApproval
+            assertEquals('PENDING', approval.outcome)
+            assertEquals(application.getId(), approval.form.application.getId())
+            assertTrue(myTasks(cashier).isEmpty)
 
-            // 7. 审批人批准 → 申请生效，形成以申请为来源的付款安排，事由快照沿当前方案定格（UC-01-01 步骤 3、REV-EXP-37）
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            // 8. 审批人领出审批单批准 → 审批待办销办；申请生效、付款安排成立、事由快照定格，
+            //    「资金安排待办理」落到出纳（UC-01-01 步骤 3、REV-EXP-37）
             approval.pendingApproval_approve('同意备用金申请')
+            assertTrue(approval.isFinished)
+            assertTrue(myTasks(approver).isEmpty)
             assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
-            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val payment := (takeTask(cashier, 'ArrangementPendingTask').extension as ArrangementPendingTask).target
             assertTrue(payment.isPending)
+            assertEquals(application.getId(), payment.source.getId())
             assertEquals('出差调研', payment.source.description)
 
-            // 8. 出纳声明已办理，导入等额出账流水并确认匹配（UC-01-01 步骤 8–9、UC-13-01 步骤 1–4、UC-13-02 步骤 1–4）
+            // 9. 出纳领出付款安排执行确认 → 待办理销办，「待匹配」出现；系统随即登记放款（UC-01-01 步骤 8–9、UC-13-02 §7.1）
+            val paymentPending := takeTask(cashier, 'ArrangementPendingTask')
             payment.declare('e2e-adv-cashier', new Date())
-            matchArrangement(payment, 'B-E2E-ADV-PAY')
-            assertTrue(payment.isMatched)
-
-            // 9. 登记放款 → 往来账户、发放交易与员工欠款成立（UC-01-01 步骤 10、REV-EXP-21）
+            assertEquals(TSKTaskStatus.finished, paymentPending.status)
+            val paymentMatching := takeTask(cashier, 'ArrangementMatchingTask')
+            assertEquals(payment.getId(), (paymentMatching.extension as ArrangementMatchingTask).target.getId())
             val account := applicationService.registerDisbursement(application, new Date())
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
             assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
-            val disbursement := disbursementDAO.findByApplication(application.getId())
-            assertEquals(String.valueOf(payment.matchGroup.getId()), disbursement.matchId)
+            assertNotNull(disbursementDAO.findByApplication(application.getId()))
+            // 放款成立后系统预建首张空白报销草稿（UC-01-01 步骤 10、REV-EXP-55）
+            val prebuilt := reimbursementService.prebuildAfterDisbursement(application)
+            assertTrue(prebuilt.isDraft)
+            assertEquals(application.getId(), prebuilt.sourceApplication.getId())
 
-            // 10. 员工登记 1500 元消费主张（UC-02-01 步骤 1–3）
-            val rebOrder := reimbursementService.createOrder(employee, application)
+            // 10. 出纳导入等额出账流水并核对 → 待匹配销办、出纳无待办；核对不改变已登记放款（UC-13-01/02 步骤 1–4）
+            matchArrangement(payment, 'B-E2E-ADV-PAY')
+            assertTrue(payment.isMatched)
+            assertEquals(TSKTaskStatus.finished, paymentMatching.status)
+            assertTrue(myTasks(cashier).isEmpty)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+
+            // 11. 员工进入预建的备用金报销草稿（幂等返回同一单）→ 本人待办里出现「报销单待提交」；登记 1500 元消费、准入同额票据并成行（UC-02-02 步骤 1–3、UC-02-01、UC-16-01）
+            val rebOrder := reimbursementService.ensureOrder(employee, application)
+            assertEquals(prebuilt.getId(), rebOrder.getId())
+            val filingDraftTask := takeTask(employee, 'FilingDraftTask')
+            assertEquals(rebOrder.getId(), (filingDraftTask.extension as FilingDraftTask).target.getId())
             val entry := registerEntry(rebOrder, new BigDecimal('1500'))
             assertTrue(entry.isRegistered)
-
-            // 11. 员工上传同额票据，验真与主体校验通过后准入凭证池（UC-16-01 步骤 1–6）
             val invoice := admitInvoice(employee, '0443E2E1', new BigDecimal('1500'))
             assertTrue(invoice.isAdmitted)
-
-            // 12. 创建报销草稿、征召消费与票据并提交 → 排他占用、材料冻结（UC-02-02 步骤 1–3、§7.1）
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             assertTrue(lineDAO.hasLine(entry.getId()))
             assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
-            rebOrder.submit('示例公司', '91310000TEST', new Date())
-            assertTrue(rebOrder.isSubmitted)
 
-            // 13. 批准认账 → 认账交易冲减往来形成公司欠款 500，预算认账即消耗，差额补付安排以原申请为来源（UC-02-02 步骤 5–9、UC-01-03 V2）
-            rebOrder.approve('端到端审批人', new Date())
+            // 12. 员工整单提交 → 报销草稿待办销办、本人无待办；报销审批待办落到审批人（UC-02-02 步骤 4–5、§7.1）
+            reimbursementService.submitAdvanceFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            assertTrue(rebOrder.isSubmitted)
+            assertEquals(TSKTaskStatus.finished, filingDraftTask.status)
+            assertTrue(myTasks(employee).isEmpty)
+            val rebApproval := takeApproval(approver) as ReimbursementApproval
+            assertEquals(rebOrder.getId(), rebApproval.filing.getId())
+            assertTrue(myTasks(cashier).isEmpty)
+
+            // 13. 审批人批准认账 → 审批待办销办；往来 -500、认账与预算消耗成立；差额补付安排成立，
+            //     「待办理」落到出纳（UC-02-02 步骤 5–9、UC-01-03 V2）
+            rebApproval.pendingApproval_approve('同意报销')
+            assertTrue(rebApproval.isFinished)
+            assertTrue(myTasks(approver).isEmpty)
             assertTrue(rebOrder.isEffective)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
             assertNotNull(recognitionDAO.findByReport(rebOrder.getId()))
             assertEquals(0, consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1').amount.amount.compareTo(new BigDecimal('1500')))
-            val supplement := arrangementDAO.findUnmatchedPaymentBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
-            assertNotNull(supplement)
+            val supplement := (takeTask(cashier, 'ArrangementPendingTask').extension as ArrangementPendingTask).target
             assertEquals(0, supplement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-E2E-ADV', supplement.counterpartyAccount)
             assertEquals('出差调研', supplement.source.description)
             assertFalse(rebOrder.isSettled)
 
-            // 14. 补付声明并匹配流水（UC-01-03 V2、UC-13-02 步骤 1–4）
+            // 14. 出纳执行确认补付 → 待办理销办、待匹配出现；系统随即登记补付；核对流水后待匹配销办（UC-01-03 V2、UC-13-02 步骤 1–4）
+            val supplementPending := takeTask(cashier, 'ArrangementPendingTask')
             supplement.declare('e2e-adv-cashier', new Date())
+            assertEquals(TSKTaskStatus.finished, supplementPending.status)
+            val supplementMatching := takeTask(cashier, 'ArrangementMatchingTask')
+            val settledAccount := settlementService.registerAdjustmentSettled(rebOrder, supplement, new Date())
             matchArrangement(supplement, 'B-E2E-ADV-SUPPLEMENT')
             assertTrue(supplement.isMatched)
+            assertEquals(TSKTaskStatus.finished, supplementMatching.status)
+            assertTrue(myTasks(cashier).isEmpty)
 
-            // 15. 登记补付事实 → 往来归零，本张报销结清且备用金经济结清（UC-02-02 步骤 10–12、UC-01-03 V2、REV-EXP-15A）
-            val settledAccount := settlementService.registerAdjustmentSettled(rebOrder, supplement, new Date())
+            // 15. 补付登记后往来归零，本张报销结清且备用金经济结清；三人待办全部清空（UC-02-02 步骤 10–11、UC-01-03 V2、REV-EXP-15A）
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
             assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
             assertEquals(3, settledAccount.entries.size)
             val supplements := supplementDAO.listForApplication(application.getId())
             assertEquals(1, supplements.size)
-            assertEquals(String.valueOf(supplement.matchGroup.getId()), supplements.head.matchId)
+            assertTrue(myTasks(employee).isEmpty)
+            assertTrue(myTasks(approver).isEmpty)
+            assertTrue(myTasks(cashier).isEmpty)
 
             // 16. 尝试由无权限账号解除已用匹配 → 应被拒绝，匹配与结清事实不变（UC-13-02 §7.3、UC-12-01 §7）
             val plainAccount := accessAccountDAO.^create('e2e-adv-plain')
@@ -203,13 +261,11 @@ package rmb.domain.authorder {
             }
             assertTrue(supplement.matchGroup.isActive)
 
-            // 17. 尝试由有权限出纳解除已用于补付登记的匹配 → 应被拒绝（UC-13-02 §7.3、REV-EXP-16）
-            try {
-                releaseService.release(supplement.matchGroup, 'e2e-adv-cashier', new Date())
-                fail('match used for supplement registration must not be released')
-            } catch (e : Exception) {
-            }
-            assertTrue(supplement.matchGroup.isActive)
+            // 17. 有权限出纳解除补付匹配 → 允许；补付已登记、结清结果与余额不变（UC-13-02 §7.3、REV-EXP-54）
+            val supplementMatch := supplement.matchGroup
+            releaseService.release(supplementMatch, 'e2e-adv-cashier', new Date())
+            assertTrue(supplementMatch.isReleased)
+            assertTrue(supplement.isDeclared)
             assertTrue(rebOrder.isSettled)
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
 
@@ -217,6 +273,42 @@ package rmb.domain.authorder {
             assertTrue(lineDAO.hasLine(entry.getId()))
             assertFalse(occupancyDAO.findByRef(application.effectiveProposal.budgetOccupancyRef).released)
         }
+
+        // ---- 任务驱动取数：与页面工作台、助手 /api/agent/work 同读任务表（REV-EXP-53） ----
+
+        // 本人名下的在办待办：按负责人 + processing 取数，流程任务与实体任务在同一张表里（口径同 ApprovalTaskQuery.myProcessingTasks）
+        private op myTasks(employee : Employee) : Collection<TSKTask> {
+            val owner := taskOwners.asTaskOwner(actorDAO.actorOf(employee))
+            val query := (findby TSKTaskCriteria())=>[
+                it.owner := owner
+                it.status := TSKTaskStatus.processing
+            ]
+            query.addASC('genDate')
+            query.list
+        }
+
+        // 领取本人名下指定类型的唯一在办待办；没有或多于一条都说明待办投影失真
+        private op takeTask(employee : Employee, taskType : String) : TSKTask {
+            val matched := myTasks(employee).filter[it.taskType == taskType]
+            assertEquals(1, matched.size)
+            matched.head
+        }
+
+        // 领取本人名下唯一的在办审批任务（流程任务），返回其流程实例
+        private op takeApproval(employee : Employee) : BusinessProcess {
+            val matched := myTasks(employee).filter[it.extension instanceof ProcessTaskExtension]
+            assertEquals(1, matched.size)
+            (matched.head.extension as ProcessTaskExtension).businessProcess
+        }
+
+        // 待办归属的登录标识：任务壳的负责人（TSKUserOwner → 员工平台身份）
+        private op ownerUserId(task : TSKTask) : String {
+            val owner := task.extension.owners.head as TSKUserOwner
+            val user := owner.user as EmployeeUser
+            user.userid
+        }
+
+        // ---- 夹具 ----
 
         private op seedFixtures(employee : Employee, costCenter : String, accountNo : String, budgetAvailable : BigDecimal) : void {
             employeeDAO.updateReceivingAccount(employee.employeeId, accountNo, employee.name)

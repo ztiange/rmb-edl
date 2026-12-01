@@ -100,6 +100,9 @@ export const directFilingsApi = {
   options: () => api.get<DirectFilingOptions>(`${filingBase}/options`),
   create: (payload: { purpose: string; costCenter: string }) =>
     api.post<DirectFiling>(filingBase, payload),
+  // 补报或作废后重建（V8）：从已生效直报申请进入，创建即绑定，事由与归属沿申请只读（REV-EXP-55）
+  createOnApplication: (applicationId: number) =>
+    api.post<DirectFiling>(`${filingBase}/from-application/${applicationId}`),
   detail: (id: number) => api.get<DirectFiling>(filingPath(id)),
   // 整单保存：事由、归属与明细一次替换（V1），未保存的编辑不会被自动提交
   save: (id: number, payload: DirectFilingSavePayload) =>
@@ -132,6 +135,8 @@ export interface AdvanceApplicationOption {
   receivingAccountNo: string | null;
   receivingAccountName: string | null;
   balance: number | null;
+  // 放款后系统已预建（或员工已建）的活动报销草稿；有值时页面直接进入填报，不再新建（REV-EXP-55）
+  activeOrderId: number | null;
 }
 
 export interface AdvanceFilingOptions {

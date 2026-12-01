@@ -574,9 +574,9 @@ package rmb.domain.authorder {
 
     // 图 05 的四类具体往来交易中，费用授权拥有备用金发放、员工退款与企业补付三类。
     // 三者继承往来结算的共同交易抽象，并直接关联费用申请单。
+    // 发放交易在执行确认后登记，早于流水核对，故不保留匹配标识；证据经安排与匹配组追溯。
     entity DisbursementTransaction extends CurrentAccountTransaction {
         readonly required application : ExpenseApplication
-        readonly required matchId : String
     }
 
     entity RefundTransaction extends CurrentAccountTransaction {
@@ -584,18 +584,17 @@ package rmb.domain.authorder {
         readonly required matchId : String
     }
 
+    // 补付交易在执行确认后登记，早于流水核对，故不保留匹配标识。
     entity SupplementTransaction extends CurrentAccountTransaction {
         readonly required application : ExpenseApplication
-        readonly required matchId : String
     }
 
     entity-dao DisbursementTransactionDAO for DisbursementTransaction {
-        op ^create(application : ExpenseApplication, matchId : String, registeredAt : Date) : DisbursementTransaction {
+        op ^create(application : ExpenseApplication, registeredAt : Date) : DisbursementTransaction {
             Assert(application !== null, '业务上下文不能为空')
             Assert(application.category == ExpenseApplicationCategory.advance, '备用金发放交易仅关联备用金申请')
-            Assert(matchId !== null && matchId.trim.length > 0, '有效匹配标识不能为空')
             Assert(registeredAt !== null, '登记时间不能为空')
-            create DisbursementTransaction(registeredAt, application, matchId)
+            create DisbursementTransaction(registeredAt, application)
         }
 
         op findByApplication(applicationId : Long) : DisbursementTransaction {
@@ -618,11 +617,10 @@ package rmb.domain.authorder {
     }
 
     entity-dao SupplementTransactionDAO for SupplementTransaction {
-        op ^create(application : ExpenseApplication, matchId : String, registeredAt : Date) : SupplementTransaction {
+        op ^create(application : ExpenseApplication, registeredAt : Date) : SupplementTransaction {
             Assert(application !== null, '业务上下文不能为空')
-            Assert(matchId !== null && matchId.trim.length > 0, '有效匹配标识不能为空')
             Assert(registeredAt !== null, '登记时间不能为空')
-            create SupplementTransaction(registeredAt, application, matchId)
+            create SupplementTransaction(registeredAt, application)
         }
 
         op listForApplication(applicationId : Long) : Iterable<SupplementTransaction> {

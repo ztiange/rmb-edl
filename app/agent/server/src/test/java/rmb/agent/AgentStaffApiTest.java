@@ -388,9 +388,9 @@ class AgentStaffApiTest {
         AdvanceApplicationForm form = application.getCurrentProposal().getAdvanceForm();
         form.approveAndActivate(new Date());
 
-        // 批准即形成付款安排：声明后以一笔同额流水匹配，登记放款
+        // 批准即形成付款安排：执行确认时登记放款，随后以一笔同额流水核对
         FundArrangement arrangement = arrangementOf(application.getId());
-        arrangement.declare("王五", new Date());
+        orchestrator.declare(arrangement, "王五");
         BankStatementRow row = new BankStatementRow();
         row.setRowNo(2);
         row.setBankRef("APP-ADV-" + application.getId());

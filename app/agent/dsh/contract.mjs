@@ -26,6 +26,8 @@ const EXPECTED_ACTIONS = [
   'abandonApplication',
   'approve',
   'reject',
+  'approveFiling',
+  'rejectFiling',
   'declare',
   'matchAuto',
   'matchManual',
@@ -56,6 +58,8 @@ const EXPECTED_ACTIONS = [
 
 const EXPECTED_READ_OBJECTS = [
   'approval',
+  'filingApproval',
+  'filingApprovalFiling',
   'arrangement',
   'candidates',
   'matches',

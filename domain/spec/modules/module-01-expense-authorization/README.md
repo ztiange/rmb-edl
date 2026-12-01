@@ -1,7 +1,7 @@
 # module-01 费用授权（Expense Authorization）
 
 <a id="一模块定位"></a>
-承载备用金申请与放款后的独立结清。直报不再作为可独立办理的登记动作，其填报与提交归 [module-02 报销](../module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)。
+承载备用金申请与放款后的独立结清。放款成立后首张报销草稿由系统预建（[REV-EXP-55](../../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)）。直报不再作为可独立办理的登记动作，其填报与提交归 [module-02 报销](../module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md)。
 
 <a id="二用例清单"></a>
 ## 用例

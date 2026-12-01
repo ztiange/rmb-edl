@@ -36,27 +36,27 @@
     </property>
     <property name="packagesToScan">
       <list>
-        <value>edu.fudan.langlab.domain.workflow.impl</value>
-        <value>edu.fudan.langlab.domain.task.impl</value>
-        <value>edu.fudan.langlab.domain.security.impl</value>
-        <value>edu.fudan.langlab.domain.organization.impl</value>
-        <value>edu.fudan.langlab.domain.saas.impl</value>
-        <value>edu.fudan.langlab.domain.common.impl</value>
-        <value>edu.fudan.langlab.domain.code.impl</value>
-        <value>edu.fudan.langlab.domain.document.impl</value>
-        <value>edu.fudan.langlab.domain.log.impl</value>
-        <value>edu.fudan.langlab.domain.region.impl</value>
-        <value>edu.fudan.langlab.domain.updater.impl</value>
-        <value>edu.fudan.langlab.domain.statemachine.impl</value>
-        <value>rmb.domain.accessctl.impl</value>
-        <value>rmb.domain.organization.impl</value>
-        <value>rmb.domain.expenseaccount.impl</value>
-        <value>rmb.domain.authorder.impl</value>
-        <value>rmb.domain.authorder.integration.impl</value>
-        <value>rmb.domain.fundexecution.impl</value>
-        <value>rmb.domain.external.impl</value>
-        <value>rmb.domain.evidence.impl</value>
-        <value>rmb.domain.reimbursement.impl</value>
+        <value>edu.fudan.langlab.domain.workflow</value>
+        <value>edu.fudan.langlab.domain.task</value>
+        <value>edu.fudan.langlab.domain.security</value>
+        <value>edu.fudan.langlab.domain.organization</value>
+        <value>edu.fudan.langlab.domain.saas</value>
+        <value>edu.fudan.langlab.domain.common</value>
+        <value>edu.fudan.langlab.domain.code</value>
+        <value>edu.fudan.langlab.domain.document</value>
+        <value>edu.fudan.langlab.domain.log</value>
+        <value>edu.fudan.langlab.domain.region</value>
+        <value>edu.fudan.langlab.domain.updater</value>
+        <value>edu.fudan.langlab.domain.statemachine</value>
+        <value>rmb.domain.accessctl</value>
+        <value>rmb.domain.organization</value>
+        <value>rmb.domain.expenseaccount</value>
+        <value>rmb.domain.authorder</value>
+        <value>rmb.domain.authorder.integration</value>
+        <value>rmb.domain.fundexecution</value>
+        <value>rmb.domain.external</value>
+        <value>rmb.domain.evidence</value>
+        <value>rmb.domain.reimbursement</value>
         <!-- 应用层凭证表（助手令牌）：不是领域概念，但需要与业务事实同库 -->
         <value>rmb.app.core.token</value>
       </list>
@@ -64,6 +64,8 @@
     <property name="jpaProperties">
       <props>
         <prop key="hibernate.hbm2ddl.auto">${db.ddl}</prop>
+        <!-- PostgreSQL 把 user 等列为保留字；只给关键字加引号，避免改运行时实体名。 -->
+        <prop key="hibernate.auto_quote_keyword">true</prop>
         <prop key="hibernate.max_fetch_depth">0</prop>
         <prop key="jakarta.persistence.validation.mode">none</prop>
       </props>

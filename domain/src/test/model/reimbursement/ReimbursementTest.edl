@@ -146,10 +146,11 @@ package rmb.domain.reimbursement {
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
             assertEquals('6222-0203', arrangement.counterpartyAccount)
 
-            // 3. 出纳声明＋流水匹配 → 安排已匹配；登记结清 → 余额归零、报销单结清
+            // 3. 出纳执行确认 → 登记补付并结清；流水核对事后成立，不改变结清结果
+            arrangement.declare('出纳A', new Date())
+            settlementService.registerAdjustmentSettled(rebOrder, arrangement, new Date())
             matchArrangement(arrangement, 'B-203', 'COMPANY-001')
             assertTrue(arrangement.isMatched)
-            settlementService.registerAdjustmentSettled(rebOrder, arrangement, new Date())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
         }
@@ -205,14 +206,15 @@ package rmb.domain.reimbursement {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
             assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
-            val arrangement := arrangementDAO.findUnmatchedPaymentBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val arrangement := arrangementDAO.findSupplementBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(arrangement)
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-0205', arrangement.counterpartyAccount)
 
-            // 4. 补付匹配＋登记结清 → 余额归零、报销单结清，平账触发备用金形式经济结清
-            matchArrangement(arrangement, 'B-205S', 'COMPANY-001')
+            // 4. 补付执行确认→登记结清，余额归零、报销单结清；流水核对事后成立
+            arrangement.declare('出纳A', new Date())
             settlementService.registerAdjustmentSettled(rebOrder, arrangement, new Date())
+            matchArrangement(arrangement, 'B-205S', 'COMPANY-001')
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
             assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
@@ -389,16 +391,17 @@ package rmb.domain.reimbursement {
             assertTrue(order3.isEffective)
             assertFalse(order3.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-347')))
-            val supplement := arrangementDAO.findUnmatchedPaymentBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val supplement := arrangementDAO.findSupplementBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertNotNull(supplement)
             assertEquals(FundDirection.payment, supplement.fundDirection)
             assertEquals(0, supplement.amount.amount.compareTo(new BigDecimal('347')))
             assertEquals('6222-0301', supplement.counterpartyAccount)
 
-            // 6. 补付结算：出纳声明＋流水匹配→已匹配；登记结清→子账户归零、报销单结清
+            // 6. 补付结算：出纳执行确认→登记结清，子账户归零、报销单结清；流水核对事后成立
+            supplement.declare('出纳A', new Date())
+            settlementService.registerAdjustmentSettled(order3, supplement, new Date())
             matchArrangement(supplement, 'B-301S', 'COMPANY-001')
             assertTrue(supplement.isMatched)
-            settlementService.registerAdjustmentSettled(order3, supplement, new Date())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(order3.isSettled)
 
@@ -409,6 +412,55 @@ package rmb.domain.reimbursement {
             assertTrue(order3.isSettled)
             assertEquals(0, consumptionDAO.findByRef('REIMB-' + order2.getId() + '-1').amount.amount.compareTo(new BigDecimal('680')))
             assertEquals(0, consumptionDAO.findByRef('REIMB-' + order3.getId() + '-1').amount.amount.compareTo(new BigDecimal('2800')))
+        }
+
+        // 空白草稿判定与系统作废：只有从未提交、无消费、无凭证的草稿可被结清自动作废（REV-EXP-55）。
+        test-op voidsBlankDraftOnlyWhenMateriallyEmpty() : void {
+            // 1. 准备员工与已放款备用金申请
+            val employee := employeeDAO.^create('E302', '空白草稿甲')
+            seedEmployee(employee, 'CC-302', '6222-0302')
+            val application := disbursedApplication(employee, new BigDecimal('1000'), 'CC-302', 'B-302L')
+
+            // 2. 放款后预建草稿 → 空白草稿；结清发起时系统自动作废并留痕
+            val draft := reimbursementService.prebuildAfterDisbursement(application)
+            reimbursementService.abandonEmptyDraftOf(application)
+            assertTrue(draft.isAbandoned)
+            assertEquals('系统', draft.abandonedBy)
+
+            // 3. 释放名额后的新草稿登记消费 → 非空白，结清发起不再作废，草稿与消费保持
+            val second := reimbursementService.ensureOrder(employee, application)
+            val entry := registerEntry(employee, second, new BigDecimal('100'), '差旅', '交通', '支付宝')
+            reimbursementService.abandonEmptyDraftOf(application)
+            assertTrue(second.isDraft)
+            assertTrue(entry.isRegistered)
+        }
+
+        // 活动报销单唯一：同一申请已有活动单时拒绝再建，作废后释放名额（REV-EXP-55）。
+        test-op keepsAtMostOneActiveOrderPerApplication() : void {
+            // 1. 已放款申请与预建活动草稿
+            val employee := employeeDAO.^create('E303', '活动单乙')
+            seedEmployee(employee, 'CC-303', '6222-0303')
+            val application := disbursedApplication(employee, new BigDecimal('1000'), 'CC-303', 'B-303L')
+            val draft := reimbursementService.prebuildAfterDisbursement(application)
+
+            // 2. 再次建单 → 应被拒绝，活动草稿不变
+            try {
+                reimbursementService.createOrder(employee, application)
+                fail('second active order must be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(draft.isDraft)
+            assertEquals(draft.getId(), reimbursementService.ensureOrder(employee, application).getId())
+
+            // 3. 作废后释放名额 → 新建成功；新建后再次建单仍被拒绝
+            draft.abandonBy(employee, '暂不报销')
+            val rebuilt := reimbursementService.createOrder(employee, application)
+            assertTrue(rebuilt.isDraft)
+            try {
+                reimbursementService.createOrder(employee, application)
+                fail('active order must block another order')
+            } catch (e : Exception) {
+            }
         }
 
         // 播种外部桩：主数据（收款账号＋可选归属）、额度规则（宽松，避免借款门禁干扰）、部门可用预算。
@@ -514,11 +566,12 @@ package rmb.domain.reimbursement {
             application
         }
 
-        // 备用金放款：出纳声明 → 流水导入 → 执行确认 → 登记放款（此时开立往来账户并登记发放交易）。
+        // 备用金放款：出纳执行确认 → 登记放款（此时开立往来账户并登记发放交易）；随后流水核对。
         private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ExpenseCurrentAccount {
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             val form := application.effectiveProposal.advanceForm
             arrangement.declare('出纳A', new Date())
+            val account := applicationService.registerDisbursement(application, new Date())
             val row := new BankStatementRow
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(form.receivingAccount.accountNo)
@@ -530,12 +583,14 @@ package rmb.domain.reimbursement {
             statementImportService.importRows('cmb-loan.csv', companyAccount, '出纳A', new Date(), newArrayList(row))
             val statement := statementDAO.findByAccountAndBankRef(companyAccount, bankRef)
             confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
-            applicationService.registerDisbursement(application, new Date())
+            account
         }
 
-        // 差额收付匹配：出纳声明已办理 → 按方向导入流水（付款出账/退款入账）→ 执行确认已匹配。
+        // 差额收付核对：安排尚未执行确认时先登记；按方向导入流水（付款出账/退款入账）→ 核对成立。
         private op matchArrangement(arrangement : FundArrangement, bankRef : String, companyAccount : String) : void {
-            arrangement.declare('出纳A', new Date())
+            if (arrangement.isPending) {
+                arrangement.declare('出纳A', new Date())
+            }
             val row := new BankStatementRow
             row.setBankRef(bankRef)
             row.setCounterpartyAccount(arrangement.counterpartyAccount)

@@ -75,6 +75,10 @@ export function createAgentClient(options = {}) {
     work: (requestId) => call('GET', '/api/agent/work', { requestId }),
     approvals: (requestId) => call('GET', '/api/agent/approvals', { requestId }),
     approval: (id, requestId) => call('GET', `/api/agent/approvals/${idOf(id)}`, { requestId }),
+    filingApprovals: (requestId) => call('GET', '/api/agent/filing-approvals', { requestId }),
+    filingApproval: (id, requestId) => call('GET', `/api/agent/filing-approvals/${idOf(id)}`, { requestId }),
+    filingApprovalFiling: (id, requestId) =>
+      call('GET', `/api/agent/filing-approvals/${idOf(id)}/filing`, { requestId }),
     arrangements: (requestId) => call('GET', '/api/agent/arrangements', { requestId }),
     arrangement: (id, requestId) => call('GET', `/api/agent/arrangements/${idOf(id)}`, { requestId }),
     candidates: (arrangementId, requestId) =>
@@ -161,11 +165,15 @@ export function createAgentClient(options = {}) {
     abandonApplication: (id, reason, requestId) =>
       call('POST', `/api/agent/applications/${idOf(id)}/abandon`, { body: { reason }, requestId }),
 
-    // 写：审批
+    // 写：审批（备用金申请审批走 /approvals，报销审批走 /filing-approvals）
     approve: (id, comment, confirmId, requestId) =>
       call('POST', `/api/agent/approvals/${idOf(id)}/approve`, { body: { comment }, requestId, confirmId }),
     reject: (id, comment, confirmId, requestId) =>
       call('POST', `/api/agent/approvals/${idOf(id)}/reject`, { body: { comment }, requestId, confirmId }),
+    approveFiling: (id, comment, confirmId, requestId) =>
+      call('POST', `/api/agent/filing-approvals/${idOf(id)}/approve`, { body: { comment }, requestId, confirmId }),
+    rejectFiling: (id, comment, confirmId, requestId) =>
+      call('POST', `/api/agent/filing-approvals/${idOf(id)}/reject`, { body: { comment }, requestId, confirmId }),
 
     // 写：出纳与资金执行
     declare: (id, confirmId, requestId) =>

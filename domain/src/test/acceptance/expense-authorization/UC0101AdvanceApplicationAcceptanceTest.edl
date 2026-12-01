@@ -22,6 +22,8 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.fundexecution.FundDirection
+    import rmb.domain.reimbursement.ReimbursementOrder
+    import rmb.domain.reimbursement.integration.ReimbursementService
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.BudgetOccupancyFixtureDAO
@@ -44,6 +46,7 @@ package rmb.domain.authorder {
         inject budgetDAO : BudgetFixtureDAO
         inject occupancyDAO : BudgetOccupancyFixtureDAO
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
+        inject reimbursementService : ReimbursementService
 
         // 员工提交备用金申请，经流程批准、出纳声明和流水匹配后成立借款及欠款（UC-01-01 主流程 1–10）。
         test-op completesApplicationApprovalAndConfirmedDisbursement() : void {
@@ -88,13 +91,9 @@ package rmb.domain.authorder {
             assertEquals('6222-UC0101', arrangement.counterpartyAccount)
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
 
-            // 4. 出纳声明已办理，资金执行以等额出账流水确认匹配
+            // 4. 出纳执行确认（登记已办理）→ 系统登记放款：往来账户、发放交易与欠款成立，申请形式已放款且预算继续占用
             arrangement.declare('验收出纳', new Date())
             assertTrue(arrangement.isDeclared)
-            matchArrangement(arrangement, 'B-UC0101', 'COMPANY-001')
-            assertTrue(arrangement.isMatched)
-
-            // 5. 系统登记放款 → 往来账户、备用金发放交易与欠款成立，申请形式已放款且预算继续占用
             val account := applicationService.registerDisbursement(application, new Date())
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
             assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
@@ -105,12 +104,65 @@ package rmb.domain.authorder {
             val transaction := disbursementDAO.findByApplication(application.getId())
             assertNotNull(transaction)
             assertEquals(application.getId(), transaction.application.getId())
-            assertEquals(arrangement.matchGroup.getId(), Long.parseLong(transaction.matchId))
             assertEquals(transaction.getId(), account.entries.get(0).transaction.getId())
             assertEquals(transaction, account.entries.get(0).transaction)
             assertTrue(account.entries.get(0).transaction instanceof DisbursementTransaction)
             assertEquals(0, account.entries.get(0).amount.amount.compareTo(new BigDecimal('1000')))
             assertFalse(occupancyDAO.findByRef(application.effectiveProposal.budgetOccupancyRef).released)
+
+            // 5. 流水核对：等额出账流水成立匹配；核对不改变已登记的放款与往来余额（REV-EXP-54）
+            matchArrangement(arrangement, 'B-UC0101', 'COMPANY-001')
+            assertTrue(arrangement.isMatched)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
+            assertNotNull(disbursementDAO.findByApplication(application.getId()))
+
+            // 6. 放款成立后系统预建首张空白报销草稿；进入填报时幂等返回同一单（UC-01-01 步骤 10、REV-EXP-55）
+            val prebuilt := reimbursementService.prebuildAfterDisbursement(application)
+            assertTrue(prebuilt.isDraft)
+            assertEquals(application.getId(), prebuilt.sourceApplication.getId())
+            assertEquals(0, prebuilt.entries.size)
+            assertEquals(0, prebuilt.selectedEvidences.size)
+            assertEquals(prebuilt.getId(), reimbursementService.ensureOrder(applicant, application).getId())
+        }
+
+        // 同一申请至多一张活动报销单：已有活动草稿时拒绝再建，作废后释放名额可再建，后续张由员工新建（UC-02-02 §7、REV-EXP-55）。
+        test-op rejectsSecondActiveOrderUntilDraftIsAbandoned() : void {
+            // 1. 申请人完成申请、审批、执行确认与放款登记
+            val applicant := employeeDAO.^create('UC0101-ACTIVE', '活动单申请人')
+            val approver := employeeDAO.^create('UC0101-ACTIVE-A', '活动单审批人')
+            seedFixtures(applicant, 'CC-UC0101ACT', '6222-UC0101ACT', new BigDecimal('10000'))
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '活动单事由', 'CC-UC0101ACT', money(new BigDecimal('800')))
+            application.submit(applicant, new Date())
+            approvalService.approvalOf(application.currentProposal.advanceForm).pendingApproval_approve('同意')
+            arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication').declare('验收出纳', new Date())
+            applicationService.registerDisbursement(application, new Date())
+
+            // 2. 放款后系统预建活动草稿；再次建单 → 应被拒绝，既有草稿不变
+            val prebuilt := reimbursementService.prebuildAfterDisbursement(application)
+            try {
+                reimbursementService.createOrder(applicant, application)
+                fail('second active order must be rejected')
+            } catch (e : Exception) {
+            }
+            assertTrue(prebuilt.isDraft)
+            assertEquals(0, prebuilt.entries.size)
+
+            // 3. 作废该空白草稿 → 释放活动名额；手动新建成功，成为新的活动单
+            prebuilt.abandonBy(applicant, '暂不报销')
+            assertTrue(prebuilt.isAbandoned)
+            val rebuilt := reimbursementService.ensureOrder(applicant, application)
+            assertTrue(rebuilt.isDraft)
+            assertTrue(rebuilt.isActiveFiling)
+
+            // 4. 新的活动草稿存在时，再次新建仍被拒绝；进入填报幂等返回该草稿
+            try {
+                reimbursementService.createOrder(applicant, application)
+                fail('active order must block another order')
+            } catch (e : Exception) {
+            }
+            assertEquals(rebuilt.getId(), reimbursementService.ensureOrder(applicant, application).getId())
         }
 
         // 草稿整体修改保持方案身份，作废后不可修改或提交且不产生预算、审批事实（UC-01-01 V1、V2）。
@@ -299,8 +351,8 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-UC0101S', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
         }
 
-        // 放款未完成时保留预算且不成立借款；付款后部分退回、净额匹配原安排后继续放款，无需重新审批（UC-01-01 V8、V9）。
-        test-op resumesDisbursementAfterPartialReturnWithoutNewApproval() : void {
+        // 待办理时不登记放款；执行确认后立即登记并保留预算；部分支付与退回在事后核对中按净额确认，不重新审批（UC-01-01 V8、V9）。
+        test-op registersDisbursementAtExecutionConfirmationThenReconcilesPartialReturn() : void {
             // 1. 申请人提交 1000 元申请并经审批人批准，形成待办理放款安排
             val applicant := employeeDAO.^create('UC0101-RESUME', '恢复申请人')
             val approver := employeeDAO.^create('UC0101-RESUME-A', '恢复审批人')
@@ -314,7 +366,7 @@ package rmb.domain.authorder {
             val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             val occupancyRef := application.effectiveProposal.budgetOccupancyRef
 
-            // 2. 等待办理及声明后等待流水时均不登记发放交易，预算持续占用
+            // 2. 待办理时不登记放款；执行确认后立即登记放款，预算继续占用
             assertTrue(arrangement.isPending)
             assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
             assertNull(disbursementDAO.findByApplication(application.getId()))
@@ -325,16 +377,14 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             arrangement.declare('验收出纳', new Date())
-            try {
-                applicationService.registerDisbursement(application, new Date())
-                fail('declared but unmatched arrangement must not register disbursement')
-            } catch (e : Exception) {
-            }
-            assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
-            assertNull(disbursementDAO.findByApplication(application.getId()))
+            assertTrue(arrangement.isDeclared)
+            val account := applicationService.registerDisbursement(application, new Date())
+            assertNotNull(disbursementDAO.findByApplication(application.getId()))
+            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
 
-            // 3. 付款 1200 元后退回 200 元；出纳尝试净额 900 元的错误组合 → 应被拒绝
+            // 3. 事后核对：付款 1200 元、退回 200 元；出纳尝试净额 900 元的错误组合 → 应被拒绝，放款事实不变
             val paymentStatement := importStatement('B-UC0101-PAY', arrangement.counterpartyAccount, new BigDecimal('-1200'), 'COMPANY-001')
             val returnStatement := importStatement('B-UC0101-RETURN', arrangement.counterpartyAccount, new BigDecimal('200'), 'COMPANY-001')
             val wrongPayment := importStatement('B-UC0101-WRONG', arrangement.counterpartyAccount, new BigDecimal('-1100'), 'COMPANY-001')
@@ -343,19 +393,16 @@ package rmb.domain.authorder {
                 fail('net amount different from arrangement must be rejected')
             } catch (e : Exception) {
             }
-            assertTrue(arrangement.isDeclared)
-            assertNull(disbursementDAO.findByApplication(application.getId()))
+            assertFalse(arrangement.isMatched)
+            assertNotNull(disbursementDAO.findByApplication(application.getId()))
+            assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
 
-            // 4. 付款与退款流水直接形成净额 1000 元匹配 → 原申请前向登记放款
+            // 4. 付款与退回流水形成净额 1000 元匹配；核对不改变已登记的放款、账户余额与审批次数
             val matchedGroup := confirmWithReturn(newArrayList(paymentStatement, returnStatement), arrangement)
             assertEquals(2, matchedGroup.statements.size)
             assertEquals(0, matchedGroup.netAmount.amount.compareTo(new BigDecimal('1000')))
             assertTrue(arrangement.isMatched)
-            assertEquals(approval, approvalService.approvalOf(application.effectiveProposal.advanceForm))
-            val account := applicationService.registerDisbursement(application, new Date())
-            assertNotNull(disbursementDAO.findByApplication(application.getId()))
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertEquals(1, approvalService.approvalsOf(application).size)
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)

@@ -77,7 +77,7 @@ export const statementImportApi = {
   batches: () => api.get<StatementBatchPage>('/api/fundexecution/statements/batches'),
 };
 
-// 待匹配资金安排（步骤 7，UC-13-02 §7.1）：已声明「已办理」、尚未匹配的安排。
+// 待匹配资金安排（UC-13-02 §7.1）：已执行确认、尚未匹配的安排；付款已登记，退款待确认到账。
 export interface PendingMatchArrangementItem {
   id: number;
   sourceId: number | null;

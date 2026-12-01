@@ -51,10 +51,12 @@ import rmb.domain.fundexecution.FundSourceRef;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeService;
+import rmb.domain.reimbursement.ReimbursementOrder;
+import rmb.domain.reimbursement.ReimbursementOrderDAO;
 
 // 执行确认与备用金放款闭合（步骤 7，UC-13-02 主流程、V1、V5、V7；UC-01-01 步骤 8–10、V9）：
-// 经真实拦截器与权限门禁走 MockMvc，覆盖声明进入待匹配、候选筛选、自动 / 人工匹配、
-// 匹配成立后自动登记放款与员工欠款、金额不一致保留待匹配、解除匹配的权限与已用双重校验。
+// 经真实拦截器与权限门禁走 MockMvc，覆盖执行确认后登记放款与欠款、进入待核对、候选筛选、
+// 自动 / 人工匹配、金额不一致保留待核对、解除匹配的权限与用途边界。
 @SpringBootTest(properties = {
         "db.url=jdbc:hsqldb:mem:rmb-app-confirmation;DB_CLOSE_DELAY=-1",
         "db.ddl=create",
@@ -112,6 +114,9 @@ class FundConfirmationControllerTest {
     private DisbursementTransactionDAO disbursementDAO;
 
     @Autowired
+    private ReimbursementOrderDAO reimbursementOrderDAO;
+
+    @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
 
     @Autowired
@@ -131,7 +136,7 @@ class FundConfirmationControllerTest {
         mockMvc = MockMvcBuilders.webAppContextSetup(webContext).build();
     }
 
-    // 主流程：声明「已办理」进入待匹配 → 候选筛选 → 自动匹配 → 系统登记放款与员工欠款（步骤 8–10）。
+    // 主流程：执行确认后登记放款与员工欠款 → 进入待核对 → 候选筛选 → 自动匹配 → 解除边界（步骤 8–9）。
     @Test
     void declaresThenAutoMatchesAndRegistersDisbursement() throws Exception {
         // 1. 准备：申请人、审批人、出纳；额度与预算桩，财务审批职责指定
@@ -156,7 +161,7 @@ class FundConfirmationControllerTest {
                         .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isForbidden());
 
-        // 4. 出纳声明已办理 → 移出待办理、进入待匹配列表（步骤 8、UC-13-02 §7.1）
+        // 4. 出纳执行确认 → 移出待办理、进入待匹配列表；系统随即登记放款与员工欠款（步骤 8–9、UC-13-02 §7.1）
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + arrangement.getId() + "/declare")
                         .session(cashier)
                         .header(CSRF_HEADER, CSRF_VALUE))
@@ -170,6 +175,19 @@ class FundConfirmationControllerTest {
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].amount").value(1000))
                 .andExpect(jsonPath("$.items[0].fundDirection").value("payment"));
+        ExpenseApplication application = applicationDAO.findById(applicationId);
+        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
+        assertNotNull(disbursementDAO.findByApplication(applicationId));
+        ExpenseCurrentAccount account = accountDAO.findByApplication(applicationId, APPLICATION_SOURCE);
+        assertNotNull(account);
+        assertAmount("1000", account.getBalance().getAmount());
+        // 放款成立后系统预建首张空白报销草稿（UC-01-01 步骤 10、REV-EXP-55）
+        ReimbursementOrder prebuilt = reimbursementOrderDAO.activeOf(applicationId, APPLICATION_SOURCE);
+        assertNotNull(prebuilt);
+        assertTrue(Boolean.TRUE.equals(prebuilt.isDraft()));
+        mockMvc.perform(get(APPLICATION_BASE + "/" + applicationId).session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("disbursed"));
 
         // 5. 已入库流水：同日同对方账号的出账 1000 是候选；异日同额与异账号同额不参与候选（步骤 2）
         importStatement("B-C1001-MATCH", "6222-C1001", FundDirection.payment, "1000", new Date());
@@ -194,18 +212,11 @@ class FundConfirmationControllerTest {
         mockMvc.perform(get(ARRANGEMENT_BASE + "/pending-match").session(cashier))
                 .andExpect(jsonPath("$.total").value(0));
 
-        // 7. 系统按「已办理＋已匹配」登记放款：往来余额增加、备用金形式标记已放款（步骤 10）
-        ExpenseApplication application = applicationDAO.findById(applicationId);
+        // 7. 流水核对不改变已登记的放款、往来余额与申请状态（REV-EXP-54）
         assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
-        assertNotNull(disbursementDAO.findByApplication(applicationId));
-        ExpenseCurrentAccount account = accountDAO.findByApplication(applicationId, APPLICATION_SOURCE);
-        assertNotNull(account);
         assertAmount("1000", account.getBalance().getAmount());
-        mockMvc.perform(get(APPLICATION_BASE + "/" + applicationId).session(applicant))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("disbursed"));
 
-        // 8. 已用于放款登记的匹配：有解除权限也拒绝，匹配与放款事实不变（V7、§7.3）
+        // 8. 付款匹配不作为收付登记依据：有解除权限即可整组解除，放款与余额不变（V7、§7.3）
         mockMvc.perform(get(MATCH_BASE + "/active").session(cashier))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1));
@@ -213,9 +224,9 @@ class FundConfirmationControllerTest {
         mockMvc.perform(post(MATCH_BASE + "/" + matchId + "/release")
                         .session(cashier)
                         .header(CSRF_HEADER, CSRF_VALUE))
-                .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.code").value("BUSINESS_REJECTED"));
-        assertTrue(Boolean.TRUE.equals(arrangement.isMatched()));
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(matchId));
+        assertTrue(Boolean.TRUE.equals(arrangement.isDeclared()));
         assertAmount("1000", account.getBalance().getAmount());
     }
 

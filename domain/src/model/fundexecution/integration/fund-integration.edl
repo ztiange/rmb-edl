@@ -5,6 +5,7 @@ package rmb.domain.fundexecution.integration {
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
+    import rmb.domain.fundexecution.FundPurpose
     import rmb.domain.fundexecution.FundSourceRef
     import rmb.domain.Money
     import static com.uniquesoft.uidl.validation.Validates.*
@@ -35,7 +36,7 @@ package rmb.domain.fundexecution.integration {
             val refundAccount := proposal.advanceForm.receivingAccount
             Assert(refundAccount !== null && refundAccount.accountNo.trim.length > 0, '退款对方账号不能为空')
             fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.refund,
-                refundAccount.accountNo, copy(amount))
+                refundAccount.accountNo, copy(amount), new Date(), FundPurpose.refund)
         }
 
         // UC-01-03 V2：备用金认账后差额补付以原费用申请为业务来源，收款账号沿生效方案。
@@ -47,7 +48,7 @@ package rmb.domain.fundexecution.integration {
                 '备用金尚未放款，不能形成差额补付安排')
             Assert(amount !== null && amount.amount.signum() > 0, '补付金额必须为正')
             fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.payment,
-                proposal.advanceForm.receivingAccount.accountNo, copy(amount))
+                proposal.advanceForm.receivingAccount.accountNo, copy(amount), new Date(), FundPurpose.supplement)
         }
 
         // 安排各自持有嵌入金额，避免同一个 Money 实例被多个实体共享。
@@ -72,7 +73,7 @@ package rmb.domain.fundexecution.integration {
             Assert(form.receivingAccount !== null && form.receivingAccount.accountNo.trim.length > 0, '收款账号不能为空')
             Assert(form.amount !== null && form.amount.amount.signum() > 0, '放款金额必须为正')
             fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.payment,
-                form.receivingAccount.accountNo, copy(form.amount))
+                form.receivingAccount.accountNo, copy(form.amount), new Date(), FundPurpose.disbursement)
         }
 
         private op copy(amount : Money) : Money {

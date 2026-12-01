@@ -89,8 +89,9 @@ public final class Facts {
     }
 
     // 统一待办：任务驱动的入口——助手先看有哪些事要办，再看每件事能办什么。
-    public record WorkItem(String objectType, Long objectId, String title, String status,
-            String amount, String currency, Actions actions) {
+    // taskId/taskType 指向任务表的任务壳（流程任务与实体任务同一张表）；objectType/objectId 是办理对象。
+    public record WorkItem(Long taskId, String taskType, String objectType, Long objectId, String title,
+            String status, String amount, String currency, Actions actions) {
     }
 
     public record Work(String asOf, List<WorkItem> items) {
@@ -144,7 +145,7 @@ public final class Facts {
     // 可关联的备用金申请：已放款且未经济结清，余额供分次报销判断
     public record AdvanceFilingOption(Long id, String purpose, String costCenter, String costCenterName,
             String amount, String currency, String receivingAccountNo, String receivingAccountName,
-            String balance) {
+            String balance, Long activeOrderId) {
     }
 
     public record AdvanceFilingOptions(String asOf, String employeeId, String employeeName, String companyName,

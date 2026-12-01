@@ -199,8 +199,8 @@
 - **可见结果**：员工在报销编辑页完成材料准备与提交，失败后可修正续办；直报由同一份填报草稿整单填写、一次提交。
 - **范围**：UC-02-02 步骤 1–4（含 §5.1）；V1、V2、V3、V4、V9、V11、V12、V14–V18；[UC-02-03](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md) 步骤 1–6 与 V1–V7；报销编辑页集成步骤 8、9 的材料准备能力；直报填报列表、整页编辑器与消费/票据录入弹层。
 - **不在范围**：审批结论登记与认账（步骤 11）；结算方向分流（步骤 12）；UC-02-02/UC-02-03 §8 待决事项；批量收票与票面跨行分摊（[REV-EXP-46](../domain/doc/decisions/2026-11-21-direct-draft-concurrency-and-entry-scope.md) 延后）。
-- **页面形态（2026-11-21 确认）**：列表支持同一员工多份草稿；编辑器分「申请信息 / 报销明细」两区，收款账户只读；消费与票据以弹层录入，票据单行归属、单张收票；保存草稿是唯一显式暂存，不做自动暂存；提交前与驳回后均可整单修改，作废为终态且不提供原申请重建入口。直报权限点改为 `reimbursement:fileDirect`。
-- **验收**：按 [UC-02-02 步骤 1–4](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#5-主事件流)与 [UC-02-03 步骤 1–6](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md#5-主事件流)及各自变体核验；直报另需覆盖提交同成败、门禁或登记失败回草稿、多草稿分别提交、作废不重建、驳回修订与收款账户只读；衔接场景见 UC-02-02 [§10](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
+- **页面形态（2026-11-21 确认，2026-12-01 部分更新）**：列表支持同一员工多份草稿；编辑器分「申请信息 / 报销明细」两区，收款账户只读；消费与票据以弹层录入，票据单行归属、单张收票；保存草稿是唯一显式暂存，不做自动暂存；提交前与驳回后均可整单修改。直报权限点改为 `reimbursement:fileDirect`。2026-12-01 起按 REV-EXP-55：备用金放款后系统预建首张空白报销草稿，备用金填报页在有活动草稿时直接进入该单；同一申请至多一张活动报销单；直报已结清或已作废的填报可在原申请上「再报一笔」（补报），补报的事由与归属沿申请只读。
+- **验收**：按 [UC-02-02 步骤 1–4](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#5-主事件流)与 [UC-02-03 步骤 1–6](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-03-直报填报与提交.md#5-主事件流)及各自变体核验；直报另需覆盖提交同成败、门禁或登记失败回草稿、多草稿分别提交、驳回修订、收款账户只读，以及补报与作废后重建（V8、[REV-EXP-55](../domain/doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)）；备用金覆盖放款后预建草稿与活动单唯一；衔接场景见 UC-02-02 [§10](../domain/spec/modules/module-02-reimbursement/use-cases/UC-02-02-报销填报与结算.md#10-填报衔接验收要求)。
 - **前确认项**：Q8（[REV-EXP-49](../domain/doc/decisions/2026-11-23-external-budget-and-limit-interface.md) 来源已裁决为外部费控系统；限额数据口径与超标处置仍待确认，门禁实现前须裁决）；REV-EXP-45、REV-EXP-46 已裁决页面与草稿口径。
 - **状态**：2026-11-23 完成。直报路径 2026-11-21 落地；备用金填报路径随后实现，并经步骤 13 全新种子库 case2 走查验收。
   - spec / design：UC-02-03 与 REV-EXP-45/46 落定；01/04 设计书与 UML 同步为「直报申请随整单提交同成败成立、草稿不成立申请与账户」，直报不再独立登记。
@@ -208,6 +208,7 @@
   - app：直报填报、消费登记、收票三个端点组；`CompanyRegistrationBootstrap` 从配置初始化公司登记；`DevSeed` 预置税验桩票号；权限迁移到 `reimbursement:fileDirect`；`ReimbursementFilingControllerTest` 7 项。
   - ui：直报填报列表（多草稿、状态与留痕）与整页编辑器（申请信息、明细、消费/票据弹层；收款账户只读；显式保存；提交同成败说明；作废终态）。
   - 备用金填报路径（2026-11-22）：`AdvanceFilingController`（引用已放款备用金申请建单；事由/归属/收款资料沿申请生效方案，单上不重复存；整单保存、提交、驳回修订、作废）与 `AdvanceFilingEditorPage`/`AdvanceFilingsPage`；`AdvanceFilingControllerTest` 6 项覆盖部分报销留余额、门票据不齐拒绝、驳回后同申请修订、本人办理与作废不动借款、未放款申请不可选；页面走查见步骤 13 case2（两笔报销冲同一借款）。
+  - 2026-12-01 按 REV-EXP-55 补：放款后预建草稿（`FundMatchOrchestrator` 执行确认后幂等建单）、活动单唯一（创建/提交校验）、直报补报（`/from-application/{id}` 与「再报一笔」）、结清自动作废空白草稿；domain 验收 159 项、app 测试 115 项通过。
 - **验收记录**：2026-11-21 `domain/build.sh` 144 项、`app` 54 项全部通过，`npm run build` 通过。浏览器走查覆盖建档、消费登记、收票准入、整单保存、提交、提交后只读、草稿作废与列表状态，无控制台错误；驳回后整单修订、驳回后作废与门禁回滚由控制层测试覆盖。2026-11-23 随步骤 13 回归复跑：`domain/build.sh` 147 项、`app` 77 项全绿；备用金填报路径随 case2 走查（24 步、44 张截图）通过。
 
 ### 步骤 11：认账与直报补付闭环

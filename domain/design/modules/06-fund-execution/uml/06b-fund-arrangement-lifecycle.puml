@@ -7,8 +7,8 @@ state "已办理 / 待匹配" as Declared
 state "已匹配" as Matched
 
 [*] --> Pending : 业务来源成立\n/ 形成安排并定格来源、方向、金额及对方账号
-Pending --> Declared : 登记办理声明\n/ 记录声明人与时间
-Declared --> Matched : 自动或人工匹配成立 [全部匹配规则通过]\n/ 记录有效匹配组，移出待匹配列表
-Matched --> Declared : 解除资金匹配 [具备动作权限且尚未用于收付登记]\n/ 保留匹配及解除记录，恢复待匹配与待办
+Pending --> Declared : 执行确认（登记已办理）\n/ 记录声明人与时间；付款安排即成立放款或补付
+Declared --> Matched : 流水核对成立 [全部匹配规则通过]\n/ 记录有效匹配组，移出待匹配列表；退款安排自此可登记退款
+Matched --> Declared : 解除资金匹配 [具备动作权限；退款未用于退款登记，付款未进入关账/证据闭环]\n/ 保留匹配及解除记录，恢复待匹配与待办
 
 @enduml

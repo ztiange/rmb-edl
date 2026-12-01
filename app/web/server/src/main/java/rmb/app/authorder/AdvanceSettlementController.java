@@ -22,6 +22,7 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
+import rmb.app.core.fund.FundMatchOrchestrator;
 import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
@@ -35,10 +36,11 @@ import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeUser;
+import rmb.domain.reimbursement.integration.ReimbursementService;
 
 // 备用金结清（步骤 12，UC-01-03 主流程与 V1、V2、V3）：
 // 余额方向决定入口——员工欠公司由员工或财务发起退款，公司欠员工等待报销认账转入的补付，
-// 零余额由认账流程直接平账。退款安排由本人声明「已办理」；补付声明与匹配仍归资金执行页面。
+// 零余额由认账流程直接平账。退款安排由本人执行确认（登记「已办理」）；补付执行确认与流水核对仍归资金执行页面。
 // 本人入口受 settleAdvance 约束，跨员工列表与代发起另需 settleAdvanceAny（职责不代授权）。
 @RestController
 @RequestMapping("/api/authorder/advance-settlements")
@@ -66,6 +68,9 @@ public class AdvanceSettlementController {
     private AdvanceSettlementService settlementService;
 
     @Autowired
+    private ReimbursementService reimbursementService;
+
+    @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
 
     @Autowired
@@ -79,6 +84,9 @@ public class AdvanceSettlementController {
 
     @Autowired
     private IObjectFactory objectFactory;
+
+    @Autowired
+    private FundMatchOrchestrator fundOrchestrator;
 
     @Value("${app.evidence.company-name:}")
     private String companyName;
@@ -119,7 +127,8 @@ public class AdvanceSettlementController {
                 "CNY", "请在网银向公司账户转入欠款，附言注明姓名与备用金事由");
     }
 
-    // 步骤 1–3：按实际往来余额发起退款结清；金额由领域按余额生成，页面不传金额
+    // 步骤 1–3：按实际往来余额发起退款结清；金额由领域按余额生成，页面不传金额。
+    // 结清发起时先自动作废空白活动草稿（REV-EXP-55），有材料的草稿仍按待评审口径处理。
     @PostMapping("/{applicationId}/refund")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.SETTLE_ADVANCE)
     @Transactional
@@ -131,6 +140,7 @@ public class AdvanceSettlementController {
         if (existing != null) {
             throw ApiRejection.badRequest("REFUND_ARRANGEMENT_EXISTS", "该申请已有退款安排，请完成声明与匹配后再发起");
         }
+        reimbursementService.abandonEmptyDraftOf(application);
         settlementService.initiateRefund(application);
         return toDto(application, form, employee);
     }
@@ -152,7 +162,7 @@ public class AdvanceSettlementController {
         if (!Boolean.TRUE.equals(arrangement.isPending())) {
             throw ApiRejection.badRequest("REFUND_ARRANGEMENT_DECLARED", "退款安排已声明或已匹配，不能重复声明");
         }
-        arrangement.declare(employee.getName(), new Date());
+        fundOrchestrator.declare(arrangement, employee.getName());
         return toDto(application, formOf(application), employee);
     }
 
@@ -239,7 +249,7 @@ public class AdvanceSettlementController {
                 : account.getBalance().getAmount();
         String direction = directionOf(balance);
         FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(), sourceOf(application));
-        FundArrangement supplement = arrangementDAO.findUnmatchedPaymentBySource(application.getId(),
+        FundArrangement supplement = arrangementDAO.findSupplementBySource(application.getId(),
                 sourceOf(application));
         return new AdvanceSettlementDto(
                 application.getId(),
@@ -260,13 +270,13 @@ public class AdvanceSettlementController {
                 refund == null ? null : refund.getId(),
                 refund == null || refund.getAmount() == null ? null : refund.getAmount().getAmount(),
                 refund == null ? null : statusOf(refund),
-                refund == null ? null : statusLabelOf(statusOf(refund)),
+                refund == null ? null : statusLabelOf(statusOf(refund), "refund"),
                 refund == null ? null : refund.getDeclaredBy(),
                 refund == null ? null : refund.getDeclaredAt(),
                 supplement == null ? null : supplement.getId(),
                 supplement == null || supplement.getAmount() == null ? null : supplement.getAmount().getAmount(),
                 supplement == null ? null : statusOf(supplement),
-                supplement == null ? null : statusLabelOf(statusOf(supplement)),
+                supplement == null ? null : statusLabelOf(statusOf(supplement), "supplement"),
                 owner,
                 !settled && refund == null && "refund".equals(direction),
                 owner && refund != null && Boolean.TRUE.equals(refund.isPending()));
@@ -297,10 +307,10 @@ public class AdvanceSettlementController {
         return "pending";
     }
 
-    private String statusLabelOf(String status) {
+    private String statusLabelOf(String status, String purpose) {
         return switch (status) {
             case "matched" -> "已匹配";
-            case "declared" -> "已办理，待匹配";
+            case "declared" -> "supplement".equals(purpose) ? "已补付，待核对" : "已执行确认，待匹配到账";
             default -> "待办理";
         };
     }

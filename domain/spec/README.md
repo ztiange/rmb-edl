@@ -74,7 +74,7 @@
 
 | 支持用例 | 被谁依赖 | 依赖什么 |
 |---|---|---|
-| [资金执行](modules/module-13-fund-execution/README.md)（流水导入＋执行确认） | UC1 / UC2 / UC3 | UC1、UC2 以本模块「已匹配」确认各自登记的「已办理」；UC3 依赖匹配证据（证据闭环归属待判定） |
+| [资金执行](modules/module-13-fund-execution/README.md)（流水导入＋流水核对） | UC1 / UC2 / UC3 | UC1、UC2 的付款在登记「已办理」执行确认后成立，本模块「已匹配」用于事后核对；退款以匹配成立为登记前提；UC3 依赖匹配证据（证据闭环归属待判定） |
 | [收票与校验准入](modules/module-02-reimbursement/use-cases/UC-16-01-收票与校验准入.md)（module-02 内支持用例） | UC2；UC3 的证据使用范围待确认 | 提供已准入票据及校验留痕，供报销选用 |
 | [流程引擎公共衔接](cross-cutting/workflow-integration.md)（横切约定） | 各业务流程 | 各流程提供责任人查询接口；[流程与责任人索引](cross-cutting/process-responsibilities.md)维护节点与职责入口 |
 | [访问控制](modules/module-12-access-control/README.md) | 全部 | 角色、授权配置、本地账号开通与凭证 |

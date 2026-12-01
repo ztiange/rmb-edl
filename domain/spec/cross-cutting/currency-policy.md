@@ -20,4 +20,4 @@ CUR-P1/P2 集中既有口径；CUR-P3 于 2026-11-14 确认，消除 UC-13-01 V4
 
 - 费用申请与消费登记直接适用 CUR-P1；报销及关联票据、借款与差额适用 CUR-P1/P2。
 - [流水导入 V4](../modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md#6-变体分支逐项评审)引用 CUR-P3。
-- [执行确认](../modules/module-13-fund-execution/use-cases/UC-13-02-执行确认.md#5-主事件流自动匹配)保留币种作为匹配基准，政策依据为 CUR-P2。
+- [流水核对](../modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md#5-主事件流自动匹配)保留币种作为匹配基准，政策依据为 CUR-P2。

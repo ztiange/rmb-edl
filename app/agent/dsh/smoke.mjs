@@ -46,6 +46,7 @@ async function main() {
   assert(work.asOf, 'work.asOf 缺失')
   for (const item of work.items) {
     assert(item.objectType && item.objectId !== undefined, 'work item 应带 objectType 与 objectId')
+    assert(typeof item.taskType === 'string' && item.taskType.length > 0, 'work item 应带 taskType')
     assert(Array.isArray(item.actions?.actions), 'work item 应带 actions.actions')
   }
 
@@ -59,7 +60,7 @@ async function main() {
     me: { accountId: me.accountId, employeeId: me.employeeId, scopes: me.scopes, expiresAt: me.tokenExpiresAt },
     options: { employeeId: options.employeeId, costCenters: options.costCenters, singleLimit: options.singleLimit },
     applications: { count: list.items.length, hasMore: list.hasMore },
-    work: { count: work.items.length, kinds: [...new Set(work.items.map((item) => item.objectType))] },
+    work: { count: work.items.length, kinds: [...new Set(work.items.map((item) => item.taskType))] },
     detail: detail ? { id: detail.application.id, status: detail.application.status, amount: detail.application.amount } : null,
   }, null, 2))
 }

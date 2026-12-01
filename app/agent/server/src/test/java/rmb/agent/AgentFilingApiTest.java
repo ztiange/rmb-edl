@@ -28,7 +28,9 @@ import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
+import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
+import rmb.domain.external.QuotaRuleFixtureDAO;
 import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.Employee;
@@ -46,6 +48,7 @@ import rmb.domain.reimbursement.integration.ExpenseEntryService;
  *
  * 覆盖「建草稿 → 整单保存 → 提交」与「作废」，以及两条边界：
  * 明细为空不能提交、他人填报按不存在处理。
+ * 提交之后的报销审批也走任务驱动：审批人从 /work 领到 reimbursementApproval，经 /filing-approvals 批准或驳回。
  * 消费主张由测试直接经领域服务登记——登记与收票不在助手通道内。
  */
 @SpringBootTest(classes = AgentApplication.class, properties = {
@@ -90,6 +93,12 @@ class AgentFilingApiTest {
 
     @Autowired
     private EmployeeCostCenterAssignmentFixtureDAO costCenterAssignmentDAO;
+
+    @Autowired
+    private QuotaRuleFixtureDAO quotaDAO;
+
+    @Autowired
+    private BudgetFixtureDAO budgetDAO;
 
     @Autowired
     private ExpenseEntryService entryService;
@@ -235,6 +244,186 @@ class AgentFilingApiTest {
                 .andExpect(jsonPath("$.filing.selectedInvoices").isEmpty());
     }
 
+    // 报销审批（UC-02-03 步骤 6、UC-02-02 步骤 5–6、REV-EXP-47）：提交后审批人的待办里出现 reimbursementApproval，
+    // 整单详情可读，批准即认账；销办后审批人待办清空、再办同一单按不存在处理。申请人无审批权限，看不到审批待办。
+    @Test
+    void approvesSubmittedFilingThroughAgentWork() throws Exception {
+        // 1. 准备：申请人、审批人、出纳（职责分设，待办落到谁手上一目了然）与一笔已准入票据
+        newEmployee("F3001", "赵六", "claimant");
+        newEmployee("F3002", "钱七", "approver");
+        newEmployee("F3003", "吴十", "claimant");
+        dutyDAO.assign(DutyCode.financeApproval, "F3002");
+        // 认账会形成补付安排，安排待办按「出纳」职责解析责任人，未指定则批准时整体失败
+        dutyDAO.assign(DutyCode.cashier, "F3003");
+        seedCostCenters("F3001", "F3002");
+        seedBudget("F3001");
+        long invoiceId = receiveInvoice("F3001", "DEV-INV-8301", "600");
+        String claimant = token("F3001");
+        String approver = token("F3002");
+
+        // 2. 申请人建草稿 → 登记消费 → 选入票据 → 整单保存 → 提交
+        long filingId = idOf(mockMvc.perform(post("/api/agent/filings")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"报销审批旅程\",\"costCenter\":\"" + COST_CENTER + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        long entryId = idOf(mockMvc.perform(post("/api/agent/entries")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"filingId\":" + filingId
+                                + ",\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":600,"
+                                + "\"scene\":\"报销审批旅程\",\"expenseType\":\"招待费\","
+                                + "\"paymentMethod\":\"personalCard\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        mockMvc.perform(post("/api/agent/filings/" + filingId + "/evidences/" + invoiceId + "/select")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/agent/filings/" + filingId)
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"报销审批旅程\",\"costCenter\":\"" + COST_CENTER
+                                + "\",\"lines\":[{\"entryId\":" + entryId + ",\"pairedInvoiceIds\":[" + invoiceId + "]}]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/agent/filings/" + filingId + "/submit")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.status").value("submitted"));
+
+        // 3. 审批人的待办里出现这条报销审批，带服务端算好的 approveFiling / rejectFiling；申请人待办里没有
+        String approvalWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].objectType").value("reimbursementApproval"))
+                .andExpect(jsonPath("$.items[0].taskType").value("reimbursementApproval"))
+                .andExpect(jsonPath("$.items[0].taskId").isNumber())
+                .andExpect(jsonPath("$.items[0].title").value("报销审批旅程"))
+                .andExpect(jsonPath("$.items[0].amount").value("600"))
+                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("approveFiling"))
+                .andExpect(jsonPath("$.items[0].actions.actions[0].requiresConfirmation").value(true))
+                .andExpect(jsonPath("$.items[0].actions.actions[1].action").value("rejectFiling"))
+                .andReturn().getResponse().getContentAsString();
+        long approvalId = AgentWriteApiTest.JsonPathValue.objectId(approvalWork);
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.objectType == 'reimbursementApproval')]").isEmpty());
+
+        // 4. 审批人可读审批单（带 filingId）与其所审整单（含明细与票据）；申请人读审批单被权限拒绝
+        mockMvc.perform(get("/api/agent/filing-approvals/" + approvalId).header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filingId").value(filingId))
+                .andExpect(jsonPath("$.approval.outcome").value("PENDING"))
+                .andExpect(jsonPath("$.approval.purpose").value("报销审批旅程"))
+                .andExpect(jsonPath("$.approval.applicantId").value("F3001"));
+        mockMvc.perform(get("/api/agent/filing-approvals/" + approvalId + "/filing")
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.id").value(filingId))
+                .andExpect(jsonPath("$.filing.lineCount").value(1))
+                .andExpect(jsonPath("$.filing.lines[0].invoices[0].id").value(invoiceId));
+        mockMvc.perform(get("/api/agent/filing-approvals").header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isForbidden());
+
+        // 5. 不填意见 → 拒绝；填意见批准 → 认账，审批单销办
+        mockMvc.perform(post("/api/agent/filing-approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"  \"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COMMENT_REQUIRED"));
+        mockMvc.perform(post("/api/agent/filing-approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"同意报销\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approval.outcome").value("APPROVED"))
+                .andExpect(jsonPath("$.approval.decidedAt").isNotEmpty())
+                .andExpect(jsonPath("$.approval.actions.actions").isEmpty());
+
+        // 6. 销办后：审批人待办清空，再办同一单按不存在处理；申请人读回报销单已认账
+        mockMvc.perform(get("/api/agent/filing-approvals").header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        mockMvc.perform(post("/api/agent/filing-approvals/" + approvalId + "/reject")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"再驳一次\"}"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("APPROVAL_NOT_FOUND"));
+        mockMvc.perform(get("/api/agent/filings/" + filingId).header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.status").value("effective"))
+                .andExpect(jsonPath("$.filing.actions.blockedReason").value("已认账，等待资金结算"));
+    }
+
+    // 驳回报销：报销单退回草稿并保留驳回结论，申请人待办里重新出现这张填报可修订重提（UC-02-02 V3）。
+    @Test
+    void rejectsSubmittedFilingThroughAgentWork() throws Exception {
+        // 1. 准备并提交一张直报
+        newEmployee("F4001", "孙八", "claimant");
+        newEmployee("F4002", "周九", "approver");
+        dutyDAO.assign(DutyCode.financeApproval, "F4002");
+        seedCostCenters("F4001", "F4002");
+        long invoiceId = receiveInvoice("F4001", "DEV-INV-8401", "300");
+        String claimant = token("F4001");
+        String approver = token("F4002");
+        long filingId = idOf(mockMvc.perform(post("/api/agent/filings")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"驳回旅程\",\"costCenter\":\"" + COST_CENTER + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        long entryId = idOf(mockMvc.perform(post("/api/agent/entries")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"filingId\":" + filingId
+                                + ",\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":300,"
+                                + "\"scene\":\"驳回旅程\",\"expenseType\":\"招待费\","
+                                + "\"paymentMethod\":\"personalCard\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString());
+        mockMvc.perform(post("/api/agent/filings/" + filingId + "/evidences/" + invoiceId + "/select")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk());
+        mockMvc.perform(put("/api/agent/filings/" + filingId)
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"驳回旅程\",\"costCenter\":\"" + COST_CENTER
+                                + "\",\"lines\":[{\"entryId\":" + entryId + ",\"pairedInvoiceIds\":[" + invoiceId + "]}]}"))
+                .andExpect(status().isOk());
+        mockMvc.perform(post("/api/agent/filings/" + filingId + "/submit")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk());
+
+        // 2. 审批人从待办领出审批单并驳回
+        String approvalWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].objectType").value("reimbursementApproval"))
+                .andReturn().getResponse().getContentAsString();
+        long approvalId = AgentWriteApiTest.JsonPathValue.objectId(approvalWork);
+        mockMvc.perform(post("/api/agent/filing-approvals/" + approvalId + "/reject")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"comment\":\"补充发票\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approval.outcome").value("REJECTED"))
+                .andExpect(jsonPath("$.approval.decisionComment").value("补充发票"));
+
+        // 3. 报销单回到已驳回，申请人待办里重新出现这张填报，可修订后重提
+        mockMvc.perform(get("/api/agent/filings/" + filingId).header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.status").value("rejected"))
+                .andExpect(jsonPath("$.filing.rejectReason").value("补充发票"))
+                .andExpect(jsonPath("$.filing.actions.actions[5].action").value("submitFiling"));
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].objectType").value("directFiling"))
+                .andExpect(jsonPath("$.items[0].objectId").value(filingId));
+    }
+
     // 负向：明细为空的草稿不能提交，拒绝后仍是草稿。
     @Test
     void rejectsSubmitWithoutLines() throws Exception {
@@ -324,6 +513,19 @@ class AgentFilingApiTest {
         for (String employeeId : employeeIds) {
             costCenterAssignmentDAO.grant(employeeId, COST_CENTER);
         }
+    }
+
+    // 批准即认账：认账要消耗预算，审批 journey 还得有额度与预算事实
+    private void seedBudget(String claimantId) {
+        quotaDAO.create(claimantId, "CNY", money("10000"), 3, money("30000"));
+        budgetDAO.create(COST_CENTER, "CNY", money("100000"));
+    }
+
+    private Money money(String amount) {
+        Money money = new Money();
+        money.setAmount(new BigDecimal(amount));
+        money.setCurrency("CNY");
+        return money;
     }
 
     private long idOf(String json) {
