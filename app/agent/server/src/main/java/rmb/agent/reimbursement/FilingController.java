@@ -8,6 +8,7 @@ import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,6 +23,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.core.reimbursement.DirectFilingCommands;
+import rmb.app.core.reimbursement.FilingAccess;
+import rmb.app.core.reimbursement.FilingEvidenceCommands;
 import rmb.app.core.reimbursement.FilingLines;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
@@ -34,6 +37,7 @@ import rmb.domain.organization.Employee;
 import rmb.domain.organization.ICostCenterCatalog;
 import rmb.domain.reimbursement.DirectFilingCriteria;
 import rmb.domain.reimbursement.ReimbursementOrder;
+import rmb.agent.channel.ConfirmInChat;
 import rmb.agent.channel.Facts;
 import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
@@ -56,7 +60,7 @@ public class FilingController {
     public record MaterialRequest(String purpose, String costCenter) {
     }
 
-    public record LineRequest(Long entryId, List<Long> invoiceIds, BigDecimal reimburseAmount) {
+    public record LineRequest(Long entryId, List<Long> pairedInvoiceIds, BigDecimal reimburseAmount) {
     }
 
     public record SaveRequest(String purpose, String costCenter, List<LineRequest> lines) {
@@ -69,6 +73,9 @@ public class FilingController {
     private DirectFilingCommands commands;
 
     @Autowired
+    private FilingEvidenceCommands evidenceCommands;
+
+    @Autowired
     private FilingFacts facts;
 
     @Autowired
@@ -76,6 +83,9 @@ public class FilingController {
 
     @Autowired
     private WriteGuard guard;
+
+    @Autowired
+    private FilingAccess filingAccess;
 
     @Autowired
     private IObjectFactory objectFactory;
@@ -168,10 +178,48 @@ public class FilingController {
         Employee employee = subjects.requireEmployee();
         List<FilingLines.LineInput> lines = new ArrayList<>();
         for (LineRequest line : req.lines() == null ? List.<LineRequest>of() : req.lines()) {
-            lines.add(new FilingLines.LineInput(line.entryId(), line.invoiceIds(),
+            lines.add(new FilingLines.LineInput(line.entryId(), line.pairedInvoiceIds(),
                     line.reimburseAmount()));
         }
         return detailOf(commands.save(employee, id, req.purpose(), req.costCenter(), lines));
+    }
+
+    @PostMapping("/filings/{id}/evidences/{invoiceId}/select")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_DIRECT)
+    @Transactional
+    public Facts.FilingDetail selectEvidence(@PathVariable long id, @PathVariable long invoiceId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.selectDirect(employee, id, invoiceId));
+    }
+
+    @PostMapping("/filings/{id}/evidences/{invoiceId}/pair/{lineId}")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_DIRECT)
+    @Transactional
+    public Facts.FilingDetail pairEvidence(@PathVariable long id, @PathVariable long invoiceId,
+            @PathVariable long lineId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.pairDirect(employee, id, lineId, invoiceId));
+    }
+
+    @PostMapping("/filings/{id}/evidences/{invoiceId}/unpair/{lineId}")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_DIRECT)
+    @Transactional
+    public Facts.FilingDetail unpairEvidence(@PathVariable long id, @PathVariable long invoiceId,
+            @PathVariable long lineId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.unpairDirect(employee, id, lineId, invoiceId));
+    }
+
+    @DeleteMapping("/filings/{id}/evidences/{invoiceId}")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_DIRECT)
+    @Transactional
+    public Facts.FilingDetail removeEvidence(@PathVariable long id, @PathVariable long invoiceId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.removeDirect(employee, id, invoiceId));
     }
 
     // 一次提交：落锤动作，需要确认；申请生效、开户与报销单提交同成败
@@ -180,9 +228,22 @@ public class FilingController {
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_DIRECT)
     @Transactional
     public Facts.FilingDetail submit(@PathVariable long id, HttpServletRequest request) {
-        guard.requireConfirmation(request);
         Employee employee = subjects.requireEmployee();
+        // 先装载并核对归属，再生成待确认摘要：非本人单据仍按「不存在」拒绝，不泄露存在性
+        ReimbursementOrder order = filingAccess.requireOwnDirect(id, employee);
+        Facts.Filing snapshot = facts.of(order, false);
+        guard.requireConfirmation(request, "submitFiling", "filing", id, "提交直报报销单", List.of(
+                new ConfirmInChat.Item("报销单", "#" + id),
+                new ConfirmInChat.Item("事由", textOf(snapshot.purpose())),
+                new ConfirmInChat.Item("报销金额", snapshot.reimburseTotal() + " " + snapshot.currency()),
+                new ConfirmInChat.Item("明细/票据", snapshot.lineCount() + " 行 / "
+                        + snapshot.selectedInvoices().size() + " 张"),
+                new ConfirmInChat.Item("提交后", "进入审批，提交后不可修改")));
         return detailOf(commands.submit(employee, id));
+    }
+
+    private String textOf(String value) {
+        return value == null || value.isBlank() ? "（未填）" : value;
     }
 
     // 作废草稿（V2）：释放全部占用并留痕

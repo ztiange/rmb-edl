@@ -107,6 +107,29 @@ class AgentTokenIssueTest {
     }
 
     // 签发参数：未知能力与越界有效期都拒绝，且不产生令牌；签发明文不落审计。
+    // 开发配置：默认与上限都是 24 小时；超过上限仍按边界拒绝（生产由 prod 属性收回到 1 小时）
+    @Test
+    void issuesTwentyFourHourTokenAndEnforcesConfiguredBoundary() throws Exception {
+        MockHttpSession employee = session("E1001");
+
+        mockMvc.perform(post(BASE)
+                        .session(employee)
+                        .header(CSRF_HEADER, CSRF_VALUE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scopes\":[\"read\"],\"ttlSeconds\":86400}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tokenId").exists())
+                .andExpect(jsonPath("$.expiresAt").exists());
+
+        mockMvc.perform(post(BASE)
+                        .session(employee)
+                        .header(CSRF_HEADER, CSRF_VALUE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scopes\":[\"read\"],\"ttlSeconds\":86401}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AGENT_TOKEN_TTL_INVALID"));
+    }
+
     @Test
     void rejectsInvalidIssueRequestAndNeverAuditsPlaintext() throws Exception {
         MockHttpSession employee = session("E1001");

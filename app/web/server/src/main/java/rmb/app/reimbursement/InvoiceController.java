@@ -24,7 +24,7 @@ import rmb.domain.evidence.Invoice;
 import rmb.domain.evidence.InvoiceCheck;
 import rmb.domain.evidence.InvoiceDAO;
 import rmb.domain.organization.Employee;
-import rmb.domain.reimbursement.ReimbursementLineDAO;
+import rmb.domain.reimbursement.ReimbursementOrderDAO;
 import rmb.domain.reimbursement.integration.InvoiceReceiptService;
 
 // 收票与准入（步骤 9，UC-16-01）：本人登记票据，按公司登记资料验真、核对抬头并查重；
@@ -52,7 +52,7 @@ public class InvoiceController {
     private InvoiceDAO invoiceDAO;
 
     @Autowired
-    private ReimbursementLineDAO lineDAO;
+    private ReimbursementOrderDAO orderDAO;
 
     @Autowired
     private CurrentEmployee currentEmployee;
@@ -107,7 +107,8 @@ public class InvoiceController {
         return new InvoiceDto(invoice.getId(), invoice.getInvoiceNo(), invoice.getInvoiceCode(),
                 invoice.getIssuedAt(), invoice.getFaceAmount(), invoice.getFaceCurrency(),
                 invoice.getBuyerName(), invoice.getBuyerTaxpayerNo(),
-                status, label, Boolean.TRUE.equals(lineDAO.isInvoiceOccupied(invoice.getId())),
+                status, label,
+                Boolean.TRUE.equals(orderDAO.isEvidenceOccupied(invoice.getId(), "rmb.domain.evidence.Invoice")),
                 lastCheck == null ? null : lastCheck.getCheckedAt(),
                 lastCheck == null ? null : lastCheck.getRejectedReason(),
                 lastCheck == null || lastCheck.getDuplicate() == null ? null

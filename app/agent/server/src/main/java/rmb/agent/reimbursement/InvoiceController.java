@@ -28,7 +28,7 @@ import rmb.domain.evidence.Invoice;
 import rmb.domain.evidence.InvoiceCheck;
 import rmb.domain.evidence.InvoiceDAO;
 import rmb.domain.organization.Employee;
-import rmb.domain.reimbursement.ReimbursementLineDAO;
+import rmb.domain.reimbursement.ReimbursementOrderDAO;
 
 /**
  * 收票与验真（UC-16-01）：助手侧的收票入口。
@@ -53,7 +53,7 @@ public class InvoiceController {
     private InvoiceDAO invoiceDAO;
 
     @Autowired
-    private ReimbursementLineDAO lineDAO;
+    private ReimbursementOrderDAO orderDAO;
 
     @Autowired
     private Subjects subjects;
@@ -107,7 +107,8 @@ public class InvoiceController {
         }
         String status = Boolean.TRUE.equals(invoice.isAdmitted()) ? "admitted"
                 : Boolean.TRUE.equals(invoice.isRejected()) ? "rejected" : "received";
-        boolean occupied = Boolean.TRUE.equals(lineDAO.isInvoiceOccupied(invoice.getId()));
+        boolean occupied = Boolean.TRUE.equals(
+                orderDAO.isEvidenceOccupied(invoice.getId(), "rmb.domain.evidence.Invoice"));
         return new Facts.Invoice(invoice.getId(), invoice.getInvoiceNo(), invoice.getInvoiceCode(),
                 iso(invoice.getIssuedAt()),
                 invoice.getFaceAmount() == null ? null : invoice.getFaceAmount().toPlainString(),

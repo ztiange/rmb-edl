@@ -42,6 +42,9 @@ export interface AdvanceApplicationItem {
   effectiveAt: string | null;
   approvalId: number | null;
   approvalOutcome: string | null;
+  /** 审批意见：驳回后申请人据此修订（UC-01-01） */
+  approvalComment: string | null;
+  approvalDecidedAt: string | null;
 }
 
 export interface AdvanceApplicationPage {

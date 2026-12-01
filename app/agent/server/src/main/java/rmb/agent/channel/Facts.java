@@ -33,7 +33,8 @@ public final class Facts {
             String amount, String currency, String status,
             String receivingAccountNo, String receivingAccountName,
             String draftedAt, String submittedAt, String effectiveAt,
-            Long approvalId, String approvalOutcome, Actions actions) {
+            Long approvalId, String approvalOutcome, String approvalComment, String approvalDecidedAt,
+            Actions actions) {
     }
 
     public record ApplicationList(String asOf, int page, int size, boolean hasMore,
@@ -51,7 +52,8 @@ public final class Facts {
     // 审批待办：金额与事由取流程启动时的快照（wf §1），不回查单据当前值。
     public record Approval(Long id, String applicantId, String applicantName, String purpose,
             String costCenter, String costCenterName, String amount, String currency, Integer roundNo,
-            String dutyCode, String submittedAt, String outcome, Actions actions) {
+            String dutyCode, String submittedAt, String outcome, String decisionComment, String decidedAt,
+            Actions actions) {
     }
 
     public record ApprovalDetail(String asOf, Approval approval) {
@@ -107,6 +109,7 @@ public final class Facts {
             Integer roundNo, String currency, String receivingAccountNo, String receivingAccountName,
             String reimburseTotal, Integer lineCount, String submittedAt, String effectiveAt,
             String rejectedAt, String rejectReason, String abandonedAt, String abandonReason,
+            List<InvoiceRef> selectedInvoices, List<InvoiceRef> unpairedInvoices,
             List<FilingLine> lines, Actions actions) {
     }
 

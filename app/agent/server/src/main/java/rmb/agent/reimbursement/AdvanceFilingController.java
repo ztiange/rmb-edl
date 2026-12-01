@@ -6,6 +6,7 @@ import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -17,6 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import edu.fudan.mylang.pf.IObjectFactory;
 import jakarta.servlet.http.HttpServletRequest;
+import rmb.agent.channel.ConfirmInChat;
 import rmb.agent.channel.Facts;
 import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
@@ -24,6 +26,7 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.core.reimbursement.AdvanceFilingCommands;
 import rmb.app.core.reimbursement.FilingAccess;
+import rmb.app.core.reimbursement.FilingEvidenceCommands;
 import rmb.app.core.reimbursement.FilingLines;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
@@ -57,7 +60,7 @@ public class AdvanceFilingController {
     public record CreateRequest(Long applicationId) {
     }
 
-    public record LineRequest(Long entryId, List<Long> invoiceIds, java.math.BigDecimal reimburseAmount) {
+    public record LineRequest(Long entryId, List<Long> pairedInvoiceIds, java.math.BigDecimal reimburseAmount) {
     }
 
     public record SaveRequest(List<LineRequest> lines) {
@@ -68,6 +71,9 @@ public class AdvanceFilingController {
 
     @Autowired
     private AdvanceFilingCommands commands;
+
+    @Autowired
+    private FilingEvidenceCommands evidenceCommands;
 
     @Autowired
     private FilingAccess access;
@@ -181,9 +187,47 @@ public class AdvanceFilingController {
         Employee employee = subjects.requireEmployee();
         List<FilingLines.LineInput> inputs = new ArrayList<>();
         for (LineRequest line : req.lines() == null ? List.<LineRequest>of() : req.lines()) {
-            inputs.add(new FilingLines.LineInput(line.entryId(), line.invoiceIds(), line.reimburseAmount()));
+            inputs.add(new FilingLines.LineInput(line.entryId(), line.pairedInvoiceIds(), line.reimburseAmount()));
         }
         return detailOf(commands.save(employee, id, inputs));
+    }
+
+    @PostMapping("/{id}/evidences/{invoiceId}/select")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public Facts.FilingDetail selectEvidence(@PathVariable long id, @PathVariable long invoiceId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.selectAdvance(employee, id, invoiceId));
+    }
+
+    @PostMapping("/{id}/evidences/{invoiceId}/pair/{lineId}")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public Facts.FilingDetail pairEvidence(@PathVariable long id, @PathVariable long invoiceId,
+            @PathVariable long lineId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.pairAdvance(employee, id, lineId, invoiceId));
+    }
+
+    @PostMapping("/{id}/evidences/{invoiceId}/unpair/{lineId}")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public Facts.FilingDetail unpairEvidence(@PathVariable long id, @PathVariable long invoiceId,
+            @PathVariable long lineId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.unpairAdvance(employee, id, lineId, invoiceId));
+    }
+
+    @DeleteMapping("/{id}/evidences/{invoiceId}")
+    @RequiresAgentScope(AgentScopes.PROPOSE)
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public Facts.FilingDetail removeEvidence(@PathVariable long id, @PathVariable long invoiceId) {
+        Employee employee = subjects.requireEmployee();
+        return detailOf(evidenceCommands.removeAdvance(employee, id, invoiceId));
     }
 
     // 提交（步骤 4）：落锤动作，需要确认
@@ -192,9 +236,22 @@ public class AdvanceFilingController {
     @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
     @Transactional
     public Facts.FilingDetail submit(@PathVariable long id, HttpServletRequest request) {
-        guard.requireConfirmation(request);
         Employee employee = subjects.requireEmployee();
+        // 先装载并核对归属，再生成待确认摘要：非本人单据仍按「不存在」拒绝，不泄露存在性
+        ReimbursementOrder order = access.requireOwnAdvance(id, employee);
+        Facts.Filing snapshot = facts.of(order, false);
+        guard.requireConfirmation(request, "submitAdvanceFiling", "advanceFiling", id, "提交备用金填报", List.of(
+                new ConfirmInChat.Item("报销单", "#" + id),
+                new ConfirmInChat.Item("事由", textOf(snapshot.purpose())),
+                new ConfirmInChat.Item("报销金额", snapshot.reimburseTotal() + " " + snapshot.currency()),
+                new ConfirmInChat.Item("明细/票据", snapshot.lineCount() + " 行 / "
+                        + snapshot.selectedInvoices().size() + " 张"),
+                new ConfirmInChat.Item("提交后", "启动报销审批；申请与往来账户已定格，不受本次提交影响")));
         return detailOf(commands.submit(employee, id));
+    }
+
+    private String textOf(String value) {
+        return value == null || value.isBlank() ? "（未填）" : value;
     }
 
     // 作废草稿（V2）：释放全部征召占用并留痕；原备用金申请与借款往来不受影响

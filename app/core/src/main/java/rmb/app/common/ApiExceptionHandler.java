@@ -1,5 +1,6 @@
 package rmb.app.common;
 
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -23,10 +24,17 @@ public class ApiExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
-    // 应用层前置校验拒绝：错误码稳定、文案已面向用户
+    // 应用层前置校验拒绝：错误码稳定、文案已面向用户。
+    // 需要先确认的动作会附带 confirmation（服务端生成的待确认内容），其余拒绝仍是 {code, message}。
     @ExceptionHandler(ApiRejection.class)
-    public ResponseEntity<Map<String, String>> onRejection(ApiRejection e) {
-        return ResponseEntity.status(e.getStatus()).body(Map.of("code", e.getCode(), "message", e.getMessage()));
+    public ResponseEntity<Map<String, Object>> onRejection(ApiRejection e) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("code", e.getCode());
+        body.put("message", e.getMessage());
+        if (e.getData() != null) {
+            body.putAll(e.getData());
+        }
+        return ResponseEntity.status(e.getStatus()).body(body);
     }
 
     @ExceptionHandler(ValidationException.class)

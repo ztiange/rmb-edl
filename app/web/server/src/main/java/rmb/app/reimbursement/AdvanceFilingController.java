@@ -9,6 +9,7 @@ import java.util.Objects;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -24,6 +25,7 @@ import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
 import rmb.app.core.reimbursement.AdvanceFilingCommands;
 import rmb.app.core.reimbursement.FilingAccess;
+import rmb.app.core.reimbursement.FilingEvidenceCommands;
 import rmb.app.core.reimbursement.FilingLines;
 import rmb.domain.Money;
 import rmb.domain.authorder.AdvanceApplicationForm;
@@ -68,7 +70,7 @@ public class AdvanceFilingController {
     public record AbandonRequest(String reason) {
     }
 
-    public record LineRequest(Long entryId, List<Long> invoiceIds, BigDecimal reimburseAmount) {
+    public record LineRequest(Long entryId, List<Long> pairedInvoiceIds, BigDecimal reimburseAmount) {
     }
 
     // 整单保存只替换明细；事由、归属与收款账户沿申请定格，不接受编辑。
@@ -87,6 +89,9 @@ public class AdvanceFilingController {
 
     @Autowired
     private AdvanceFilingCommands commands;
+
+    @Autowired
+    private FilingEvidenceCommands evidenceCommands;
 
     @Autowired
     private FilingAccess access;
@@ -200,10 +205,44 @@ public class AdvanceFilingController {
         Employee employee = currentEmployee.require();
         List<FilingLines.LineInput> inputs = new ArrayList<>();
         for (LineRequest lineReq : req.lines() == null ? List.<LineRequest>of() : req.lines()) {
-            inputs.add(new FilingLines.LineInput(lineReq.entryId(), lineReq.invoiceIds(),
+            inputs.add(new FilingLines.LineInput(lineReq.entryId(), lineReq.pairedInvoiceIds(),
                     lineReq.reimburseAmount()));
         }
         return filingView.toDto(commands.save(employee, id, inputs), true);
+    }
+
+    @PostMapping("/{id}/evidences/{invoiceId}/select")
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public FilingView.FilingDto selectEvidence(@PathVariable long id, @PathVariable long invoiceId) {
+        Employee employee = currentEmployee.require();
+        return filingView.toDto(evidenceCommands.selectAdvance(employee, id, invoiceId), true);
+    }
+
+    @PostMapping("/{id}/evidences/{invoiceId}/pair/{lineId}")
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public FilingView.FilingDto pairEvidence(@PathVariable long id, @PathVariable long invoiceId,
+            @PathVariable long lineId) {
+        Employee employee = currentEmployee.require();
+        return filingView.toDto(evidenceCommands.pairAdvance(employee, id, lineId, invoiceId), true);
+    }
+
+    @PostMapping("/{id}/evidences/{invoiceId}/unpair/{lineId}")
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public FilingView.FilingDto unpairEvidence(@PathVariable long id, @PathVariable long invoiceId,
+            @PathVariable long lineId) {
+        Employee employee = currentEmployee.require();
+        return filingView.toDto(evidenceCommands.unpairAdvance(employee, id, lineId, invoiceId), true);
+    }
+
+    @DeleteMapping("/{id}/evidences/{invoiceId}")
+    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.FILE_ADVANCE)
+    @Transactional
+    public FilingView.FilingDto removeEvidence(@PathVariable long id, @PathVariable long invoiceId) {
+        Employee employee = currentEmployee.require();
+        return filingView.toDto(evidenceCommands.removeAdvance(employee, id, invoiceId), true);
     }
 
     // 提交（步骤 4）：门禁直读已冻结材料；申请与往来账户已随放款成立，不另建申请、不开户。

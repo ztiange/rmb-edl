@@ -40,6 +40,9 @@ public class DirectFilingCommands {
     @Autowired
     private ReimbursementOrderDAO orderDAO;
 
+    @Autowired
+    private FilingLocks locks;
+
     // 新建草稿：草稿不产生申请与往来账户
     public ReimbursementOrder create(Employee employee, String purpose, String costCenter) {
         String materialPurpose = trim(purpose);
@@ -52,6 +55,7 @@ public class DirectFilingCommands {
     public ReimbursementOrder save(Employee employee, long id, String purpose, String costCenter,
             List<FilingLines.LineInput> inputs) {
         ReimbursementOrder order = access.requireOwnDirect(id, employee);
+        locks.lock(order);
         access.requireDraft(order);
         String materialPurpose = trim(purpose);
         String materialCostCenter = trim(costCenter);
@@ -67,6 +71,7 @@ public class DirectFilingCommands {
     // 一次提交（步骤 4–6）：门禁先于申请建立；申请生效、开户与报销单提交同成败
     public ReimbursementOrder submit(Employee employee, long id) {
         ReimbursementOrder order = access.requireOwnDirect(id, employee);
+        locks.lock(order);
         access.requireDraft(order);
         CompanyRegistration company = requireCompany();
         reimbursementService.submitDirectFiling(employee, order, company.getFullName(),
@@ -77,6 +82,7 @@ public class DirectFilingCommands {
     // 作废草稿（V2）：释放全部占用并留痕；已提交过的填报不能作废
     public ReimbursementOrder abandon(Employee employee, long id, String reason) {
         ReimbursementOrder order = access.requireOwnDirect(id, employee);
+        locks.lock(order);
         access.requireDraft(order);
         order.abandonBy(employee, trim(reason));
         return order;

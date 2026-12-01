@@ -12,6 +12,7 @@ package rmb.domain.authorder {
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
     import rmb.domain.evidence.InvoiceDAO
+    import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceAdmissionService
     import rmb.domain.evidence.CompanyRegistrationDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
@@ -24,9 +25,13 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.fundexecution.FundDirection
     import rmb.domain.reimbursement.ExpenseEntryDAO
+    import rmb.domain.reimbursement.ExpenseEntry
+    import rmb.domain.reimbursement.ReimbursementOrder
+    import rmb.domain.reimbursement.ReimbursementLine
     import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.RecognitionTransaction
     import rmb.domain.reimbursement.integration.ReimbursementService
+    import rmb.domain.reimbursement.integration.ReimbursementEvidenceService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
@@ -56,6 +61,7 @@ package rmb.domain.authorder {
         inject companyDAO : CompanyRegistrationDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
         inject reimbursementService : ReimbursementService
+        inject evidenceService : ReimbursementEvidenceService
         inject settlementService : ReimbursementSettlementService
         inject recognitionDAO : RecognitionTransactionDAO
 
@@ -149,7 +155,7 @@ package rmb.domain.authorder {
             val rebOrder := reimbursementService.createOrder(applicant, application)
             val entry := registerEntry(rebOrder, new BigDecimal('1500'))
             val invoice := admitInvoice(applicant, '04430103', '0443', new BigDecimal('1500'))
-            rebOrder.addLine(applicant, entry, newArrayList(invoice))
+            addLineWithEvidences(applicant, rebOrder, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
@@ -212,7 +218,7 @@ package rmb.domain.authorder {
             val rebOrder := reimbursementService.createOrder(applicant, application)
             val entry := registerEntry(rebOrder, new BigDecimal('600'))
             val invoice := admitInvoice(applicant, '04430104', '0443', new BigDecimal('600'))
-            rebOrder.addLine(applicant, entry, newArrayList(invoice))
+            addLineWithEvidences(applicant, rebOrder, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('400')))
@@ -256,7 +262,7 @@ package rmb.domain.authorder {
             val rebOrder := reimbursementService.createOrder(applicant, application)
             val entry := registerEntry(rebOrder, new BigDecimal('1000'))
             val invoice := admitInvoice(applicant, '04430105', '0443', new BigDecimal('1000'))
-            rebOrder.addLine(applicant, entry, newArrayList(invoice))
+            addLineWithEvidences(applicant, rebOrder, entry, newArrayList(invoice))
             rebOrder.submit('示例公司', '91310000TEST', new Date())
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
@@ -309,6 +315,19 @@ package rmb.domain.authorder {
             taxVerifyDAO.^create(invoiceNo, true)
             admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
             invoice
+        }
+
+        // 测试按“选入 → 建行 → 配对”显式推进；业务原子性由应用事务与模型守卫共同保证。
+        private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
+                entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
+            for (invoice : invoices) {
+                evidenceService.selectEvidence(operator, rebOrder, invoice)
+            }
+            val line := rebOrder.addLine(operator, entry)
+            for (invoice : invoices) {
+                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+            }
+            line
         }
 
         private op applicantRef(employee : Employee) : ApplicantRef {

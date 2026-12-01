@@ -12,6 +12,7 @@ import rmb.domain.Money;
 import rmb.domain.organization.Employee;
 import rmb.domain.reimbursement.ExpenseEntry;
 import rmb.domain.reimbursement.ExpenseEntryDAO;
+import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.reimbursement.integration.ExpenseEntryService;
 
 /**
@@ -38,8 +39,17 @@ public class ExpenseEntryCommands {
     @Autowired
     private ExpenseEntryService entryService;
 
+    @Autowired
+    private FilingAccess access;
+
+    @Autowired
+    private FilingLocks locks;
+
     // 在指定报销单草稿内登记：单据归属与本人判定由域服务与领域校验共同保证
     public ExpenseEntry register(Employee employee, long filingId, EntryInput input) {
+        ReimbursementOrder order = access.requireOwn(filingId, employee);
+        locks.lock(order);
+        access.requireDraft(order);
         requireMaterial(input);
         return entryService.register(employee, filingId, input.occurredAt(), money(input.amount()),
                 trim(input.scene()), trim(input.expenseType()), trim(input.paymentMethod()));
@@ -48,6 +58,8 @@ public class ExpenseEntryCommands {
     // 修改：所属单据不可写时由领域拒绝
     public ExpenseEntry revise(Employee employee, long id, EntryInput input) {
         ExpenseEntry entry = requireOwn(id, employee);
+        locks.lock(entry.getReimbursementOrder());
+        locks.refresh(entry);
         requireMaterial(input);
         entry.revise(employee, input.occurredAt(), money(input.amount()),
                 trim(input.scene()), trim(input.expenseType()), trim(input.paymentMethod()));
@@ -57,6 +69,8 @@ public class ExpenseEntryCommands {
     // 作废：留痕终止该笔消费，其报销明细随同移除（经所属报销单执行）
     public ExpenseEntry voidEntry(Employee employee, long id, String reason) {
         ExpenseEntry entry = requireOwn(id, employee);
+        locks.lock(entry.getReimbursementOrder());
+        locks.refresh(entry);
         entry.getReimbursementOrder().voidEntry(employee, entry, new Date(), trim(reason));
         return entry;
     }

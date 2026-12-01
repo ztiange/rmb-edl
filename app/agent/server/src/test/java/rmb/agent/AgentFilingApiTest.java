@@ -128,9 +128,10 @@ class AgentFilingApiTest {
                         .content("{\"purpose\":\"客户拜访\",\"costCenter\":\"" + COST_CENTER + "\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filing.status").value("draft"))
-                .andExpect(jsonPath("$.filing.actions.actions[0].action").value("saveFiling"))
-                .andExpect(jsonPath("$.filing.actions.actions[1].action").value("submitFiling"))
-                .andExpect(jsonPath("$.filing.actions.actions[1].requiresConfirmation").value(true))
+                .andExpect(jsonPath("$.filing.actions.actions[0].action").value("selectFilingEvidence"))
+                .andExpect(jsonPath("$.filing.actions.actions[4].action").value("saveFiling"))
+                .andExpect(jsonPath("$.filing.actions.actions[5].action").value("submitFiling"))
+                .andExpect(jsonPath("$.filing.actions.actions[5].requiresConfirmation").value(true))
                 .andReturn().getResponse().getContentAsString();
         long filingId = idOf(created);
 
@@ -149,6 +150,13 @@ class AgentFilingApiTest {
                 .andReturn().getResponse().getContentAsString();
         long entryId = idOf(entryBody);
 
+        // 3.1 显式选入本单并占用；此时尚未与消费配对
+        mockMvc.perform(post("/api/agent/filings/" + filingId + "/evidences/" + invoiceId + "/select")
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.filing.unpairedInvoices[0].id").value(invoiceId));
+
         // 4. 单内消费可查回，且尚未成行
         mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
@@ -161,7 +169,7 @@ class AgentFilingApiTest {
                         .header(BEARER, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"purpose\":\"客户拜访\",\"costCenter\":\"" + COST_CENTER
-                                + "\",\"lines\":[{\"entryId\":" + entryId + ",\"invoiceIds\":[" + invoiceId + "]}]}"))
+                                + "\",\"lines\":[{\"entryId\":" + entryId + ",\"pairedInvoiceIds\":[" + invoiceId + "]}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filing.reimburseTotal").value("800"))
                 .andExpect(jsonPath("$.filing.lineCount").value(1))
@@ -186,6 +194,44 @@ class AgentFilingApiTest {
         mockMvc.perform(get("/api/agent/entries").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items[0].used").value(true));
+    }
+
+    // 助手整单保存也不能借明细输入绕过“先选入本单”；拒绝后草稿材料不变。
+    @Test
+    void rejectsPairingInvoiceNotSelectedThroughAgent() throws Exception {
+        newEmployee("F1010", "凭证用户", "claimant");
+        seedCostCenters("F1010");
+        long invoiceId = receiveInvoice("F1010", "DEV-INV-UNSELECTED", "100");
+        String token = token("F1010");
+        String created = mockMvc.perform(post("/api/agent/filings")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"客户拜访\",\"costCenter\":\"" + COST_CENTER + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long filingId = idOf(created);
+        String entryBody = mockMvc.perform(post("/api/agent/entries")
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"filingId\":" + filingId
+                                + ",\"occurredAt\":\"2026-11-20T10:00:00.000+00:00\",\"amount\":100,"
+                                + "\"scene\":\"客户拜访\",\"expenseType\":\"招待费\",\"paymentMethod\":\"personalCard\"}"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        long entryId = idOf(entryBody);
+
+        mockMvc.perform(put("/api/agent/filings/" + filingId)
+                        .header(BEARER, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"客户拜访\",\"costCenter\":\"" + COST_CENTER
+                                + "\",\"lines\":[{\"entryId\":" + entryId
+                                + ",\"pairedInvoiceIds\":[" + invoiceId + "]}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_NOT_SELECTED"));
+        mockMvc.perform(get("/api/agent/filings/" + filingId).header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.lineCount").value(0))
+                .andExpect(jsonPath("$.filing.selectedInvoices").isEmpty());
     }
 
     // 负向：明细为空的草稿不能提交，拒绝后仍是草稿。

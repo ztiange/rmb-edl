@@ -307,12 +307,16 @@ class ReimbursementApprovalControllerTest {
                 .andReturn();
         long invoiceId = idOf(invoice);
 
+        mockMvc.perform(post(FILING_BASE + "/" + filingId + "/evidences/" + invoiceId + "/select")
+                        .session(claimant)
+                        .header(CSRF_HEADER, CSRF_VALUE))
+                .andExpect(status().isOk());
         mockMvc.perform(put(FILING_BASE + "/" + filingId)
                         .session(claimant)
                         .header(CSRF_HEADER, CSRF_VALUE)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"purpose\":\"直报住宿\",\"costCenter\":\"" + COST_CENTER + "\",\"lines\":[{\"entryId\":"
-                                + entryId + ",\"invoiceIds\":[" + invoiceId + "],\"reimburseAmount\":" + amount + "}]}"))
+                                + entryId + ",\"pairedInvoiceIds\":[" + invoiceId + "],\"reimburseAmount\":" + amount + "}]}"))
                 .andExpect(status().isOk());
         mockMvc.perform(post(FILING_BASE + "/" + filingId + "/submit")
                         .session(claimant)

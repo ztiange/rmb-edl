@@ -48,6 +48,8 @@ public class ApplicationFacts {
                 iso(application.getEffectiveAt()),
                 approval == null ? null : approval.getId(),
                 approval == null || approval.getOutcome() == null ? null : approval.getOutcome().toString(),
+                approval == null ? null : approval.getDecisionComment(),
+                approval == null ? null : iso(approval.getDecidedAt()),
                 actions.forApplication(application));
     }
 

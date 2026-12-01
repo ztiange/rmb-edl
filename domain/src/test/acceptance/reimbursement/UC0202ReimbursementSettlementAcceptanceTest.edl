@@ -34,12 +34,14 @@ package rmb.domain.authorder {
     import rmb.domain.external.BudgetConsumptionFixtureDAO
     import rmb.domain.external.TaxVerifyFixtureDAO
     import rmb.domain.reimbursement.integration.ReimbursementService
+    import rmb.domain.reimbursement.integration.ReimbursementEvidenceService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
     import rmb.domain.reimbursement.ExpenseEntry
     import rmb.domain.reimbursement.ExpenseEntryDAO
     import rmb.domain.reimbursement.ReimbursementOrder
     import rmb.domain.reimbursement.ReimbursementOrderDAO
     import rmb.domain.reimbursement.ReimbursementLineDAO
+    import rmb.domain.reimbursement.ReimbursementLine
     import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.ReimbursementApproval
     import rmb.domain.reimbursement.ReimbursementApprovalService
@@ -56,6 +58,7 @@ package rmb.domain.authorder {
         inject companyDAO : CompanyRegistrationDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
         inject reimbursementService : ReimbursementService
+        inject evidenceService : ReimbursementEvidenceService
         inject settlementService : ReimbursementSettlementService
         inject transactionService : ExpenseAuthorizationTransactionService
         inject orderDAO : ReimbursementOrderDAO
@@ -84,17 +87,19 @@ package rmb.domain.authorder {
             val invoice := admitInvoice(employee, '04430202D', new BigDecimal('1000'))
 
             // 2. 在直报草稿内逐行核减为 800 → 草稿即排他占用消费和票据
-            val line := rebOrder.addLine(employee, entry, newArrayList(invoice), money(new BigDecimal('800')))
+            val line := addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('800')))
             assertEquals(0, line.reimburseAmount.amount.compareTo(new BigDecimal('800')))
             assertTrue(lineDAO.hasLine(entry.getId()))
-            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             val replacementInvoice := admitInvoice(employee, '04430202D2', new BigDecimal('1000'))
             rebOrder.removeLine(employee, line)
             assertFalse(lineDAO.hasLine(entry.getId()))
-            assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
-            rebOrder.addLine(employee, entry, newArrayList(replacementInvoice), money(new BigDecimal('800')))
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
+            evidenceService.removeEvidence(employee, rebOrder, invoice)
+            assertFalse(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
+            addLineWithEvidences(employee, rebOrder, entry, newArrayList(replacementInvoice), money(new BigDecimal('800')))
             assertTrue(lineDAO.hasLine(entry.getId()))
-            assertTrue(lineDAO.isInvoiceOccupied(replacementInvoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(replacementInvoice.getId(), 'rmb.domain.evidence.Invoice'))
 
             // 3. 整单提交后申请生效、开户与报销单提交同时成立，并启动报销审批；驳回 → 同一报销单回草稿，明细与征召占用保留
             val approver := employeeDAO.^create('UC0202-DIRECT-A', '直报审批人')
@@ -177,17 +182,17 @@ package rmb.domain.authorder {
             val p3 := admitInvoice(employee, '04430202A3', new BigDecimal('80'))
             val p4 := admitInvoice(employee, '04430202A4', new BigDecimal('48'))
             val p5 := admitInvoice(employee, '04430202A5', new BigDecimal('46'))
-            order1.addLine(employee, e1, newArrayList(p1))
-            order1.addLine(employee, e2, newArrayList(p2))
-            order1.addLine(employee, e3, newArrayList(p3, p4))
-            order1.addLine(employee, e4, newArrayList(p5))
+            addLineWithEvidences(employee, order1, e1, newArrayList(p1))
+            addLineWithEvidences(employee, order1, e2, newArrayList(p2))
+            addLineWithEvidences(employee, order1, e3, newArrayList(p3, p4))
+            addLineWithEvidences(employee, order1, e4, newArrayList(p5))
 
             // 3. 提交并批准 1867 元 → 中间张结清，余额 3133，未形成收付安排，备用金未经济结清
             order1.submit('示例公司', '91310000TEST', new Date())
             approveOrder(order1)
             assertTrue(order1.isSettled)
             assertEquals(4, order1.lines.size)
-            assertEquals(2, order1.lines.get(2).claimedInvoices.size)
+            assertEquals(2, order1.lines.get(2).pairedEvidences.size)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('3133')))
             assertNull(arrangementDAO.findBySource(order1.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
             assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
@@ -208,7 +213,7 @@ package rmb.domain.authorder {
             val balancedOrder := reimbursementService.createOrder(employee, balancedApplication)
             val balancedEntry := registerEntry(balancedOrder, new BigDecimal('1000'))
             val balancedInvoice := admitInvoice(employee, '04430202A6', new BigDecimal('1000'))
-            balancedOrder.addLine(employee, balancedEntry, newArrayList(balancedInvoice))
+            addLineWithEvidences(employee, balancedOrder, balancedEntry, newArrayList(balancedInvoice))
             balancedOrder.submit('示例公司', '91310000TEST', new Date())
             approveOrder(balancedOrder)
             assertEquals(0, balancedAccount.balance.amount.compareTo(BigDecimal.ZERO))
@@ -221,7 +226,7 @@ package rmb.domain.authorder {
             val supplementOrder := reimbursementService.createOrder(employee, supplementApplication)
             val supplementEntry := registerEntry(supplementOrder, new BigDecimal('1500'))
             val supplementInvoice := admitInvoice(employee, '04430202A7', new BigDecimal('1500'))
-            supplementOrder.addLine(employee, supplementEntry, newArrayList(supplementInvoice))
+            addLineWithEvidences(employee, supplementOrder, supplementEntry, newArrayList(supplementInvoice))
             supplementOrder.submit('示例公司', '91310000TEST', new Date())
             approveOrder(supplementOrder)
             assertTrue(supplementOrder.isEffective)
@@ -240,6 +245,114 @@ package rmb.domain.authorder {
             assertTrue(supplementApplication.effectiveProposal.advanceForm.isEconomicallySettled)
         }
 
+        // 已选未配对凭证在保存其它明细、暂停重开后仍由本单占用，参考快照与来源身份一致（UC-02-02 V14、V17、§7.1）。
+        test-op keepsUnpairedEvidenceOccupiedAcrossPartialSaveAndReload() : void {
+            // 1. 准备同一员工的两份直报草稿，并收票准入一张暂不配对的凭证
+            val employee := employeeDAO.^create('UC0202-UNPAIRED', '未配对凭证验收人')
+            seedEmployee(employee, 'CC-UC0202U', '6222-UC0202U')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '未配对凭证直报', 'CC-UC0202U')
+            val unpaired := admitInvoice(employee, '04430202U1', new BigDecimal('100'))
+            evidenceService.selectEvidence(employee, rebOrder, unpaired)
+
+            // 2. 保存另一条消费及其配对凭证 → 未配对凭证不被明细并集覆盖或释放
+            val entry := registerEntry(rebOrder, new BigDecimal('200'))
+            val paired := admitInvoice(employee, '04430202U2', new BigDecimal('200'))
+            val line := addLineWithEvidences(employee, rebOrder, entry, newArrayList(paired))
+            assertFalse(line.pairedEvidences.exists[it.getId() == unpaired.getId()])
+
+            // 3. 从持久层重新取得草稿 → 两条已选关系及金额、币种、开票日期参考仍在
+            val reloaded := orderDAO.findById(rebOrder.getId())
+            assertNotNull(reloaded)
+            assertEquals(2, reloaded.selectedEvidences.size)
+            assertFalse(reloaded.lines.get(0).pairedEvidences.exists[it.getId() == unpaired.getId()])
+            val snapshot := reloaded.selectedEvidences.findFirst[it.getId() == unpaired.getId()]
+            assertNotNull(snapshot)
+            assertEquals('rmb.domain.evidence.Invoice', snapshot.getSource())
+            assertEquals(0, snapshot.faceAmount.compareTo(unpaired.faceAmount))
+            assertEquals(unpaired.faceCurrency, snapshot.faceCurrency)
+            assertEquals(unpaired.issuedAt, snapshot.issuedAt)
+
+            // 4. 另一张草稿尝试选入该凭证 → 拒绝，原占用与集合均不变
+            val otherOrder := reimbursementService.createDirectFiling(employee, '另一份直报', 'CC-UC0202U')
+            try {
+                evidenceService.selectEvidence(employee, otherOrder, unpaired)
+                fail('unpaired selected evidence must remain occupied by its order')
+            } catch (e : Exception) {
+            }
+            assertFalse(otherOrder.selectedEvidences.exists[it.getId() == unpaired.getId()])
+            assertTrue(orderDAO.isEvidenceOccupied(unpaired.getId(), 'rmb.domain.evidence.Invoice'))
+        }
+
+        // 跨行配对拒绝；解除配对仍占用本单；移出凭证同次解配并释放占用（UC-02-02 V12、§7.1）。
+        test-op unpairsAndRemovesEvidenceWithoutLosingSingleOrderOwnership() : void {
+            // 1. 两条明细各配一张凭证，形成一行多票也必须满足跨行互斥
+            val employee := employeeDAO.^create('UC0202-PAIRING', '解除配对验收人')
+            seedEmployee(employee, 'CC-UC0202P', '6222-UC0202P')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '解除配对直报', 'CC-UC0202P')
+            val firstEntry := registerEntry(rebOrder, new BigDecimal('100'))
+            val secondEntry := registerEntry(rebOrder, new BigDecimal('50'))
+            val firstInvoice := admitInvoice(employee, '04430202P1', new BigDecimal('100'))
+            val secondInvoice := admitInvoice(employee, '04430202P2', new BigDecimal('50'))
+            val firstLine := addLineWithEvidences(employee, rebOrder, firstEntry, newArrayList(firstInvoice))
+            val secondLine := addLineWithEvidences(employee, rebOrder, secondEntry, newArrayList(secondInvoice))
+
+            // 2. 尝试把第一行凭证再配到第二行 → 拒绝；两行既有关系不变
+            try {
+                evidenceService.pairEvidence(employee, rebOrder, secondLine, firstInvoice)
+                fail('one evidence must not be paired to two lines')
+            } catch (e : Exception) {
+            }
+            assertTrue(firstLine.pairedEvidences.exists[it.getId() == firstInvoice.getId()])
+            assertFalse(secondLine.pairedEvidences.exists[it.getId() == firstInvoice.getId()])
+
+            // 3. 解除第一行配对 → 凭证仍由本单占用，并可改配到第二行
+            evidenceService.unpairEvidence(employee, rebOrder, firstLine, firstInvoice)
+            assertTrue(firstLine.pairedEvidences.isEmpty)
+            assertTrue(rebOrder.selectedEvidences.exists[it.getId() == firstInvoice.getId()])
+            assertTrue(orderDAO.isEvidenceOccupied(firstInvoice.getId(), 'rmb.domain.evidence.Invoice'))
+            evidenceService.pairEvidence(employee, rebOrder, secondLine, firstInvoice)
+            assertEquals(2, secondLine.pairedEvidences.size)
+
+            // 4. 移出已配对凭证 → 自动解除全部行级配对、退出本单集合并释放占用
+            evidenceService.removeEvidence(employee, rebOrder, firstInvoice)
+            assertFalse(rebOrder.selectedEvidences.exists[it.getId() == firstInvoice.getId()])
+            assertFalse(isPairedOnAnyLine(rebOrder, firstInvoice.getId()))
+            assertTrue(secondLine.pairedEvidences.exists[it.getId() == secondInvoice.getId()])
+            assertFalse(orderDAO.isEvidenceOccupied(firstInvoice.getId(), 'rmb.domain.evidence.Invoice'))
+        }
+
+        // 已选未配对凭证阻断提交，既有材料与占用保留，且不产生申请或开户副作用（UC-02-02 V4、UC-02-03 V3）。
+        test-op blocksSubmitWithUnpairedEvidenceAndPreservesDraftMaterials() : void {
+            // 1. 准备一条完整明细及一张额外已选但未配对的凭证
+            val employee := employeeDAO.^create('UC0202-GATE-U', '未配对提交门禁人')
+            seedEmployee(employee, 'CC-UC0202GU', '6222-UC0202GU')
+            val rebOrder := reimbursementService.createDirectFiling(employee, '未配对提交门禁直报', 'CC-UC0202GU')
+            val entry := registerEntry(rebOrder, new BigDecimal('100'))
+            val pairedInvoice := admitInvoice(employee, '04430202GU1', new BigDecimal('100'))
+            val unpairedInvoice := admitInvoice(employee, '04430202GU2', new BigDecimal('100'))
+            val line := addLineWithEvidences(employee, rebOrder, entry, newArrayList(pairedInvoice))
+            evidenceService.selectEvidence(employee, rebOrder, unpairedInvoice)
+
+            // 2. 尝试提交 → 应在申请与开户前被未配对集合阻断
+            try {
+                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                fail('selected unpaired evidence must block submission')
+            } catch (e : Exception) {
+            }
+            assertTrue(rebOrder.isDraft)
+            assertNull(rebOrder.sourceApplication)
+            assertNull(rebOrder.submittedAt)
+            assertEquals(0, accountDAO.accountsOfEmployee(employee.getId(), 'rmb.domain.organization.Employee').size)
+
+            // 3. 检查门禁失败后已选、配对与占用全部保持原状
+            assertEquals(2, rebOrder.selectedEvidences.size)
+            assertEquals(1, line.pairedEvidences.size)
+            assertTrue(line.pairedEvidences.exists[it.getId() == pairedInvoice.getId()])
+            assertFalse(isPairedOnAnyLine(rebOrder, unpairedInvoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(pairedInvoice.getId(), 'rmb.domain.evidence.Invoice'))
+            assertTrue(orderDAO.isEvidenceOccupied(unpairedInvoice.getId(), 'rmb.domain.evidence.Invoice'))
+        }
+
         // 票面合计低于报销金额时提交不生效，草稿、占用及未认账事实保持（UC-02-02 V4）。
         test-op blocksSubmitWhenFaceAmountIsShort() : void {
             // 1. 准备直报填报草稿、消费 128 元及票面仅 80 元的已准入票据
@@ -248,7 +361,7 @@ package rmb.domain.authorder {
             val rebOrder := reimbursementService.createDirectFiling(employee, '票面门禁直报', 'CC-UC0202G')
             val entry := registerEntry(rebOrder, new BigDecimal('128'))
             val invoice := admitInvoice(employee, '04430202G', new BigDecimal('80'))
-            val line := rebOrder.addLine(employee, entry, newArrayList(invoice))
+            val line := addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
 
             // 2. 尝试提交 → 应被票面勾稽门禁拒绝，不成立申请、不开户、不进入审批
             try {
@@ -263,14 +376,15 @@ package rmb.domain.authorder {
             assertNull(recognitionDAO.findByReport(rebOrder.getId()))
             assertNull(consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1'))
             assertTrue(lineDAO.hasLine(entry.getId()))
-            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
 
             // 3. 删行换成足额票据并指定财务审批后重提 → 同一报销单按原轮次正常提交，不引入同票跨行分摊
             val approver := employeeDAO.^create('UC0202-GATE-A', '票面门禁审批人')
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             val replacementInvoice := admitInvoice(employee, '04430202G2', new BigDecimal('128'))
             rebOrder.removeLine(employee, line)
-            rebOrder.addLine(employee, entry, newArrayList(replacementInvoice))
+            evidenceService.removeEvidence(employee, rebOrder, invoice)
+            addLineWithEvidences(employee, rebOrder, entry, newArrayList(replacementInvoice))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(1, rebOrder.roundNo)
@@ -284,12 +398,12 @@ package rmb.domain.authorder {
             val firstOrder := reimbursementService.createDirectFiling(employee, '第一份直报', 'CC-UC0202C')
             val entry := registerEntry(firstOrder, new BigDecimal('100'))
             val invoice := admitInvoice(employee, '04430202C', new BigDecimal('100'))
-            firstOrder.addLine(employee, entry, newArrayList(invoice))
+            addLineWithEvidences(employee, firstOrder, entry, newArrayList(invoice))
 
             // 2. 尝试由他单重复征召同一消费 → 应被拒绝，既有征召关系不变
             val secondOrder := reimbursementService.createDirectFiling(employee, '第二份直报', 'CC-UC0202C')
             try {
-                secondOrder.addLine(employee, entry, newArrayList(invoice))
+                addLineWithEvidences(employee, secondOrder, entry, newArrayList(invoice))
                 fail('expense occupied by another draft must not be claimed')
             } catch (e : Exception) {
             }
@@ -300,7 +414,7 @@ package rmb.domain.authorder {
             // 3. 第二单内登记一笔消费后只重复使用同一票据 → 应被拒绝，第二单仍无明细
             val otherEntry := registerEntry(secondOrder, new BigDecimal('100'))
             try {
-                secondOrder.addLine(employee, otherEntry, newArrayList(invoice))
+                addLineWithEvidences(employee, secondOrder, otherEntry, newArrayList(invoice))
                 fail('invoice occupied by another draft must not be claimed')
             } catch (e : Exception) {
             }
@@ -309,7 +423,7 @@ package rmb.domain.authorder {
             // 4. 作废第一份草稿 → 释放消费及票据；作废为终态，不能在原草稿上重提
             firstOrder.abandonBy(employee, '不再填报')
             assertFalse(lineDAO.hasLine(entry.getId()))
-            assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertFalse(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             assertTrue(firstOrder.isAbandoned)
             try {
                 reimbursementService.submitDirectFiling(employee, firstOrder, '示例公司', '91310000TEST', new Date())
@@ -322,9 +436,9 @@ package rmb.domain.authorder {
             // 5. 另起新草稿并重新登记消费、选用释放后的票据 → 成功建立新的绑定
             val thirdOrder := reimbursementService.createDirectFiling(employee, '第三份直报', 'CC-UC0202C')
             val reEntry := registerEntry(thirdOrder, new BigDecimal('100'))
-            thirdOrder.addLine(employee, reEntry, newArrayList(invoice))
+            addLineWithEvidences(employee, thirdOrder, reEntry, newArrayList(invoice))
             assertTrue(lineDAO.hasLine(reEntry.getId()))
-            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
         }
 
         // 财务审批职责未指定时提交被拒绝：不成立申请、不开户、不启动审批；指定后同一草稿可提交并进入待审批（UC-02-02 V4、REV-EXP-47）。
@@ -335,7 +449,7 @@ package rmb.domain.authorder {
             val rebOrder := reimbursementService.createDirectFiling(employee, '未指定审批人直报', 'CC-UC0202N')
             val entry := registerEntry(rebOrder, new BigDecimal('100'))
             val invoice := admitInvoice(employee, '04430202N', new BigDecimal('100'))
-            rebOrder.addLine(employee, entry, newArrayList(invoice))
+            addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
 
             // 2. 尝试提交 → 应被拒绝，草稿、占用及未开户事实保持，不产生审批实例
             try {
@@ -370,7 +484,7 @@ package rmb.domain.authorder {
             val rebOrder := reimbursementService.createDirectFiling(employee, '任务驱动直报', 'CC-UC0202T')
             val entry := registerEntry(rebOrder, new BigDecimal('800'))
             val invoice := admitInvoice(employee, '04430202T', new BigDecimal('800'))
-            rebOrder.addLine(employee, entry, newArrayList(invoice))
+            addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             assertEquals(0, rebApprovalService.pendingApprovals.size)
             assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0202T'])
 
@@ -465,6 +579,41 @@ package rmb.domain.authorder {
             taxVerifyDAO.^create(invoiceNo, true)
             admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
             invoice
+        }
+
+        // 测试按“选入 → 建行 → 配对”显式推进；业务原子性由应用事务与模型守卫共同保证。
+        private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
+                entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
+            for (invoice : invoices) {
+                evidenceService.selectEvidence(operator, rebOrder, invoice)
+            }
+            val line := rebOrder.addLine(operator, entry)
+            for (invoice : invoices) {
+                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+            }
+            line
+        }
+
+        private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
+                entry : ExpenseEntry, invoices : java.util.List<Invoice>,
+                reimburseAmount : Money) : ReimbursementLine {
+            for (invoice : invoices) {
+                evidenceService.selectEvidence(operator, rebOrder, invoice)
+            }
+            val line := rebOrder.addLine(operator, entry, reimburseAmount)
+            for (invoice : invoices) {
+                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+            }
+            line
+        }
+
+        private op isPairedOnAnyLine(rebOrder : ReimbursementOrder, evidenceId : Long) : Boolean {
+            for (line : rebOrder.lines) {
+                if (line.pairedEvidences.exists[it.getId() == evidenceId]) {
+                    return true
+                }
+            }
+            false
         }
 
         private op seedEmployee(employee : Employee, costCenter : String, payeeAccount : String) : void {

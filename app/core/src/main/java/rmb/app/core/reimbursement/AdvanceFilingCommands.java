@@ -36,6 +36,9 @@ public class AdvanceFilingCommands {
     @Autowired
     private CompanyRegistrationDAO companyDAO;
 
+    @Autowired
+    private FilingLocks locks;
+
     // 新建草稿（步骤 1）：引用已放款备用金申请，币种与费用归属沿生效方案定格
     public ReimbursementOrder create(Employee employee, Long applicationId) {
         ExpenseApplication application = access.requireOwnApplication(applicationId, employee);
@@ -45,6 +48,7 @@ public class AdvanceFilingCommands {
     // 保存草稿（步骤 2–3、V16）：整单替换明细；事由与归属沿申请定格，收款资料不可编辑
     public ReimbursementOrder save(Employee employee, long id, List<FilingLines.LineInput> inputs) {
         ReimbursementOrder order = access.requireOwnAdvance(id, employee);
+        locks.lock(order);
         access.requireDraft(order);
         lines.replace(order, employee, inputs);
         return order;
@@ -53,6 +57,7 @@ public class AdvanceFilingCommands {
     // 提交（步骤 4）：门禁直读已冻结材料，不另建申请、不开户
     public ReimbursementOrder submit(Employee employee, long id) {
         ReimbursementOrder order = access.requireOwnAdvance(id, employee);
+        locks.lock(order);
         access.requireDraft(order);
         CompanyRegistration company = requireCompany();
         reimbursementService.submitAdvanceFiling(employee, order, company.getFullName(),
@@ -63,6 +68,7 @@ public class AdvanceFilingCommands {
     // 作废草稿（V2）：释放全部征召占用并留痕；原备用金申请与借款往来不受影响
     public ReimbursementOrder abandon(Employee employee, long id, String reason) {
         ReimbursementOrder order = access.requireOwnAdvance(id, employee);
+        locks.lock(order);
         access.requireDraft(order);
         order.abandonBy(employee, reason == null ? "" : reason.trim());
         return order;

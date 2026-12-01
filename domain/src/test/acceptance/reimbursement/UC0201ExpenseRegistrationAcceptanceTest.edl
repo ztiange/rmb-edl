@@ -6,6 +6,7 @@ package rmb.domain.reimbursement {
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceDAO
     import rmb.domain.evidence.InvoiceAdmissionService
     import rmb.domain.evidence.CompanyRegistrationDAO
@@ -15,15 +16,18 @@ package rmb.domain.reimbursement {
     import rmb.domain.external.TaxVerifyFixtureDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
+    import rmb.domain.reimbursement.integration.ReimbursementEvidenceService
     import rmb.domain.reimbursement.integration.ReimbursementService
 
     test-case UC0201ExpenseRegistrationAcceptanceTest {
         inject employeeDAO : EmployeeDAO
         inject entryDAO : ExpenseEntryDAO
         inject lineDAO : ReimbursementLineDAO
+        inject orderDAO : ReimbursementOrderDAO
         inject accountDAO : ExpenseCurrentAccountDAO
         inject applicationService : ExpenseApplicationService
         inject reimbursementService : ReimbursementService
+        inject evidenceService : ReimbursementEvidenceService
         inject invoiceDAO : InvoiceDAO
         inject admissionService : InvoiceAdmissionService
         inject companyDAO : CompanyRegistrationDAO
@@ -104,14 +108,15 @@ package rmb.domain.reimbursement {
             admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
 
             // 2. 本单成行并绑定票据 → 票据被占用，消费可被本单引用
-            val line := rebOrder.addLine(employee, entry, newArrayList(invoice))
+            val line := addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             assertTrue(lineDAO.hasLine(entry.getId()))
-            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
 
-            // 3. 作废该消费 → 明细随同移除、票据绑定解除
+            // 3. 作废该消费 → 明细随同移除、配对解除，票据仍由本单占用
             rebOrder.voidEntry(employee, entry, new Date(), '登记有误')
             assertFalse(lineDAO.hasLine(entry.getId()))
-            assertFalse(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(rebOrder.selectedEvidences.exists[it.getId() == invoice.getId()])
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             assertTrue(rebOrder.lines.isEmpty)
             assertTrue(entry.isVoided)
         }
@@ -130,7 +135,7 @@ package rmb.domain.reimbursement {
 
             // 2. B 单尝试引用 A 单的消费 → 拒绝，B 单无明细
             try {
-                orderB.addLine(employee, entryOfA, newArrayList(invoice))
+                addLineWithEvidences(employee, orderB, entryOfA, newArrayList(invoice))
                 fail('cross-order expense must be rejected')
             } catch (e : Exception) {
             }
@@ -142,6 +147,19 @@ package rmb.domain.reimbursement {
             assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money(new BigDecimal('10000')), 3, money(new BigDecimal('10000')))
             budgetDAO.^create(costCenter, 'CNY', money(new BigDecimal('10000')))
+        }
+
+        // 测试按“选入 → 建行 → 配对”显式推进；业务原子性由应用事务与模型守卫共同保证。
+        private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
+                entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
+            for (invoice : invoices) {
+                evidenceService.selectEvidence(operator, rebOrder, invoice)
+            }
+            val line := rebOrder.addLine(operator, entry)
+            for (invoice : invoices) {
+                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+            }
+            line
         }
 
         private op applicantRef(employee : Employee) : ApplicantRef {

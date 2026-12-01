@@ -265,10 +265,17 @@ class AgentStaffApiTest {
                 .andReturn().getResponse().getContentAsString();
         long entryId = JsonIds.id(entryBody);
 
+        mockMvc.perform(post("/api/agent/advance-filings/" + filingId
+                                + "/evidences/" + invoiceId + "/select")
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.filing.unpairedInvoices[0].id").value(invoiceId));
+
         mockMvc.perform(put("/api/agent/advance-filings/" + filingId)
                         .header(BEARER, "Bearer " + token)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"lines\":[{\"entryId\":" + entryId + ",\"invoiceIds\":[" + invoiceId + "]}]}"))
+                        .content("{\"lines\":[{\"entryId\":" + entryId + ",\"pairedInvoiceIds\":[" + invoiceId + "]}]}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filing.lineCount").value(1))
                 .andExpect(jsonPath("$.filing.reimburseTotal").value("800"))

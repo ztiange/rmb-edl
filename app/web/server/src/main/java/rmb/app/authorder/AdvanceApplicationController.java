@@ -67,7 +67,7 @@ public class AdvanceApplicationController {
             BigDecimal amount, String currency, String status, String statusLabel,
             String receivingAccountNo, String receivingAccountName,
             Date draftedAt, Date submittedAt, Date effectiveAt,
-            Long approvalId, String approvalOutcome) {
+            Long approvalId, String approvalOutcome, String approvalComment, Date approvalDecidedAt) {
     }
 
     public record CostCenterOption(String code, String name) {
@@ -238,7 +238,9 @@ public class AdvanceApplicationController {
                 proposal == null ? null : proposal.getSubmittedAt(),
                 application.getEffectiveAt(),
                 approval == null ? null : approval.getId(),
-                approval == null ? null : approval.getOutcome());
+                approval == null ? null : approval.getOutcome(),
+                approval == null ? null : approval.getDecisionComment(),
+                approval == null ? null : approval.getDecidedAt());
     }
 
 }

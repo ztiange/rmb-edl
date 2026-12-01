@@ -64,8 +64,8 @@ version: 2
 
 | 状态 | 含义 | 可办 |
 |---|---|---|
-| `draft` | 草稿，未占用 | `saveFiling` `submitFiling` `abandonFiling` |
-| `rejected` | 已驳回，回到草稿但保留驳回结论 | `saveFiling` `submitFiling` `abandonFiling` |
+| `draft` | 草稿，可维护消费、凭证关系与明细 | 以读回 `actions` 为准 |
+| `rejected` | 已驳回，回到草稿但保留驳回结论 | 以读回 `actions` 为准 |
 | `submitted` | 已提交，等审批 | 无 |
 | `effective` | 已认账 | 无 |
 | `settled` | 已结算 | 无 |
@@ -82,7 +82,7 @@ version: 2
 2. **金额是十进制字符串 + 币种**（`"3500.00"` + `CNY`），不要转浮点、不要跨币种求和。
 3. **审批只接受原样全额批准**，没有「核准金额」这回事。
 4. **退款安排的办理声明归借款员工本人**，出纳不能代声明。
-5. **直报的每一行消费都必须附票据**，且票据必须是已准入的本人票据；报销金额不得高于消费金额。
+5. **凭证先选入报销单并由本单独占，再与消费明细配对**；草稿允许已选未配对，提交时每行消费都要有已配对票据，且本单已选票据必须全部恰好配对一次。
 6. **直报草稿不产生费用申请与往来账户**；提交时申请生效、开户与报销单提交同成败。
 7. **开票抬头与税号只有一份**：以公司登记为准（`company`），收票时购买方两项必须与它逐字一致；
    未登记（`configured=false`）时不能猜，也不能替员工编一个。
@@ -132,8 +132,20 @@ version: 2
 | `releaseMatch` | matchId | **确认** |
 | `createFiling` | purpose, costCenter | 提议 |
 | `saveFiling` | filingId + purpose, costCenter, lines | 提议 |
+| `selectFilingEvidence` | filingId, invoiceId | 提议 |
+| `pairFilingEvidence` | filingId, lineId, invoiceId | 提议 |
+| `unpairFilingEvidence` | filingId, lineId, invoiceId | 提议 |
+| `removeFilingEvidence` | filingId, invoiceId | 提议 |
 | `submitFiling` | filingId | **确认** |
 | `abandonFiling` | filingId, reason | 提议 |
+| `createAdvanceFiling` | applicationId | 提议 |
+| `saveAdvanceFiling` | filingId, lines | 提议 |
+| `selectAdvanceFilingEvidence` | filingId, invoiceId | 提议 |
+| `pairAdvanceFilingEvidence` | filingId, lineId, invoiceId | 提议 |
+| `unpairAdvanceFilingEvidence` | filingId, lineId, invoiceId | 提议 |
+| `removeAdvanceFilingEvidence` | filingId, invoiceId | 提议 |
+| `submitAdvanceFiling` | filingId | **确认** |
+| `abandonAdvanceFiling` | filingId, reason | 提议 |
 
 收票前先查公司抬头与税号：`rmb_read {objectType:'company'}` 返回 `fullName` 与 `taxpayerNo`，
 这两个值就是 `receiveInvoice` 要的 `buyerName` 与 `buyerTaxpayerNo`，**原样使用、不要改写**
@@ -146,14 +158,18 @@ version: 2
 `editEntry` 修改本单消费（先删行才可改）。字段：occurredAt、amount、scene、expenseType、paymentMethod。
 收票用 `receiveInvoice`（invoiceNo、issuedAt、faceAmount、buyerName、buyerTaxpayerNo），
 被拒票据用 `recheckInvoice` 纠正后重验。
-备用金填报先 `createAdvanceFiling {applicationId}` 引用已放款申请，再 `saveAdvanceFiling {filingId, lines}`。
+备用金填报先 `createAdvanceFiling {applicationId}` 引用已放款申请，再按 `actions` 选入、配对并保存明细。
 流水导入先 `previewStatements` 试算分类，确认后 `importStatements`——两者都不解析文件，
 行数据由你从对话里的表格整理成 `statementRows`。
 
-直报与备用金填报的 `lines` 每条形如 `{ entryId, invoiceIds: [...], reimburseAmount? }`：
-`entryId` 取自 `rmb_read {objectType:'entries'}` 里 `occupied=false` 的项，
-`invoiceIds` 取自 `rmb_read {objectType:'invoices'}` 里已准入（`status=admitted`）且未被占用的票据，
-`reimburseAmount` 省略时沿用消费金额。**每行都要附票据**，否则提交会被拒。
+直报与备用金填报的 `lines` 每条形如 `{ entryId, pairedInvoiceIds: [...], reimburseAmount? }`：
+`entryId` 取自本单 `entries` 里尚未成行的消费；`pairedInvoiceIds` 只能取该 `filing.selectedInvoices`
+中尚未被其他明细配对的票据。没有选入本单的票据先用对应的 `select...Evidence`。整单保存不会暗中选入，
+也不会释放本单未配对票据。`reimburseAmount` 省略时沿用消费金额。
+
+解除配对（`unpair...Evidence`）和删除明细只解除行级关系，票据仍留在本单；
+移出票据（`remove...Evidence`）才自动解除配对并释放占用。草稿可以有未配对票据，
+但存在未配对已选票据时提交会被拒。提交前核对 `selectedInvoices` 与各行 `invoices` 恰好一一覆盖。
 
 ### 2.4 常见拒绝码
 
@@ -161,6 +177,8 @@ version: 2
 |---|---|---|
 | 401 `AGENT_TOKEN_*` | 令牌缺失、无效、过期或已撤销 | 让员工重新签发令牌 |
 | 403 `AGENT_SCOPE_REQUIRED` | 令牌缺少 read / propose / confirm 能力 | 说明能力不足，不要重试 |
+| 428 `CONFIRM_IN_CHAT_REQUIRED` | 测试环境的会话内确认：动作还没执行 | 把 `confirmation.title` 与 `confirmation.items` **原样**列出，等员工明确同意后，用同样参数加 `confirm=confirmation.proposalId` 重试一次 |
+| 403 `CONFIRMATION_INVALID` / `CONFIRMATION_EXPIRED` / `CONFIRMATION_MISMATCH` | 确认已用过、过期或与本次动作不符 | 不带 confirm 再调一次拿到新摘要，重新请员工确认；不要猜凭据 |
 | 403 `CONFIRM_CHANNEL_REQUIRED` / `CONFIRM_SCOPE_REQUIRED` | 正式环境确认只能在页面完成 | 把要办的事说清楚，请员工到页面确认；**不要**换个说法再试 |
 | 403 `FORBIDDEN` | 这个员工本人没有该权限 | 如实转述，不推测原因 |
 | 404 `*_NOT_FOUND` | 不存在，或不属于本人 | 按不存在处理，不要猜「可能是别人的」 |
@@ -171,4 +189,6 @@ version: 2
 - 事实只能来自工具读回；用户口述、会话记忆都不算。读不到就说读不到。
 - 办理前先读 `actions`；动作不在列表里时，说明卡在哪一步（用 `blockedReason`）。
 - 确认动作被拒绝不是故障，是设计：告诉用户「这一步需要你自己确认」，并给出他需要确认的内容（对象、金额、后果）。
+- 看到 `CONFIRM_IN_CHAT_REQUIRED` 时，`confirmation.items` 是**服务端生成的事实**：逐条照列，不改写、不合并、不补充。
+  员工没明确同意就不要重试；同意后只重试一次，成功后不要再用同一个 `confirm` 值。
 - 报告结果时区分「我已提交/已办」与「系统已生效」——后者必须以读回的状态为准。

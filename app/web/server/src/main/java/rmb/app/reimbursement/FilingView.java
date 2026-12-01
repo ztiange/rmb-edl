@@ -4,7 +4,9 @@ import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -14,8 +16,8 @@ import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.evidence.Invoice;
+import rmb.domain.evidence.InvoiceDAO;
 import rmb.domain.reimbursement.ExpenseEntry;
-import rmb.domain.reimbursement.LineInvoice;
 import rmb.domain.reimbursement.ReimbursementLine;
 import rmb.domain.reimbursement.ReimbursementOrder;
 
@@ -41,21 +43,43 @@ public class FilingView {
             BigDecimal reimburseTotal, Integer lineCount,
             Date submittedAt, Date effectiveAt, String rejectedBy, Date rejectedAt, String rejectReason,
             String abandonedBy, Date abandonedAt, String abandonReason,
-            Long sourceApplicationId, List<LineDto> lines) {
+            Long sourceApplicationId, List<InvoiceRefDto> selectedInvoices,
+            List<InvoiceRefDto> unpairedInvoices, List<LineDto> lines) {
     }
 
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
 
+    @Autowired
+    private InvoiceDAO invoiceDAO;
+
     public FilingDto toDto(ReimbursementOrder order, boolean withLines) {
         BigDecimal total = BigDecimal.ZERO;
         List<LineDto> lines = new ArrayList<>();
+        Set<Long> pairedIds = new HashSet<>();
         for (ReimbursementLine line : order.getLines()) {
             total = total.add(line.getReimburseAmount().getAmount());
+            for (var evidence : line.getPairedEvidences()) {
+                pairedIds.add(evidence.getId());
+            }
             if (withLines) {
                 lines.add(toDto(line));
             }
         }
+        List<InvoiceRefDto> selectedInvoices = new ArrayList<>();
+        List<InvoiceRefDto> unpairedInvoices = new ArrayList<>();
+        for (var evidence : order.getSelectedEvidences()) {
+            InvoiceRefDto invoice = invoiceOf(evidence.getId(), evidence.getSource());
+            if (invoice != null) {
+                selectedInvoices.add(invoice);
+                if (!pairedIds.contains(invoice.id())) {
+                    unpairedInvoices.add(invoice);
+                }
+            }
+        }
+        Comparator<InvoiceRefDto> invoiceOrder = Comparator.comparing(InvoiceRefDto::id);
+        selectedInvoices.sort(invoiceOrder);
+        unpairedInvoices.sort(invoiceOrder);
         String purpose = order.getPurpose();
         String costCenterName = order.getCostCenterName();
         String receivingAccountNo = order.getReceivingAccountNo();
@@ -81,15 +105,16 @@ public class FilingView {
                 order.getSubmittedAt(), order.getEffectiveAt(),
                 order.getRejectedBy(), order.getRejectedAt(), order.getRejectReason(),
                 order.getAbandonedBy(), order.getAbandonedAt(), order.getAbandonReason(),
-                sourceApplicationId, lines);
+                sourceApplicationId, selectedInvoices, unpairedInvoices, lines);
     }
 
     private LineDto toDto(ReimbursementLine line) {
         List<InvoiceRefDto> invoices = new ArrayList<>();
-        for (LineInvoice claimed : line.getClaimedInvoices()) {
-            Invoice invoice = claimed.getInvoice();
-            invoices.add(new InvoiceRefDto(invoice.getId(), invoice.getInvoiceNo(), invoice.getInvoiceCode(),
-                    invoice.getFaceAmount(), invoice.getFaceCurrency()));
+        for (var evidence : line.getPairedEvidences()) {
+            InvoiceRefDto invoice = invoiceOf(evidence.getId(), evidence.getSource());
+            if (invoice != null) {
+                invoices.add(invoice);
+            }
         }
         invoices.sort(Comparator.comparing(InvoiceRefDto::id));
         ExpenseEntry entry = line.getExpenseEntry();
@@ -97,6 +122,15 @@ public class FilingView {
                 entry.getAmount().getAmount(), entry.getAmount().getCurrency(),
                 entry.getScene(), entry.getExpenseType(), entry.getPaymentMethod(),
                 line.getReimburseAmount().getAmount(), invoices);
+    }
+
+    private InvoiceRefDto invoiceOf(Long id, String source) {
+        if (!"rmb.domain.evidence.Invoice".equals(source)) {
+            return null;
+        }
+        Invoice invoice = invoiceDAO.findById(id);
+        return invoice == null ? null : new InvoiceRefDto(invoice.getId(), invoice.getInvoiceNo(),
+                invoice.getInvoiceCode(), invoice.getFaceAmount(), invoice.getFaceCurrency());
     }
 
     // 驳回后报销单回草稿，但保留上一轮驳回结论；状态单列 rejected 以便页面提示修订。

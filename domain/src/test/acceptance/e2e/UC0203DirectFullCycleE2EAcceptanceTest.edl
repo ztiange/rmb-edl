@@ -27,9 +27,13 @@ package rmb.domain.authorder {
     import rmb.domain.reimbursement.ExpenseEntry
     import rmb.domain.reimbursement.ExpenseEntryDAO
     import rmb.domain.reimbursement.ReimbursementLineDAO
+    import rmb.domain.reimbursement.ReimbursementLine
+    import rmb.domain.reimbursement.ReimbursementOrder
+    import rmb.domain.reimbursement.ReimbursementOrderDAO
     import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.ReimbursementApprovalService
     import rmb.domain.reimbursement.integration.ReimbursementService
+    import rmb.domain.reimbursement.integration.ReimbursementEvidenceService
     import rmb.domain.reimbursement.integration.ReimbursementSettlementService
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
@@ -58,9 +62,11 @@ package rmb.domain.authorder {
         inject companyDAO : CompanyRegistrationDAO
         inject taxVerifyDAO : TaxVerifyFixtureDAO
         inject reimbursementService : ReimbursementService
+        inject evidenceService : ReimbursementEvidenceService
         inject settlementService : ReimbursementSettlementService
         inject recognitionDAO : RecognitionTransactionDAO
         inject lineDAO : ReimbursementLineDAO
+        inject orderDAO : ReimbursementOrderDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
@@ -106,9 +112,9 @@ package rmb.domain.authorder {
             assertTrue(invoice.isAdmitted)
 
             // 5. 征召消费与票据并整单提交 → 申请生效、开户与报销单提交同成败；排他占用、材料冻结（UC-02-03 步骤 4–6）
-            rebOrder.addLine(employee, entry, newArrayList(invoice))
+            addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             assertTrue(lineDAO.hasLine(entry.getId()))
-            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertNotNull(rebOrder.sourceApplication)
@@ -155,7 +161,7 @@ package rmb.domain.authorder {
 
             // 10. 检查闭环后的保留事实：消费与票据占用历史保留，认账交易可追溯
             assertTrue(lineDAO.hasLine(entry.getId()))
-            assertTrue(lineDAO.isInvoiceOccupied(invoice.getId()))
+            assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             assertEquals(rebOrder.getId(), recognitionDAO.findByReport(rebOrder.getId()).report.getId())
         }
 
@@ -182,6 +188,19 @@ package rmb.domain.authorder {
             taxVerifyDAO.^create(invoiceNo, true)
             admissionService.check(invoice, companyDAO.^create('示例公司', '91310000TEST'), new Date())
             invoice
+        }
+
+        // 测试按“选入 → 建行 → 配对”显式推进；业务原子性由应用事务与模型守卫共同保证。
+        private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
+                entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
+            for (invoice : invoices) {
+                evidenceService.selectEvidence(operator, rebOrder, invoice)
+            }
+            val line := rebOrder.addLine(operator, entry)
+            for (invoice : invoices) {
+                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+            }
+            line
         }
 
         private op applicantRef(employee : Employee) : ApplicantRef {

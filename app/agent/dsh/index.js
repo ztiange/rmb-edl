@@ -45,7 +45,10 @@ function correlation(exec) {
 
 function fail(error) {
   const status = error instanceof AgentApiError
-    ? (error.status === 403 ? 'forbidden' : error.status === 404 ? 'not_found' : error.status === 401 ? 'unauthenticated' : 'error')
+    ? (error.status === 428 ? 'confirmation_required'
+      : error.status === 403 ? 'forbidden'
+        : error.status === 404 ? 'not_found'
+          : error.status === 401 ? 'unauthenticated' : 'error')
     : 'error'
   return {
     status,
@@ -252,8 +255,11 @@ function actTool() {
   return {
     name: 'rmb_act',
     description:
-      '办理一个动作。action 取自对象的 actions[].action；每个动作都按对象 id 作用，不接受自己编的 id。' +
-      '提交/批准/驳回/声明/匹配/解除属于确认动作：正式环境会被拒绝（CONFIRM_CHANNEL_REQUIRED），' +
+      '办理一个动作。action 取自对象的 actions[].action；每个动作都按对象 id 作用，不接受自己编的 id。\n' +
+      '落锤动作（提交、提交填报、批准、驳回、声明、匹配、解除、作废、导入）在测试环境会先返回' +
+      ' CONFIRM_IN_CHAT_REQUIRED：把 confirmation.title 与 confirmation.items 原样展示给员工，' +
+      '得到明确认可后，用同样的参数加 confirm=confirmation.proposalId 再调一次，才会真正执行。\n' +
+      '未开启会话内确认时，提交/批准/驳回/声明/匹配/解除会被拒绝（CONFIRM_CHANNEL_REQUIRED），' +
       '此时如实告诉用户去页面确认，不要重试或绕路。',
     parameters: {
       type: 'object',
@@ -275,6 +281,10 @@ function actTool() {
             'releaseMatch',
             'createFiling',
             'saveFiling',
+            'selectFilingEvidence',
+            'pairFilingEvidence',
+            'unpairFilingEvidence',
+            'removeFilingEvidence',
             'submitFiling',
             'abandonFiling',
             'createEntry',
@@ -284,10 +294,18 @@ function actTool() {
             'recheckInvoice',
             'createAdvanceFiling',
             'saveAdvanceFiling',
+            'selectAdvanceFilingEvidence',
+            'pairAdvanceFilingEvidence',
+            'unpairAdvanceFilingEvidence',
+            'removeAdvanceFilingEvidence',
             'submitAdvanceFiling',
             'abandonAdvanceFiling',
             'importStatements',
           ],
+        },
+        confirm: {
+          type: 'string',
+          description: '待确认凭据：上一次调用返回的 confirmation.proposalId。只在这个动作刚被确认过时使用一次。',
         },
         applicationId: { type: 'string' },
         approvalId: { type: 'string' },
@@ -295,7 +313,8 @@ function actTool() {
         matchId: { type: 'string' },
         filingId: { type: 'string', description: '报销单（填报草稿）id；消费登记必填，登记即归属该单。' },
         entryId: { type: 'string', description: '消费明细 id（编辑、作废、填报明细用）。' },
-        invoiceId: { type: 'string', description: '票据 id（纠正重验用）。' },
+        invoiceId: { type: 'string', description: '票据 id（重验、选入、配对、解除或移出用）。' },
+        lineId: { type: 'string', description: '报销明细 id（配对或解除配对用）。' },
         occurredAt: { type: 'string', description: '消费发生时间，ISO-8601。' },
         scene: { type: 'string', description: '消费场景。' },
         expenseType: { type: 'string', description: '费用类型。' },
@@ -331,13 +350,13 @@ function actTool() {
         },
         lines: {
           type: 'array',
-          description: '整单明细：每条 = 一笔消费主张 + 关联票据 + 报销金额（缺省沿用消费金额）。',
+          description: '整单明细：每条 = 一笔消费主张 + 本单已选票据的配对 + 报销金额（缺省沿用消费金额）。',
           items: {
             type: 'object',
             additionalProperties: false,
             properties: {
               entryId: { type: 'string' },
-              invoiceIds: { type: 'array', items: { type: 'string' } },
+              pairedInvoiceIds: { type: 'array', items: { type: 'string' } },
               reimburseAmount: { type: 'string' },
             },
             required: ['entryId'],
@@ -363,30 +382,42 @@ function actTool() {
           case 'updateApplication':
             return ok(await client().updateApplication(args?.applicationId, material, requestId))
           case 'submitApplication':
-            return ok(await client().submitApplication(args?.applicationId, requestId))
+            return ok(await client().submitApplication(args?.applicationId, args?.confirm, requestId))
           case 'reviseApplication':
             return ok(await client().reviseApplication(args?.applicationId, material, requestId))
           case 'abandonApplication':
             return ok(await client().abandonApplication(args?.applicationId, args?.reason, requestId))
           case 'approve':
-            return ok(await client().approve(args?.approvalId, args?.comment, requestId))
+            return ok(await client().approve(args?.approvalId, args?.comment, args?.confirm, requestId))
           case 'reject':
-            return ok(await client().reject(args?.approvalId, args?.comment, requestId))
+            return ok(await client().reject(args?.approvalId, args?.comment, args?.confirm, requestId))
           case 'declare':
-            return ok(await client().declare(args?.arrangementId, requestId))
+            return ok(await client().declare(args?.arrangementId, args?.confirm, requestId))
           case 'matchAuto':
-            return ok(await client().matchAuto(args?.arrangementId, requestId))
+            return ok(await client().matchAuto(args?.arrangementId, args?.confirm, requestId))
           case 'matchManual':
-            return ok(await client().matchManual(args?.arrangementId, args?.statementIds, requestId))
+            return ok(await client().matchManual(args?.arrangementId, args?.statementIds, args?.confirm, requestId))
           case 'releaseMatch':
-            return ok(await client().releaseMatch(args?.matchId, requestId))
+            return ok(await client().releaseMatch(args?.matchId, args?.confirm, requestId))
           case 'createFiling':
             return ok(await client().createFiling(material, requestId))
           case 'saveFiling':
             return ok(await client().saveFiling(args?.filingId,
               { ...material, lines: args?.lines }, requestId))
+          case 'selectFilingEvidence':
+            return ok(await client().selectFilingEvidence(
+              args?.filingId, args?.invoiceId, requestId))
+          case 'pairFilingEvidence':
+            return ok(await client().pairFilingEvidence(
+              args?.filingId, args?.lineId, args?.invoiceId, requestId))
+          case 'unpairFilingEvidence':
+            return ok(await client().unpairFilingEvidence(
+              args?.filingId, args?.lineId, args?.invoiceId, requestId))
+          case 'removeFilingEvidence':
+            return ok(await client().removeFilingEvidence(
+              args?.filingId, args?.invoiceId, requestId))
           case 'submitFiling':
-            return ok(await client().submitFiling(args?.filingId, requestId))
+            return ok(await client().submitFiling(args?.filingId, args?.confirm, requestId))
           case 'abandonFiling':
             return ok(await client().abandonFiling(args?.filingId, args?.reason, requestId))
           case 'createEntry':
@@ -394,7 +425,7 @@ function actTool() {
           case 'editEntry':
             return ok(await client().editEntry(args?.entryId, entryMaterial(args), requestId))
           case 'voidEntry':
-            return ok(await client().voidEntry(args?.entryId, args?.reason, requestId))
+            return ok(await client().voidEntry(args?.entryId, args?.reason, args?.confirm, requestId))
           case 'receiveInvoice':
             return ok(await client().receiveInvoice(invoiceMaterial(args), requestId))
           case 'recheckInvoice':
@@ -403,13 +434,26 @@ function actTool() {
             return ok(await client().createAdvanceFiling({ applicationId: args?.applicationId }, requestId))
           case 'saveAdvanceFiling':
             return ok(await client().saveAdvanceFiling(args?.filingId, { lines: args?.lines }, requestId))
+          case 'selectAdvanceFilingEvidence':
+            return ok(await client().selectAdvanceFilingEvidence(
+              args?.filingId, args?.invoiceId, requestId))
+          case 'pairAdvanceFilingEvidence':
+            return ok(await client().pairAdvanceFilingEvidence(
+              args?.filingId, args?.lineId, args?.invoiceId, requestId))
+          case 'unpairAdvanceFilingEvidence':
+            return ok(await client().unpairAdvanceFilingEvidence(
+              args?.filingId, args?.lineId, args?.invoiceId, requestId))
+          case 'removeAdvanceFilingEvidence':
+            return ok(await client().removeAdvanceFilingEvidence(
+              args?.filingId, args?.invoiceId, requestId))
           case 'submitAdvanceFiling':
-            return ok(await client().submitAdvanceFiling(args?.filingId, requestId))
+            return ok(await client().submitAdvanceFiling(args?.filingId, args?.confirm, requestId))
           case 'abandonAdvanceFiling':
             return ok(await client().abandonAdvanceFiling(args?.filingId, args?.reason, requestId))
           case 'importStatements':
             return ok(await client().importStatements(
-              { accountNo: args?.accountNo, fileName: args?.fileName, rows: args?.statementRows }, requestId))
+              { accountNo: args?.accountNo, fileName: args?.fileName, rows: args?.statementRows },
+              args?.confirm, requestId))
           default:
             return { status: 'error', message: `不支持的动作：${args?.action}` }
         }

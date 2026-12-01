@@ -10,6 +10,7 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceAdmissionService
     import rmb.domain.evidence.InvoiceDAO
+    import rmb.domain.reimbursement.ConsumptionEvidenceRef
     import rmb.domain.reimbursement.port.ClaimOccupationPort
     import rmb.domain.authorder.ExpenseApplication
     import rmb.domain.authorder.ExpenseApplicationCategory
@@ -28,6 +29,7 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.reimbursement.ExpenseEntryDAO
     import rmb.domain.reimbursement.RecognitionTransaction
     import rmb.domain.reimbursement.RecognitionTransactionDAO
+    import rmb.domain.reimbursement.ReimbursementLine
     import rmb.domain.reimbursement.ReimbursementLineDAO
     import rmb.domain.reimbursement.ReimbursementOrder
     import rmb.domain.reimbursement.ReimbursementOrderDAO
@@ -39,6 +41,16 @@ package rmb.domain.reimbursement.integration {
         from ReimbursementOrder {
             // 事由沿申请定格：取报销单引用的申请事由快照，不取申请人姓名。
             description : sourceApplication.description
+        }
+    }
+
+    // 报销只取凭证身份与匹配参考快照；来源实体和其余票面事实仍由消费凭证模块拥有。
+    // 准入后票面定格，本期不订阅自动刷新事件（REV-EXP-52）。
+    ref-binding ConsumptionEvidenceFromInvoice for ConsumptionEvidenceRef {
+        from Invoice {
+            faceAmount : faceAmount
+            faceCurrency : faceCurrency
+            issuedAt : issuedAt
         }
     }
 
@@ -67,7 +79,7 @@ package rmb.domain.reimbursement.integration {
         inject invoiceDAO : InvoiceDAO
         inject registrationDAO : CompanyRegistrationDAO
         inject admissionService : InvoiceAdmissionService
-        inject lineDAO : ReimbursementLineDAO
+        inject claimPort : ClaimOccupationPort
 
         op receiveAndCheck(operator : Employee, invoiceNo : String, invoiceCode : String,
                 issuedAt : Date, faceAmount : BigDecimal, faceCurrency : String,
@@ -97,13 +109,46 @@ package rmb.domain.reimbursement.integration {
         op availableOf(operator : Employee) : Iterable<Invoice> {
             Assert(operator !== null, '员工档案不能为空')
             invoiceDAO.admittedOfOwner(operator.getId(), 'rmb.domain.organization.Employee')
-                .filter[!lineDAO.isInvoiceOccupied(it.getId())]
+                .filter[!claimPort.isEvidenceOccupied(it.getId(), typeof(Invoice).getName())]
         }
 
         private op requireCompany() : CompanyRegistration {
             val company := registrationDAO.currentCompany()
             Assert(company !== null, '公司登记资料未配置，不能执行校验')
             company
+        }
+    }
+
+    // 凭证选入与行级配对入口。Invoice 只在该集成服务中解析，经 ref-binding 形成权威快照；
+    // 跨行、冻结与集合不变量仍由 ReimbursementOrder 自身维护。
+    service ReimbursementEvidenceService {
+
+        op selectEvidence(operator : Employee, rebOrder : ReimbursementOrder, invoice : Invoice) : void {
+            Assert(rebOrder !== null, '报销单不能为空')
+            Assert(invoice !== null, '消费凭证不能为空')
+            rebOrder.selectEvidence(operator, ref-build ConsumptionEvidenceRef(invoice))
+        }
+
+        op pairEvidence(operator : Employee, rebOrder : ReimbursementOrder, line : ReimbursementLine,
+                invoice : Invoice) : void {
+            Assert(rebOrder !== null, '报销单不能为空')
+            Assert(line !== null, '报销明细不能为空')
+            Assert(invoice !== null, '消费凭证不能为空')
+            rebOrder.pairEvidence(operator, line, ref-build ConsumptionEvidenceRef(invoice))
+        }
+
+        op unpairEvidence(operator : Employee, rebOrder : ReimbursementOrder, line : ReimbursementLine,
+                invoice : Invoice) : void {
+            Assert(rebOrder !== null, '报销单不能为空')
+            Assert(line !== null, '报销明细不能为空')
+            Assert(invoice !== null, '消费凭证不能为空')
+            rebOrder.unpairEvidence(operator, line, ref-build ConsumptionEvidenceRef(invoice))
+        }
+
+        op removeEvidence(operator : Employee, rebOrder : ReimbursementOrder, invoice : Invoice) : void {
+            Assert(rebOrder !== null, '报销单不能为空')
+            Assert(invoice !== null, '消费凭证不能为空')
+            rebOrder.removeEvidence(operator, ref-build ConsumptionEvidenceRef(invoice))
         }
     }
 
@@ -248,16 +293,37 @@ package rmb.domain.reimbursement.integration {
         }
     }
 
-    // 票据绑定端口实现：票据占用反查，供报销实体门禁使用（实体不直接依赖生成 DAO，避免循环）。
+    // 消费凭证资格与占用端口实现：来源实体只在集成层解析，报销核心只接收契约身份与快照。
     service ClaimOccupationChecker implements ClaimOccupationPort {
-        inject lineDAO : ReimbursementLineDAO
+        inject orderDAO : ReimbursementOrderDAO
+        inject invoiceDAO : InvoiceDAO
 
-        op isInvoiceOccupied(invoiceId : Long) : Boolean {
-            lineDAO.isInvoiceOccupied(invoiceId)
+        op isEvidenceAdmittedAndOwned(evidenceId : Long, source : String, ownerId : Long,
+                ownerSource : String) : Boolean {
+            if (source != typeof(Invoice).getName()) {
+                return false
+            }
+            val invoice := invoiceDAO.findById(evidenceId)
+            invoice !== null && invoice.isAdmitted && invoice.owner !== null
+                && invoice.owner.getId() == ownerId && invoice.owner.getSource() == ownerSource
         }
 
-        op isInvoiceOccupiedByOther(invoiceId : Long, excludeOrderId : Long) : Boolean {
-            lineDAO.isInvoiceOccupiedByOther(invoiceId, excludeOrderId)
+        op matchesCompanyBuyer(evidenceId : Long, source : String, companyName : String,
+                companyTaxpayerNo : String) : Boolean {
+            if (source != typeof(Invoice).getName()) {
+                return false
+            }
+            val invoice := invoiceDAO.findById(evidenceId)
+            invoice !== null && invoice.isAdmitted
+                && invoice.buyerName == companyName && invoice.buyerTaxpayerNo == companyTaxpayerNo
+        }
+
+        op isEvidenceOccupied(evidenceId : Long, source : String) : Boolean {
+            orderDAO.isEvidenceOccupied(evidenceId, source)
+        }
+
+        op isEvidenceOccupiedByOther(evidenceId : Long, source : String, excludeOrderId : Long) : Boolean {
+            orderDAO.isEvidenceOccupiedByOther(evidenceId, source, excludeOrderId)
         }
     }
 

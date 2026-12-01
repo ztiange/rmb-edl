@@ -5,8 +5,8 @@ state "有效" as Active
 state "已作废" as Abandoned
 [*] --> Active : 在报销单草稿内登记\n（登记即归属该单）
 Active --> Active : 修改 [所属单据为本人草稿]\n/ 保留消费身份，整体替换登记内容
-Active --> Abandoned : 作废 [所属单据为本人草稿]\n/ 保留历史，其报销明细随同移除
-Active --> Abandoned : 所属单据作废\n/ 本单消费一并作废，明细随同终止
+Active --> Abandoned : 作废 [所属单据为本人草稿]\n/ 保留历史，其报销明细随同移除\n/ 相关凭证配对解除，凭证仍留本单
+Active --> Abandoned : 所属单据作废\n/ 本单消费一并作废，明细随同终止\n/ 全部配对解除，已选凭证移出并释放
 Active --> Active : 尝试修改或作废 [所属单据已提交/已作废]\n/ 拒绝，原内容不变
 Abandoned --> Abandoned : 尝试修改或作废\n/ 拒绝，保持已作废
 @enduml

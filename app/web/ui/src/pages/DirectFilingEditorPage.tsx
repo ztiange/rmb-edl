@@ -73,7 +73,7 @@ interface LineDraft {
   scene: string;
   expenseType: string;
   paymentMethod: string;
-  invoiceIds: number[];
+  pairedInvoiceIds: number[];
   invoiceLabels: InvoiceRef[];
   reimburseAmount: number;
 }
@@ -106,7 +106,7 @@ function lineToDraft(line: DirectFilingLine): LineDraft {
     scene: line.scene,
     expenseType: line.expenseType,
     paymentMethod: line.paymentMethod,
-    invoiceIds: line.invoices.map((invoice) => invoice.id),
+    pairedInvoiceIds: line.invoices.map((invoice) => invoice.id),
     invoiceLabels: line.invoices,
     reimburseAmount: line.reimburseAmount,
   };
@@ -122,7 +122,7 @@ function entryToDraft(entry: ExpenseEntryItem, invoices: InvoiceRef[], reimburse
     scene: entry.scene,
     expenseType: entry.expenseType,
     paymentMethod: entry.paymentMethod,
-    invoiceIds: invoices.map((invoice) => invoice.id),
+    pairedInvoiceIds: invoices.map((invoice) => invoice.id),
     invoiceLabels: invoices,
     reimburseAmount,
   };
@@ -157,7 +157,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   const [lineDialogOpen, setLineDialogOpen] = useState(false);
   const [editingLineKey, setEditingLineKey] = useState<string | null>(null);
   const [lineEntryId, setLineEntryId] = useState<number | null>(null);
-  const [lineInvoiceIds, setLineInvoiceIds] = useState<number[]>([]);
+  const [linePairedInvoiceIds, setLinePairedInvoiceIds] = useState<number[]>([]);
   const [lineAmount, setLineAmount] = useState<number | null>(null);
   const [abandonOpen, setAbandonOpen] = useState(false);
 
@@ -241,6 +241,30 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
     onSuccess: (saved) => {
       applySaved(saved);
       message.success('草稿已保存');
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  const selectEvidenceMutation = useMutation({
+    mutationFn: (invoiceId: number) =>
+      isAdvance
+        ? advanceFilingsApi.selectEvidence(filingId, invoiceId)
+        : directFilingsApi.selectEvidence(filingId, invoiceId),
+    onSuccess: (saved) => {
+      applySaved(saved);
+      message.success('票据已选入本单并占用');
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  const removeEvidenceMutation = useMutation({
+    mutationFn: (invoiceId: number) =>
+      isAdvance
+        ? advanceFilingsApi.removeEvidence(filingId, invoiceId)
+        : directFilingsApi.removeEvidence(filingId, invoiceId),
+    onSuccess: (saved) => {
+      applySaved(saved);
+      message.success('票据已移出本单并释放占用');
     },
     onError: (error) => message.error(errorText(error)),
   });
@@ -348,7 +372,8 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   const entries = entriesQuery.data ?? [];
   const invoices = invoicesQuery.data ?? [];
   const detailEntryIds = new Set(detail.lines.map((line) => line.entryId));
-  const detailInvoiceIds = new Set(detail.lines.flatMap((line) => line.invoices.map((invoice) => invoice.id)));
+  const selectedInvoiceIds = new Set(detail.selectedInvoices.map((invoice) => invoice.id));
+  const unpairedEvidenceIds = new Set(detail.unpairedInvoices.map((invoice) => invoice.id));
   const total = lines.reduce((sum, line) => sum + line.reimburseAmount, 0);
 
   const usedEntryIds = new Set(
@@ -357,7 +382,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   const usedInvoiceIds = new Set(
     lines
       .filter((line) => line.key !== editingLineKey)
-      .flatMap((line) => line.invoiceIds),
+      .flatMap((line) => line.pairedInvoiceIds),
   );
   const selectableEntries = entries.filter(
     (entry) => !usedEntryIds.has(entry.id) && (!entry.occupied || detailEntryIds.has(entry.id)),
@@ -365,8 +390,9 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   const selectableInvoices = invoices.filter(
     (invoice) =>
       invoice.status === 'admitted' &&
+      selectedInvoiceIds.has(invoice.id) &&
       !usedInvoiceIds.has(invoice.id) &&
-      (!invoice.occupied || detailInvoiceIds.has(invoice.id)),
+      (!invoice.occupied || selectedInvoiceIds.has(invoice.id)),
   );
   const selectedEntry = entries.find((entry) => entry.id === lineEntryId) ?? null;
 
@@ -398,7 +424,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
       costCenter,
       lines: lines.map((line) => ({
         entryId: line.entryId,
-        invoiceIds: line.invoiceIds,
+        pairedInvoiceIds: line.pairedInvoiceIds,
         reimburseAmount: line.reimburseAmount,
       })),
     });
@@ -426,7 +452,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   const openAddLine = () => {
     setEditingLineKey(null);
     setLineEntryId(null);
-    setLineInvoiceIds([]);
+    setLinePairedInvoiceIds([]);
     setLineAmount(null);
     setLineDialogOpen(true);
   };
@@ -434,7 +460,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   const openEditLine = (line: LineDraft) => {
     setEditingLineKey(line.key);
     setLineEntryId(line.entryId);
-    setLineInvoiceIds(line.invoiceIds);
+    setLinePairedInvoiceIds(line.pairedInvoiceIds);
     setLineAmount(line.reimburseAmount);
     setLineDialogOpen(true);
   };
@@ -450,7 +476,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
     }
     const entry = entries.find((item) => item.id === lineEntryId);
     const invoiceLabels = invoices
-      .filter((invoice) => lineInvoiceIds.includes(invoice.id))
+      .filter((invoice) => linePairedInvoiceIds.includes(invoice.id))
       .map((invoice) => ({
         id: invoice.id,
         invoiceNo: invoice.invoiceNo,
@@ -464,7 +490,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
           line.key === editingLineKey
             ? {
                 ...line,
-                invoiceIds: lineInvoiceIds,
+                pairedInvoiceIds: linePairedInvoiceIds,
                 invoiceLabels,
                 reimburseAmount: lineAmount,
               }
@@ -486,7 +512,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
           scene: saved?.scene ?? '-',
           expenseType: saved?.expenseType ?? '-',
           paymentMethod: saved?.paymentMethod ?? '-',
-          invoiceIds: lineInvoiceIds,
+          pairedInvoiceIds: linePairedInvoiceIds,
           invoiceLabels,
           reimburseAmount: lineAmount,
         },
@@ -499,6 +525,28 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   const removeLine = (key: string) => {
     setLines((current) => current.filter((line) => line.key !== key));
     setDirty(true);
+  };
+
+  const removeEvidence = (invoice: InvoiceItem) => {
+    if (dirty) {
+      message.warning('请先保存或放弃当前明细修改，再移出票据');
+      return;
+    }
+    Modal.confirm({
+      title: `移出票据 ${invoice.invoiceNo}`,
+      content: '若票据已配对，将同次解除配对并释放本单占用；消费和报销明细保留。',
+      okText: '移出本单',
+      okButtonProps: { danger: true },
+      onOk: () => removeEvidenceMutation.mutateAsync(invoice.id),
+    });
+  };
+
+  const selectEvidence = (invoice: InvoiceItem) => {
+    if (dirty) {
+      message.warning('请先保存或放弃当前明细修改，再选入票据');
+      return;
+    }
+    selectEvidenceMutation.mutate(invoice.id);
   };
 
   const openEntryCreate = () => {
@@ -751,7 +799,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                 title: '票据',
                 width: 220,
                 render: (_value, line) =>
-                  line.invoiceIds.length === 0
+                  line.pairedInvoiceIds.length === 0
                     ? <Tag color="orange">缺票据</Tag>
                     : line.invoiceLabels.map((invoice) => <Tag key={invoice.id}>{invoice.invoiceNo}</Tag>),
               },
@@ -795,6 +843,15 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
 
         {editable && (
           <Card title="材料">
+            {detail.unpairedInvoices.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                message={`本单有 ${detail.unpairedInvoices.length} 张已选未配对票据`}
+                description={`${detail.unpairedInvoices.map((invoice) => invoice.invoiceNo).join('、')}。草稿可以暂存；提交前必须全部配对。`}
+                style={{ marginBottom: 16 }}
+              />
+            )}
             <Tabs
               items={[
                 {
@@ -870,7 +927,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                       <Space>
                         <Button onClick={openInvoiceReceive}>收票</Button>
                         <Typography.Text type="secondary">
-                          购买方须与公司登记一致；同一票据只能被一条明细征召
+                          购买方须与公司登记一致；先选入本单，再与一条明细配对。
                         </Typography.Text>
                       </Space>
                       <Table<InvoiceItem>
@@ -917,17 +974,29 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                             title: '占用',
                             dataIndex: 'occupied',
                             width: 100,
-                            render: (occupied: boolean) => (occupied ? <Tag>已被占用</Tag> : '-'),
+                            render: (occupied: boolean, record) =>
+                              selectedInvoiceIds.has(record.id) ? (
+                                unpairedEvidenceIds.has(record.id)
+                                  ? <Tag color="orange">本单未配对</Tag>
+                                  : <Tag color="blue">本单已配对</Tag>
+                              ) : occupied ? <Tag>已被占用</Tag> : '-',
                           },
                           {
                             title: '操作',
-                            width: 90,
-                            render: (_value, record) =>
-                              record.status === 'rejected' ? (
-                                <a onClick={() => openInvoiceRecheck(record)}>重验</a>
-                              ) : (
-                                <Typography.Text type="secondary">-</Typography.Text>
-                              ),
+                            width: 120,
+                            render: (_value, record) => (
+                              <Space size={12}>
+                                {record.status === 'rejected' && <a onClick={() => openInvoiceRecheck(record)}>重验</a>}
+                                {selectedInvoiceIds.has(record.id) && (
+                                  <a onClick={() => removeEvidence(record)}>移出本单</a>
+                                )}
+                                {record.status === 'admitted'
+                                  && !selectedInvoiceIds.has(record.id)
+                                  && !record.occupied && (
+                                  <a onClick={() => selectEvidence(record)}>选入本单</a>
+                                )}
+                              </Space>
+                            ),
                           },
                         ]}
                       />
@@ -1123,20 +1192,20 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
           )}
           <Form.Item
             label="票据"
-            extra="只列已准入且未被其他报销占用的票据；一张票据只能被一条明细使用"
+            extra="只列已选入本单且未被其他明细配对的票据；一张票据只能配一条明细"
             style={{ marginTop: 16 }}
           >
             <Select
               mode="multiple"
-              value={lineInvoiceIds}
-              placeholder="选择票据（可多选）"
+              value={linePairedInvoiceIds}
+              placeholder={selectableInvoices.length === 0 ? '请先在“票据登记”中选入本单' : '选择本单票据（可多选）'}
               optionFilterProp="label"
               loading={invoicesQuery.isLoading}
               options={selectableInvoices.map((invoice) => ({
                 value: invoice.id,
                 label: `${invoice.invoiceNo}｜${formatMoney(invoice.faceAmount, invoice.faceCurrency)}`,
               }))}
-              onChange={(values: number[]) => setLineInvoiceIds(values)}
+              onChange={(values: number[]) => setLinePairedInvoiceIds(values)}
             />
           </Form.Item>
           <Form.Item label="报销金额（CNY）" required extra="默认取消费金额，可按实际可报销金额调整">

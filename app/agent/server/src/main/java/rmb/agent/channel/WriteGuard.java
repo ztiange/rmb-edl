@@ -1,6 +1,7 @@
 package rmb.agent.channel;
 
 import java.util.List;
+import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -15,14 +16,22 @@ import rmb.app.core.token.AgentTokenService;
  * 写侧的最后一道门：确认（D7）。
  *
  * 受这条门约束的是「替员工落锤」的动作——提交、批准、驳回、声明、匹配、解除。
- * 正式环境里确认必须发生在员工自己的页面通道上，助手只能提议；在开发测试阶段，
- * 可以用 rmb.agent.dev-direct-confirm=true 让带 confirm 能力的令牌直接确认。
+ * 正式环境里确认必须发生在员工自己的页面通道上，助手只能提议；在开发测试阶段有两种例外：
  *
- * 开关默认关闭，且只在助手通道内生效：页面通道不读这个属性，所以它不会把
- * 生产环境的确认边界挪走，只影响本地联调与自动化测试。
+ * <ol>
+ *   <li>rmb.agent.dev-direct-confirm=true：带 confirm 能力的令牌直接确认（静默，无展示）；</li>
+ *   <li>rmb.agent.confirm-in-chat=true：先返回服务端生成的待确认摘要，员工看过并用
+ *       {@link ConfirmInChat#HEADER} 重试后才落锤（见 {@link ConfirmInChat}）。</li>
+ * </ol>
+ *
+ * 两个开关默认关闭，且只在助手通道内生效：页面通道不读这些属性，所以它们不会把
+ * 生产环境的确认边界挪走，只影响本地联调与自动化测试。dev-direct-confirm 优先。
  */
 @Component
 public class WriteGuard {
+
+    @Autowired
+    private ConfirmInChat confirmInChat;
 
     @Value("${rmb.agent.dev-direct-confirm:false}")
     private boolean devDirectConfirm;
@@ -33,16 +42,43 @@ public class WriteGuard {
             throw ApiRejection.forbidden("CONFIRM_CHANNEL_REQUIRED",
                     "确认须由员工在系统页面完成；助手只能提议，不能替员工提交或确认");
         }
-        AgentTokenService.AgentToken token = token(request);
-        if (token == null || !token.scopes().contains(AgentScopes.CONFIRM)) {
-            throw ApiRejection.forbidden("CONFIRM_SCOPE_REQUIRED",
-                    "开发测试的直连确认需要令牌具备 confirm 能力");
+        requireConfirmScope(request);
+    }
+
+    // 会话内确认：没开任何例外时仍按页面确认拒绝；开了确认卡片则要求先看摘要再落锤
+    public void requireConfirmation(HttpServletRequest request, String action, String objectType, long objectId,
+            String title, List<ConfirmInChat.Item> items) {
+        if (devDirectConfirm) {
+            requireConfirmScope(request);
+            return;
         }
+        if (!confirmInChat.enabled()) {
+            throw ApiRejection.forbidden("CONFIRM_CHANNEL_REQUIRED",
+                    "确认须由员工在系统页面完成；助手只能提议，不能替员工提交或确认");
+        }
+        if (request.getHeader(ConfirmInChat.HEADER) != null) {
+            confirmInChat.consume(request, action, objectType, objectId);
+            return;
+        }
+        ConfirmInChat.Confirmation confirmation =
+                confirmInChat.propose(request, action, objectType, objectId, title, items);
+        throw ApiRejection.of(428, "CONFIRM_IN_CHAT_REQUIRED",
+                "这一步需要员工确认：" + title + "。请把 confirmation 原样展示给员工，"
+                        + "得到认可后再带 " + ConfirmInChat.HEADER + " 重试同一请求",
+                Map.of("confirmation", confirmation));
     }
 
     // 供控制器判断当前是否处于开发直连确认，用于在事实里标注来源
     public boolean devDirectConfirm() {
         return devDirectConfirm;
+    }
+
+    private void requireConfirmScope(HttpServletRequest request) {
+        AgentTokenService.AgentToken token = token(request);
+        if (token == null || !token.scopes().contains(AgentScopes.CONFIRM)) {
+            throw ApiRejection.forbidden("CONFIRM_SCOPE_REQUIRED",
+                    "开发测试的直连确认需要令牌具备 confirm 能力");
+        }
     }
 
     private AgentTokenService.AgentToken token(HttpServletRequest request) {

@@ -2,7 +2,9 @@ package rmb.agent.reimbursement;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
@@ -12,8 +14,8 @@ import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.evidence.Invoice;
+import rmb.domain.evidence.InvoiceDAO;
 import rmb.domain.reimbursement.ExpenseEntry;
-import rmb.domain.reimbursement.LineInvoice;
 import rmb.domain.reimbursement.ReimbursementLine;
 import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.agent.channel.Actions;
@@ -35,15 +37,36 @@ public class FilingFacts {
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
 
+    @Autowired
+    private InvoiceDAO invoiceDAO;
+
     public Facts.Filing of(ReimbursementOrder order, boolean withLines) {
         List<Facts.FilingLine> lines = new ArrayList<>();
+        Set<Long> pairedIds = new HashSet<>();
         java.math.BigDecimal total = java.math.BigDecimal.ZERO;
         for (ReimbursementLine line : order.getLines()) {
             total = total.add(line.getReimburseAmount().getAmount());
+            for (var evidence : line.getPairedEvidences()) {
+                pairedIds.add(evidence.getId());
+            }
             if (withLines) {
                 lines.add(lineOf(line));
             }
         }
+        List<Facts.InvoiceRef> selectedInvoices = new ArrayList<>();
+        List<Facts.InvoiceRef> unpairedInvoices = new ArrayList<>();
+        for (var evidence : order.getSelectedEvidences()) {
+            Facts.InvoiceRef invoice = invoiceOf(evidence.getId(), evidence.getSource());
+            if (invoice != null) {
+                selectedInvoices.add(invoice);
+                if (!pairedIds.contains(invoice.id())) {
+                    unpairedInvoices.add(invoice);
+                }
+            }
+        }
+        Comparator<Facts.InvoiceRef> invoiceOrder = Comparator.comparing(Facts.InvoiceRef::id);
+        selectedInvoices.sort(invoiceOrder);
+        unpairedInvoices.sort(invoiceOrder);
         String status = statusOf(order);
         // 备用金填报不在单上冗余事由与收款账户：回查所引用申请的生效方案（与页面投影同口径）
         String purpose = order.getPurpose();
@@ -81,8 +104,10 @@ public class FilingFacts {
                 order.getRejectReason(),
                 iso(order.getAbandonedAt()),
                 order.getAbandonReason(),
+                selectedInvoices,
+                unpairedInvoices,
                 lines,
-                actions.forFiling(status));
+                actions.forFiling(status, order.getSourceApplication() != null));
     }
 
     public String statusOf(ReimbursementOrder order) {
@@ -104,10 +129,11 @@ public class FilingFacts {
     private Facts.FilingLine lineOf(ReimbursementLine line) {
         ExpenseEntry entry = line.getExpenseEntry();
         List<Facts.InvoiceRef> invoices = new ArrayList<>();
-        for (LineInvoice claimed : line.getClaimedInvoices()) {
-            Invoice invoice = claimed.getInvoice();
-            invoices.add(new Facts.InvoiceRef(invoice.getId(), invoice.getInvoiceNo(),
-                    invoice.getInvoiceCode()));
+        for (var evidence : line.getPairedEvidences()) {
+            Facts.InvoiceRef invoice = invoiceOf(evidence.getId(), evidence.getSource());
+            if (invoice != null) {
+                invoices.add(invoice);
+            }
         }
         invoices.sort(Comparator.comparing(Facts.InvoiceRef::id));
         return new Facts.FilingLine(
@@ -121,6 +147,15 @@ public class FilingFacts {
                 entry == null ? null : entry.getPaymentMethod(),
                 line.getReimburseAmount() == null ? null : line.getReimburseAmount().getAmount().toPlainString(),
                 invoices);
+    }
+
+    private Facts.InvoiceRef invoiceOf(Long id, String source) {
+        if (!"rmb.domain.evidence.Invoice".equals(source)) {
+            return null;
+        }
+        Invoice invoice = invoiceDAO.findById(id);
+        return invoice == null ? null
+                : new Facts.InvoiceRef(invoice.getId(), invoice.getInvoiceNo(), invoice.getInvoiceCode());
     }
 
     private static String iso(java.util.Date value) {

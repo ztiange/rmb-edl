@@ -20,7 +20,7 @@ export function createAgentClient(options = {}) {
   const base = (options.base ?? process.env.RMB_AGENT_BASE ?? DEFAULT_BASE).replace(/\/$/, '')
   const token = options.token ?? process.env.RMB_AGENT_TOKEN
 
-  async function call(method, path, { body, requestId } = {}) {
+  async function call(method, path, { body, requestId, confirmId } = {}) {
     if (!token) {
       throw new AgentApiError(401, 'AGENT_TOKEN_REQUIRED', '未配置 RMB_AGENT_TOKEN：请在系统「助手接入」页签发令牌')
     }
@@ -31,6 +31,10 @@ export function createAgentClient(options = {}) {
     if (requestId) {
       // 与审计的 requestId 对齐：会话 id + 工具调用 id
       headers['x-request-id'] = requestId
+    }
+    if (confirmId) {
+      // 会话内确认：把员工看过的待确认凭据带回来，服务端据此放行这一次落锤
+      headers['x-rmb-confirm'] = confirmId
     }
     if (body !== undefined) {
       headers['content-type'] = 'application/json'
@@ -88,15 +92,26 @@ export function createAgentClient(options = {}) {
     // 写：直报填报（保存属于提议；提交属于确认）
     createFiling: (body, requestId) => call('POST', '/api/agent/filings', { body, requestId }),
     saveFiling: (id, body, requestId) => call('PUT', `/api/agent/filings/${idOf(id)}`, { body, requestId }),
-    submitFiling: (id, requestId) => call('POST', `/api/agent/filings/${idOf(id)}/submit`, { requestId }),
+    selectFilingEvidence: (filingId, invoiceId, requestId) =>
+      call('POST', `/api/agent/filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}/select`, { requestId }),
+    pairFilingEvidence: (filingId, lineId, invoiceId, requestId) =>
+      call('POST', `/api/agent/filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}/pair/${idOf(lineId)}`,
+        { requestId }),
+    unpairFilingEvidence: (filingId, lineId, invoiceId, requestId) =>
+      call('POST', `/api/agent/filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}/unpair/${idOf(lineId)}`,
+        { requestId }),
+    removeFilingEvidence: (filingId, invoiceId, requestId) =>
+      call('DELETE', `/api/agent/filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}`, { requestId }),
+    submitFiling: (id, confirmId, requestId) =>
+      call('POST', `/api/agent/filings/${idOf(id)}/submit`, { requestId, confirmId }),
     abandonFiling: (id, reason, requestId) =>
       call('POST', `/api/agent/filings/${idOf(id)}/abandon`, { body: { reason }, requestId }),
 
     // 写：消费登记与收票（UC-02-01 / UC-16-01）
     createEntry: (body, requestId) => call('POST', '/api/agent/entries', { body, requestId }),
     editEntry: (id, body, requestId) => call('PUT', `/api/agent/entries/${idOf(id)}`, { body, requestId }),
-    voidEntry: (id, reason, requestId) =>
-      call('POST', `/api/agent/entries/${idOf(id)}/void`, { body: { reason }, requestId }),
+    voidEntry: (id, reason, confirmId, requestId) =>
+      call('POST', `/api/agent/entries/${idOf(id)}/void`, { body: { reason }, requestId, confirmId }),
     receiveInvoice: (body, requestId) => call('POST', '/api/agent/invoices', { body, requestId }),
     recheckInvoice: (id, body, requestId) =>
       call('POST', `/api/agent/invoices/${idOf(id)}/recheck`, { body, requestId }),
@@ -111,41 +126,55 @@ export function createAgentClient(options = {}) {
     createAdvanceFiling: (body, requestId) => call('POST', '/api/agent/advance-filings', { body, requestId }),
     saveAdvanceFiling: (id, body, requestId) =>
       call('PUT', `/api/agent/advance-filings/${idOf(id)}`, { body, requestId }),
-    submitAdvanceFiling: (id, requestId) =>
-      call('POST', `/api/agent/advance-filings/${idOf(id)}/submit`, { requestId }),
+    selectAdvanceFilingEvidence: (filingId, invoiceId, requestId) =>
+      call('POST', `/api/agent/advance-filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}/select`,
+        { requestId }),
+    pairAdvanceFilingEvidence: (filingId, lineId, invoiceId, requestId) =>
+      call('POST',
+        `/api/agent/advance-filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}/pair/${idOf(lineId)}`,
+        { requestId }),
+    unpairAdvanceFilingEvidence: (filingId, lineId, invoiceId, requestId) =>
+      call('POST',
+        `/api/agent/advance-filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}/unpair/${idOf(lineId)}`,
+        { requestId }),
+    removeAdvanceFilingEvidence: (filingId, invoiceId, requestId) =>
+      call('DELETE', `/api/agent/advance-filings/${idOf(filingId)}/evidences/${idOf(invoiceId)}`, { requestId }),
+    submitAdvanceFiling: (id, confirmId, requestId) =>
+      call('POST', `/api/agent/advance-filings/${idOf(id)}/submit`, { requestId, confirmId }),
     abandonAdvanceFiling: (id, reason, requestId) =>
       call('POST', `/api/agent/advance-filings/${idOf(id)}/abandon`, { body: { reason }, requestId }),
 
     // 写/读：银行流水导入（UC-13-01）
     previewStatements: (body, requestId) => call('POST', '/api/agent/statements/preview', { body, requestId }),
-    importStatements: (body, requestId) => call('POST', '/api/agent/statements/import', { body, requestId }),
+    importStatements: (body, confirmId, requestId) =>
+      call('POST', '/api/agent/statements/import', { body, requestId, confirmId }),
     statementBatches: (requestId) => call('GET', '/api/agent/statements/batches', { requestId }),
 
     // 写：员工侧（建草稿、改稿属于提议；提交属于确认）
     createApplication: (body, requestId) => call('POST', '/api/agent/applications', { body, requestId }),
     updateApplication: (id, body, requestId) =>
       call('PUT', `/api/agent/applications/${idOf(id)}`, { body, requestId }),
-    submitApplication: (id, requestId) =>
-      call('POST', `/api/agent/applications/${idOf(id)}/submit`, { requestId }),
+    submitApplication: (id, confirmId, requestId) =>
+      call('POST', `/api/agent/applications/${idOf(id)}/submit`, { requestId, confirmId }),
     reviseApplication: (id, body, requestId) =>
       call('POST', `/api/agent/applications/${idOf(id)}/revise`, { body, requestId }),
     abandonApplication: (id, reason, requestId) =>
       call('POST', `/api/agent/applications/${idOf(id)}/abandon`, { body: { reason }, requestId }),
 
     // 写：审批
-    approve: (id, comment, requestId) =>
-      call('POST', `/api/agent/approvals/${idOf(id)}/approve`, { body: { comment }, requestId }),
-    reject: (id, comment, requestId) =>
-      call('POST', `/api/agent/approvals/${idOf(id)}/reject`, { body: { comment }, requestId }),
+    approve: (id, comment, confirmId, requestId) =>
+      call('POST', `/api/agent/approvals/${idOf(id)}/approve`, { body: { comment }, requestId, confirmId }),
+    reject: (id, comment, confirmId, requestId) =>
+      call('POST', `/api/agent/approvals/${idOf(id)}/reject`, { body: { comment }, requestId, confirmId }),
 
     // 写：出纳与资金执行
-    declare: (id, requestId) =>
-      call('POST', `/api/agent/arrangements/${idOf(id)}/declare`, { requestId }),
-    matchAuto: (arrangementId, requestId) =>
-      call('POST', '/api/agent/matches/auto', { body: { arrangementId }, requestId }),
-    matchManual: (arrangementId, statementIds, requestId) =>
-      call('POST', '/api/agent/matches/manual', { body: { arrangementId, statementIds }, requestId }),
-    releaseMatch: (id, requestId) =>
-      call('POST', `/api/agent/matches/${idOf(id)}/release`, { requestId }),
+    declare: (id, confirmId, requestId) =>
+      call('POST', `/api/agent/arrangements/${idOf(id)}/declare`, { requestId, confirmId }),
+    matchAuto: (arrangementId, confirmId, requestId) =>
+      call('POST', '/api/agent/matches/auto', { body: { arrangementId }, requestId, confirmId }),
+    matchManual: (arrangementId, statementIds, confirmId, requestId) =>
+      call('POST', '/api/agent/matches/manual', { body: { arrangementId, statementIds }, requestId, confirmId }),
+    releaseMatch: (id, confirmId, requestId) =>
+      call('POST', `/api/agent/matches/${idOf(id)}/release`, { requestId, confirmId }),
   }
 }

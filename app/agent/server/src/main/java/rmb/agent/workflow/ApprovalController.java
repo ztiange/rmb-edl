@@ -26,6 +26,7 @@ import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.agent.channel.Actions;
+import rmb.agent.channel.ConfirmInChat;
 import rmb.agent.channel.Facts;
 import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
@@ -88,9 +89,17 @@ public class ApprovalController {
     @Transactional
     public Facts.ApprovalDetail approve(@PathVariable long id, @RequestBody(required = false) DecisionRequest req,
             HttpServletRequest request) {
-        guard.requireConfirmation(request);
+        String comment = requireComment(req);
         ExpenseApplicationApproval approval = requireOwned(id);
-        approval.pendingApproval_approve(requireComment(req));
+        Facts.Approval snapshot = factOf(approval);
+        guard.requireConfirmation(request, "approve", "approval", id, "批准备用金申请", List.of(
+                new ConfirmInChat.Item("审批单", "#" + id),
+                new ConfirmInChat.Item("申请人", textOf(snapshot.applicantName()) + "（" + textOf(snapshot.applicantId()) + "）"),
+                new ConfirmInChat.Item("事由", textOf(snapshot.purpose())),
+                new ConfirmInChat.Item("申请金额", snapshot.amount() + " " + snapshot.currency()),
+                new ConfirmInChat.Item("审批意见", comment),
+                new ConfirmInChat.Item("结论", "原样全额批准；申请生效并形成放款安排")));
+        approval.pendingApproval_approve(comment);
         return new Facts.ApprovalDetail(java.time.Instant.now().toString(), factOf(approval));
     }
 
@@ -101,9 +110,17 @@ public class ApprovalController {
     @Transactional
     public Facts.ApprovalDetail reject(@PathVariable long id, @RequestBody(required = false) DecisionRequest req,
             HttpServletRequest request) {
-        guard.requireConfirmation(request);
+        String comment = requireComment(req);
         ExpenseApplicationApproval approval = requireOwned(id);
-        approval.pendingApproval_reject(requireComment(req));
+        Facts.Approval snapshot = factOf(approval);
+        guard.requireConfirmation(request, "reject", "approval", id, "驳回备用金申请", List.of(
+                new ConfirmInChat.Item("审批单", "#" + id),
+                new ConfirmInChat.Item("申请人", textOf(snapshot.applicantName()) + "（" + textOf(snapshot.applicantId()) + "）"),
+                new ConfirmInChat.Item("事由", textOf(snapshot.purpose())),
+                new ConfirmInChat.Item("申请金额", snapshot.amount() + " " + snapshot.currency()),
+                new ConfirmInChat.Item("审批意见", comment),
+                new ConfirmInChat.Item("结论", "驳回；本轮预算占用全额释放，申请退回可修改")));
+        approval.pendingApproval_reject(comment);
         return new Facts.ApprovalDetail(java.time.Instant.now().toString(), factOf(approval));
     }
 
@@ -127,6 +144,10 @@ public class ApprovalController {
             throw ApiRejection.notFound("APPROVAL_NOT_FOUND", "审批任务不存在");
         }
         return approval;
+    }
+
+    private String textOf(String value) {
+        return value == null || value.isBlank() ? "（未填）" : value;
     }
 
     private String requireComment(DecisionRequest req) {
@@ -169,6 +190,8 @@ public class ApprovalController {
                 approval.getDutyCode() == null ? null : approval.getDutyCode().name(),
                 submittedAt,
                 approval.getOutcome(),
+                approval.getDecisionComment(),
+                approval.getDecidedAt() == null ? null : approval.getDecidedAt().toInstant().toString(),
                 actions.forApproval(approval));
     }
 }

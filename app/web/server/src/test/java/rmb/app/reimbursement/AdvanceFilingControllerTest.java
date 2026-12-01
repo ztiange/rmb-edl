@@ -3,6 +3,7 @@ package rmb.app.reimbursement;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -179,6 +180,7 @@ class AdvanceFilingControllerTest {
         // 4. 登记消费 600、收票准入，整单保存明细
         long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(applicant, "A-INV-001", "600");
+        selectEvidence(applicant, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -201,6 +203,67 @@ class AdvanceFilingControllerTest {
         assertEquals(0, account.getBalance().getAmount().compareTo(new BigDecimal("1000")));
     }
 
+    // UC-02-02 §7.1：备用金填报与直报同口径维护选入、配对、解除和移出关系。
+    @Test
+    void selectsPairsUnpairsAndRemovesEvidenceForAdvanceFiling() throws Exception {
+        // 1. 准备已放款备用金并建立填报
+        MockHttpSession applicant = sessionOf(newClaimant("A1020", "张三", "6222-A1020"));
+        MockHttpSession approver = sessionOf(newApprover("A2020", "李四"));
+        MockHttpSession cashier = sessionOf(newCashier("A3020", "王五"));
+        seedFixtures("A1020");
+        dutyDAO.assign(DutyCode.financeApproval, "A2020");
+        long applicationId = createDisbursedAdvance(applicant, approver, cashier, "6222-A1020", "1000");
+        long filingId = createFiling(applicant, applicationId);
+        long entryId = createEntry(applicant, filingId, "100", "2026-11-20T10:00:00.000+00:00");
+        long invoiceId = receiveInvoice(applicant, "A-EVIDENCE-001", "100");
+
+        // 2. 显式选入并保存一条未配票明细；选入关系保留
+        selectEvidence(applicant, filingId, invoiceId);
+        MvcResult saved = mockMvc.perform(put(BASE + "/" + filingId)
+                        .session(applicant)
+                        .header(CSRF_HEADER, CSRF_VALUE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lines\":[{\"entryId\":" + entryId
+                                + ",\"pairedInvoiceIds\":[],\"reimburseAmount\":100}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.unpairedInvoices[0].id").value(invoiceId))
+                .andReturn();
+        long lineId = ((Number) JsonPath.read(
+                saved.getResponse().getContentAsString(), "$.lines[0].id")).longValue();
+
+        // 3. 配对、解除后仍占用本单，移出时自动解除并释放
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/pair/" + lineId)
+                        .session(applicant)
+                        .header(CSRF_HEADER, CSRF_VALUE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unpairedInvoices").isEmpty())
+                .andExpect(jsonPath("$.lines[0].invoices[0].id").value(invoiceId));
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/unpair/" + lineId)
+                        .session(applicant)
+                        .header(CSRF_HEADER, CSRF_VALUE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.unpairedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.lines[0].invoices").isEmpty());
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/pair/" + lineId)
+                        .session(applicant)
+                        .header(CSRF_HEADER, CSRF_VALUE))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete(BASE + "/" + filingId + "/evidences/" + invoiceId)
+                        .session(applicant)
+                        .header(CSRF_HEADER, CSRF_VALUE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices").isEmpty())
+                .andExpect(jsonPath("$.unpairedInvoices").isEmpty())
+                .andExpect(jsonPath("$.lineCount").value(1))
+                .andExpect(jsonPath("$.lines[0].invoices").isEmpty());
+        mockMvc.perform(get(INVOICES).session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + invoiceId + ")].occupied")
+                        .value(org.hamcrest.Matchers.contains(false)));
+    }
+
     // 分次报销（§7）：认账 600 后余额 400，报销单结清但借款未经济结清，仍可继续填报。
     @Test
     void partialReimbursementLeavesLoanOpenForFurtherFiling() throws Exception {
@@ -214,6 +277,7 @@ class AdvanceFilingControllerTest {
         long filingId = createFiling(applicant, applicationId);
         long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(applicant, "A-INV-011", "600");
+        selectEvidence(applicant, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -261,7 +325,7 @@ class AdvanceFilingControllerTest {
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"lines\":[{\"entryId\":" + entryId + ",\"invoiceIds\":[],\"reimburseAmount\":128}]}"))
+                        .content("{\"lines\":[{\"entryId\":" + entryId + ",\"pairedInvoiceIds\":[],\"reimburseAmount\":128}]}"))
                 .andExpect(status().isOk());
 
         // 2. 尝试提交 → 缺票门禁拒绝；草稿与占用保留，借款余额不变
@@ -276,6 +340,7 @@ class AdvanceFilingControllerTest {
 
         // 3. 补票并重存后提交 → 成功
         long invoiceId = receiveInvoice(applicant, "A-INV-002", "128");
+        selectEvidence(applicant, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -302,6 +367,7 @@ class AdvanceFilingControllerTest {
         long filingId = createFiling(applicant, applicationId);
         long entryId = createEntry(applicant, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(applicant, "A-INV-003", "600");
+        selectEvidence(applicant, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -353,7 +419,7 @@ class AdvanceFilingControllerTest {
                         .session(owner)
                         .header(CSRF_HEADER, CSRF_VALUE)
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"lines\":[{\"entryId\":" + entryId + ",\"invoiceIds\":[],\"reimburseAmount\":100}]}"))
+                        .content("{\"lines\":[{\"entryId\":" + entryId + ",\"pairedInvoiceIds\":[],\"reimburseAmount\":100}]}"))
                 .andExpect(status().isOk());
         mockMvc.perform(get(BASE + "/" + filingId).session(other)).andExpect(status().isNotFound());
         mockMvc.perform(post(BASE + "/" + filingId + "/submit")
@@ -505,6 +571,13 @@ class AdvanceFilingControllerTest {
         return invoiceId;
     }
 
+    private void selectEvidence(MockHttpSession session, long filingId, long invoiceId) throws Exception {
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/select")
+                        .session(session)
+                        .header(CSRF_HEADER, CSRF_VALUE))
+                .andExpect(status().isOk());
+    }
+
     private void importStatement(String bankRef, String counterpartyAccount, FundDirection direction,
             String amount) {
         BankStatementRow row = new BankStatementRow();
@@ -526,7 +599,7 @@ class AdvanceFilingControllerTest {
     }
 
     private String saveBody(long entryId, long invoiceId, String amount) {
-        return "{\"lines\":[{\"entryId\":" + entryId + ",\"invoiceIds\":[" + invoiceId
+        return "{\"lines\":[{\"entryId\":" + entryId + ",\"pairedInvoiceIds\":[" + invoiceId
                 + "],\"reimburseAmount\":" + amount + "}]}";
     }
 

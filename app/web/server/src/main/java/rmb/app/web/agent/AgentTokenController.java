@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -31,10 +32,18 @@ import rmb.app.core.token.AgentTokenService;
 @RequestMapping("/api/agent-tokens")
 public class AgentTokenController {
 
-    private static final int DEFAULT_TTL_SECONDS = 900;
-    private static final int MIN_TTL_SECONDS = 60;
-    private static final int MAX_TTL_SECONDS = 3600;
     private static final int MAX_SESSION_ID_LENGTH = 128;
+
+    // 有效期边界按部署配置：开发默认 24 小时便于联调；生产由 application-prod.properties
+    // 收回到默认 15 分钟、上限 1 小时（长期令牌等于长期可用的代办权限，不该是默认值）。
+    @Value("${rmb.agent.token.default-ttl-seconds:900}")
+    private int defaultTtlSeconds;
+
+    @Value("${rmb.agent.token.min-ttl-seconds:60}")
+    private int minTtlSeconds;
+
+    @Value("${rmb.agent.token.max-ttl-seconds:3600}")
+    private int maxTtlSeconds;
 
     public record IssueRequest(List<String> scopes, Integer ttlSeconds, String agentSessionId) {
     }
@@ -110,10 +119,10 @@ public class AgentTokenController {
 
     private int ttlOf(IssueRequest request) {
         Integer requested = request == null ? null : request.ttlSeconds();
-        int ttl = requested == null ? DEFAULT_TTL_SECONDS : requested;
-        if (ttl < MIN_TTL_SECONDS || ttl > MAX_TTL_SECONDS) {
+        int ttl = requested == null ? defaultTtlSeconds : requested;
+        if (ttl < minTtlSeconds || ttl > maxTtlSeconds) {
             throw ApiRejection.badRequest("AGENT_TOKEN_TTL_INVALID",
-                    "令牌有效期须在 " + MIN_TTL_SECONDS + "–" + MAX_TTL_SECONDS + " 秒之间");
+                    "令牌有效期须在 " + minTtlSeconds + "–" + maxTtlSeconds + " 秒之间");
         }
         return ttl;
     }

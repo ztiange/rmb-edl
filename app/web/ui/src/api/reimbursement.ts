@@ -63,6 +63,8 @@ export interface DirectFiling {
   abandonedAt: string | null;
   abandonReason: string | null;
   sourceApplicationId: number | null;
+  selectedInvoices: InvoiceRef[];
+  unpairedInvoices: InvoiceRef[];
   lines: DirectFilingLine[];
 }
 
@@ -75,7 +77,7 @@ export interface DirectFilingPage {
 
 export interface DirectFilingLinePayload {
   entryId: number;
-  invoiceIds: number[];
+  pairedInvoiceIds: number[];
   reimburseAmount: number;
 }
 
@@ -102,6 +104,14 @@ export const directFilingsApi = {
   // 整单保存：事由、归属与明细一次替换（V1），未保存的编辑不会被自动提交
   save: (id: number, payload: DirectFilingSavePayload) =>
     api.put<DirectFiling>(filingPath(id), payload),
+  selectEvidence: (id: number, invoiceId: number) =>
+    api.post<DirectFiling>(`${filingPath(id)}/evidences/${invoiceId}/select`),
+  pairEvidence: (id: number, lineId: number, invoiceId: number) =>
+    api.post<DirectFiling>(`${filingPath(id)}/evidences/${invoiceId}/pair/${lineId}`),
+  unpairEvidence: (id: number, lineId: number, invoiceId: number) =>
+    api.post<DirectFiling>(`${filingPath(id)}/evidences/${invoiceId}/unpair/${lineId}`),
+  removeEvidence: (id: number, invoiceId: number) =>
+    api.del<DirectFiling>(`${filingPath(id)}/evidences/${invoiceId}`),
   // 一次提交：门禁先于申请建立，申请生效、开户与报销单提交同成败（步骤 4–6）
   submit: (id: number) => api.post<DirectFiling>(`${filingPath(id)}/submit`),
   // 作废草稿：终端留痕并释放占用；已提交过的填报不能作废（V2、REV-EXP-46）
@@ -152,6 +162,14 @@ export const advanceFilingsApi = {
   detail: (id: number) => api.get<DirectFiling>(advanceFilingPath(id)),
   save: (id: number, payload: AdvanceFilingSavePayload) =>
     api.put<DirectFiling>(advanceFilingPath(id), payload),
+  selectEvidence: (id: number, invoiceId: number) =>
+    api.post<DirectFiling>(`${advanceFilingPath(id)}/evidences/${invoiceId}/select`),
+  pairEvidence: (id: number, lineId: number, invoiceId: number) =>
+    api.post<DirectFiling>(`${advanceFilingPath(id)}/evidences/${invoiceId}/pair/${lineId}`),
+  unpairEvidence: (id: number, lineId: number, invoiceId: number) =>
+    api.post<DirectFiling>(`${advanceFilingPath(id)}/evidences/${invoiceId}/unpair/${lineId}`),
+  removeEvidence: (id: number, invoiceId: number) =>
+    api.del<DirectFiling>(`${advanceFilingPath(id)}/evidences/${invoiceId}`),
   submit: (id: number) => api.post<DirectFiling>(`${advanceFilingPath(id)}/submit`),
   abandon: (id: number, reason: string) =>
     api.post<DirectFiling>(`${advanceFilingPath(id)}/abandon`, { reason }),

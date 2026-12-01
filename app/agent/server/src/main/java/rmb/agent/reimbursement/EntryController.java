@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.servlet.http.HttpServletRequest;
 import rmb.agent.channel.Actions;
+import rmb.agent.channel.ConfirmInChat;
 import rmb.agent.channel.Facts;
 import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
@@ -117,8 +118,15 @@ public class EntryController {
     @Transactional
     public Facts.Entry voidEntry(@PathVariable long id, @RequestBody(required = false) VoidRequest req,
             HttpServletRequest request) {
-        guard.requireConfirmation(request);
         Employee employee = subjects.requireEmployee();
+        Facts.Entry snapshot = factOf(commands.requireOwn(id, employee));
+        guard.requireConfirmation(request, "voidEntry", "entry", id, "作废消费主张",
+                java.util.List.of(
+                        new ConfirmInChat.Item("消费明细", "#" + id),
+                        new ConfirmInChat.Item("发生时间", snapshot.occurredAt() == null ? "（未填）" : snapshot.occurredAt()),
+                        new ConfirmInChat.Item("金额", snapshot.amount() + " " + snapshot.currency()),
+                        new ConfirmInChat.Item("作废原因", req == null || req.reason() == null ? "（未填）" : req.reason()),
+                        new ConfirmInChat.Item("作废后", "该笔消费终止，不能再次用于填报")));
         return factOf(commands.voidEntry(employee, id, req == null ? null : req.reason()));
     }
 

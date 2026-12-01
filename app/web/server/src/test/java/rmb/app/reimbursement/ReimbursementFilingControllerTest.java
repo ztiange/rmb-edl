@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -129,6 +130,7 @@ class ReimbursementFilingControllerTest {
         // 2. 草稿内登记消费、收票准入，整单保存明细
         long entryId = createEntry(session, filingId, "800", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(session, "F-INV-001", "800");
+        selectEvidence(session, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -155,6 +157,140 @@ class ReimbursementFilingControllerTest {
         assertEquals(0, account.getBalance().getAmount().compareTo(BigDecimal.ZERO));
     }
 
+    // UC-02-02 §7.1：显式选入后先保持未配对；配对与解除只改行级关系，移出才释放本单占用。
+    @Test
+    void selectsPairsUnpairsAndRemovesEvidenceWithoutLosingOrderOwnership() throws Exception {
+        // 1. 建立草稿、消费和准入票据，并显式选入本单
+        String costCenter = "CC-EVIDENCE-1";
+        MockHttpSession session = sessionOf(newClaimant("F1010", "凭证用户", "6222-F1010", costCenter));
+        long filingId = createFiling(session, "凭证操作", costCenter);
+        long entryId = createEntry(session, filingId, "100", "2026-11-20T10:00:00.000+00:00");
+        long invoiceId = receiveInvoice(session, "F-EVIDENCE-001", "100");
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/select")
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.unpairedInvoices[0].id").value(invoiceId));
+
+        // 2. 先保存一条未配票明细，确保选入集合不因整单保存被覆盖
+        MvcResult saved = mockMvc.perform(put(BASE + "/" + filingId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"凭证操作\",\"costCenter\":\"" + costCenter
+                                + "\",\"lines\":[{\"entryId\":" + entryId
+                                + ",\"pairedInvoiceIds\":[],\"reimburseAmount\":100}]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.unpairedInvoices[0].id").value(invoiceId))
+                .andReturn();
+        long lineId = ((Number) JsonPath.read(
+                saved.getResponse().getContentAsString(), "$.lines[0].id")).longValue();
+
+        // 3. 已选未配对票据阻断提交，材料仍完整留在草稿
+        mockMvc.perform(post(BASE + "/" + filingId + "/submit")
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("BUSINESS_REJECTED"));
+        mockMvc.perform(get(BASE + "/" + filingId).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("draft"))
+                .andExpect(jsonPath("$.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.unpairedInvoices[0].id").value(invoiceId));
+
+        // 4. 显式配对 → 票据转为本行已配对
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/pair/" + lineId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.unpairedInvoices").isEmpty())
+                .andExpect(jsonPath("$.lines[0].invoices[0].id").value(invoiceId));
+
+        // 5. 解除配对 → 票据仍在本单、继续独占，只回到未配对
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/unpair/" + lineId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.unpairedInvoices[0].id").value(invoiceId))
+                .andExpect(jsonPath("$.lines[0].invoices").isEmpty());
+
+        // 6. 重新配对后移出 → 同次解除配对并释放占用；明细保留
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/pair/" + lineId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk());
+        mockMvc.perform(delete(BASE + "/" + filingId + "/evidences/" + invoiceId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices").isEmpty())
+                .andExpect(jsonPath("$.unpairedInvoices").isEmpty())
+                .andExpect(jsonPath("$.lineCount").value(1))
+                .andExpect(jsonPath("$.lines[0].invoices").isEmpty());
+        mockMvc.perform(get(INVOICES).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[?(@.id == " + invoiceId + ")].occupied")
+                        .value(org.hamcrest.Matchers.contains(false)));
+    }
+
+    // 整单保存只接受已选入票据；任一输入非法时既有明细、配对和金额完整保留。
+    @Test
+    void rejectsUnselectedOrRepeatedEvidenceWithoutChangingSavedMaterials() throws Exception {
+        // 1. 建立一条已配对明细作为既有事实
+        String costCenter = "CC-EVIDENCE-2";
+        MockHttpSession session = sessionOf(newClaimant("F1011", "原子保存", "6222-F1011", costCenter));
+        long filingId = createFiling(session, "原子保存", costCenter);
+        long firstEntryId = createEntry(session, filingId, "100", "2026-11-20T10:00:00.000+00:00");
+        long secondEntryId = createEntry(session, filingId, "50", "2026-11-21T10:00:00.000+00:00");
+        long selectedInvoiceId = receiveInvoice(session, "F-EVIDENCE-002", "100");
+        long unselectedInvoiceId = receiveInvoice(session, "F-EVIDENCE-003", "50");
+        selectEvidence(session, filingId, selectedInvoiceId);
+        mockMvc.perform(put(BASE + "/" + filingId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(saveBody("原子保存", costCenter, firstEntryId, selectedInvoiceId, "100")))
+                .andExpect(status().isOk());
+
+        // 2. 未选入票据偷渡到明细 → 拒绝且原明细不变
+        mockMvc.perform(put(BASE + "/" + filingId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"原子保存\",\"costCenter\":\"" + costCenter
+                                + "\",\"lines\":[{\"entryId\":" + firstEntryId
+                                + ",\"pairedInvoiceIds\":[" + selectedInvoiceId + "],\"reimburseAmount\":100},"
+                                + "{\"entryId\":" + secondEntryId
+                                + ",\"pairedInvoiceIds\":[" + unselectedInvoiceId + "],\"reimburseAmount\":50}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_NOT_SELECTED"));
+        mockMvc.perform(get(BASE + "/" + filingId).session(session))
+                .andExpect(jsonPath("$.lineCount").value(1))
+                .andExpect(jsonPath("$.reimburseTotal").value(100))
+                .andExpect(jsonPath("$.selectedInvoices[0].id").value(selectedInvoiceId))
+                .andExpect(jsonPath("$.lines[0].invoices[0].id").value(selectedInvoiceId));
+
+        // 3. 同一票据跨两行 → 拒绝，不能由 Set 静默去重后提交半成品
+        mockMvc.perform(put(BASE + "/" + filingId)
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"purpose\":\"原子保存\",\"costCenter\":\"" + costCenter
+                                + "\",\"lines\":[{\"entryId\":" + firstEntryId
+                                + ",\"pairedInvoiceIds\":[" + selectedInvoiceId + "],\"reimburseAmount\":100},"
+                                + "{\"entryId\":" + secondEntryId
+                                + ",\"pairedInvoiceIds\":[" + selectedInvoiceId + "],\"reimburseAmount\":50}]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_REUSED"));
+        mockMvc.perform(get(BASE + "/" + filingId).session(session))
+                .andExpect(jsonPath("$.lineCount").value(1))
+                .andExpect(jsonPath("$.reimburseTotal").value(100))
+                .andExpect(jsonPath("$.lines[0].invoices[0].id").value(selectedInvoiceId));
+    }
+
     // V3/V7：缺票阻断提交且整体不生效，补齐票据后同一草稿重提成功。
     @Test
     void blocksSubmitUntilInvoiceIsCompleteWithoutSideEffects() throws Exception {
@@ -169,7 +305,7 @@ class ReimbursementFilingControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"purpose\":\"直报交通\",\"costCenter\":\"" + costCenter
                                 + "\",\"lines\":[{\"entryId\":" + entryId
-                                + ",\"invoiceIds\":[],\"reimburseAmount\":128}]}"))
+                                + ",\"pairedInvoiceIds\":[],\"reimburseAmount\":128}]}"))
                 .andExpect(status().isOk());
 
         // 2. 尝试提交 → 缺票门禁拒绝；不成立申请、不开户，草稿与占用保留
@@ -186,6 +322,7 @@ class ReimbursementFilingControllerTest {
 
         // 3. 补票并重存后提交 → 成功
         long invoiceId = receiveInvoice(session, "F-INV-002", "128");
+        selectEvidence(session, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -208,6 +345,7 @@ class ReimbursementFilingControllerTest {
         long filingId = createFiling(session, "直报住宿", costCenter);
         long entryId = createEntry(session, filingId, "600", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(session, "F-INV-003", "600");
+        selectEvidence(session, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -257,7 +395,7 @@ class ReimbursementFilingControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"purpose\":\"本人直报\",\"costCenter\":\"" + costCenter
                                 + "\",\"lines\":[{\"entryId\":" + entryId
-                                + ",\"invoiceIds\":[],\"reimburseAmount\":100}]}"))
+                                + ",\"pairedInvoiceIds\":[],\"reimburseAmount\":100}]}"))
                 .andExpect(status().isOk());
         mockMvc.perform(get(BASE + "/" + filingId).session(other)).andExpect(status().isNotFound());
         mockMvc.perform(put(BASE + "/" + filingId)
@@ -281,7 +419,7 @@ class ReimbursementFilingControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"purpose\":\"本人直报\",\"costCenter\":\"" + costCenter
                                 + "\",\"lines\":[{\"entryId\":" + otherEntryId
-                                + ",\"invoiceIds\":[],\"reimburseAmount\":50}]}"))
+                                + ",\"pairedInvoiceIds\":[],\"reimburseAmount\":50}]}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BUSINESS_REJECTED"));
 
@@ -310,6 +448,7 @@ class ReimbursementFilingControllerTest {
         long filingId = createFiling(session, "直报住宿", costCenter);
         long entryId = createEntry(session, filingId, "500", "2026-11-20T10:00:00.000+00:00");
         long invoiceId = receiveInvoice(session, "F-INV-ABA", "500");
+        selectEvidence(session, filingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + filingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -348,6 +487,7 @@ class ReimbursementFilingControllerTest {
         //    原单消费随作废一并作废（REV-EXP-51），新单须重新登记消费，票据已释放可复用
         long secondFilingId = createFiling(session, "直报住宿（重填）", costCenter);
         long secondEntryId = createEntry(session, secondFilingId, "500", "2026-11-20T10:00:00.000+00:00");
+        selectEvidence(session, secondFilingId, invoiceId);
         mockMvc.perform(put(BASE + "/" + secondFilingId)
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -440,6 +580,14 @@ class ReimbursementFilingControllerTest {
         return invoiceId;
     }
 
+    private void selectEvidence(MockHttpSession session, long filingId, long invoiceId) throws Exception {
+        mockMvc.perform(post(BASE + "/" + filingId + "/evidences/" + invoiceId + "/select")
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.selectedInvoices[?(@.id == " + invoiceId + ")]").exists());
+    }
+
     private String invoiceBody(String invoiceNo, String amount) {
         return "{\"invoiceNo\":\"" + invoiceNo + "\",\"invoiceCode\":\"0443\","
                 + "\"issuedAt\":\"2026-11-20T10:00:00.000+00:00\",\"faceAmount\":" + amount + ","
@@ -449,7 +597,7 @@ class ReimbursementFilingControllerTest {
 
     private String saveBody(String purpose, String costCenter, long entryId, long invoiceId, String amount) {
         return "{\"purpose\":\"" + purpose + "\",\"costCenter\":\"" + costCenter + "\",\"lines\":[{\"entryId\":"
-                + entryId + ",\"invoiceIds\":[" + invoiceId + "],\"reimburseAmount\":" + amount + "}]}";
+                + entryId + ",\"pairedInvoiceIds\":[" + invoiceId + "],\"reimburseAmount\":" + amount + "}]}";
     }
 
     private Account newClaimant(String employeeId, String name, String accountNo, String costCenter) {

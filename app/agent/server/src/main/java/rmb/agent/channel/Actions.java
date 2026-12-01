@@ -100,17 +100,32 @@ public class Actions {
         };
     }
 
-    // 直报填报：草稿与驳回后都可改、可提交、可作废；其余状态没有可办动作
-    public Facts.Actions forFiling(String status) {
+    // 填报：草稿与驳回后都可维护凭证关系和明细、可提交、可作废；其余状态没有可办动作
+    public Facts.Actions forFiling(String status, boolean advance) {
+        String select = advance ? "selectAdvanceFilingEvidence" : "selectFilingEvidence";
+        String pair = advance ? "pairAdvanceFilingEvidence" : "pairFilingEvidence";
+        String unpair = advance ? "unpairAdvanceFilingEvidence" : "unpairFilingEvidence";
+        String remove = advance ? "removeAdvanceFilingEvidence" : "removeFilingEvidence";
+        String save = advance ? "saveAdvanceFiling" : "saveFiling";
+        String submit = advance ? "submitAdvanceFiling" : "submitFiling";
+        String abandon = advance ? "abandonAdvanceFiling" : "abandonFiling";
         return switch (status) {
             case "draft" -> new Facts.Actions(List.of(
-                    new Facts.Action("saveFiling", "保存整单", false),
-                    new Facts.Action("submitFiling", "提交报销", true),
-                    new Facts.Action("abandonFiling", "作废", false)), null);
+                    new Facts.Action(select, "选入本单", false),
+                    new Facts.Action(pair, "配对明细", false),
+                    new Facts.Action(unpair, "解除配对", false),
+                    new Facts.Action(remove, "移出本单", false),
+                    new Facts.Action(save, "保存整单", false),
+                    new Facts.Action(submit, "提交报销", true),
+                    new Facts.Action(abandon, "作废", false)), null);
             case "rejected" -> new Facts.Actions(List.of(
-                    new Facts.Action("saveFiling", "修订后重提", false),
-                    new Facts.Action("submitFiling", "提交报销", true),
-                    new Facts.Action("abandonFiling", "作废", false)), null);
+                    new Facts.Action(select, "选入本单", false),
+                    new Facts.Action(pair, "配对明细", false),
+                    new Facts.Action(unpair, "解除配对", false),
+                    new Facts.Action(remove, "移出本单", false),
+                    new Facts.Action(save, "修订后重提", false),
+                    new Facts.Action(submit, "提交报销", true),
+                    new Facts.Action(abandon, "作废", false)), null);
             case "submitted" -> Facts.Actions.none("已提交，等待审批结果");
             case "effective" -> Facts.Actions.none("已认账，等待资金结算");
             case "settled" -> Facts.Actions.none("已结清");

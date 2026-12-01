@@ -22,6 +22,7 @@ import edu.fudan.mylang.pf.IObjectFactory;
 import jakarta.servlet.http.HttpServletRequest;
 import rmb.agent.channel.Actions;
 import rmb.agent.channel.Facts;
+import rmb.agent.channel.ConfirmInChat;
 import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
 import rmb.app.auth.Permissions;
@@ -178,9 +179,20 @@ public class AdvanceApplicationController {
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional
     public Facts.ApplicationDetail submit(@PathVariable long id, HttpServletRequest request) {
-        guard.requireConfirmation(request);
         Employee employee = subjects.requireEmployee();
+        // 先装载并核对归属，再生成待确认摘要：非本人申请仍按「不存在」拒绝，不泄露存在性
+        Facts.Application snapshot = facts.of(subjects.ownApplication(id));
+        guard.requireConfirmation(request, "submitApplication", "application", id, "提交备用金申请", List.of(
+                new ConfirmInChat.Item("申请", "#" + id),
+                new ConfirmInChat.Item("事由", textOf(snapshot.purpose())),
+                new ConfirmInChat.Item("申请金额", snapshot.amount() + " " + snapshot.currency()),
+                new ConfirmInChat.Item("费用归属", textOf(snapshot.costCenterName())),
+                new ConfirmInChat.Item("提交后", "进入审批，等待审批人处理；提交后不可修改")));
         return detailOf(commands.submit(employee, id));
+    }
+
+    private String textOf(String value) {
+        return value == null || value.isBlank() ? "（未填）" : value;
     }
 
     // 驳回后修订：复制业务内容建立新方案，旧方案与旧流程保留（V3）

@@ -16,6 +16,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import jakarta.servlet.http.HttpServletRequest;
+import rmb.agent.channel.ConfirmInChat;
 import rmb.agent.channel.Facts;
 import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
@@ -96,8 +97,22 @@ public class StatementController {
     @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.IMPORT_STATEMENTS)
     @Transactional
     public Facts.StatementBatch importRows(@RequestBody ImportRequest req, HttpServletRequest request) {
-        guard.requireConfirmation(request);
         Employee employee = subjects.requireEmployee();
+        int rows = req == null || req.rows() == null ? 0 : req.rows().size();
+        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+        if (req != null && req.rows() != null) {
+            for (RowRequest row : req.rows()) {
+                if (row != null && row.amount() != null) {
+                    total = total.add(row.amount());
+                }
+            }
+        }
+        guard.requireConfirmation(request, "importStatements", "statementBatch", 0L, "导入银行流水",
+                java.util.List.of(
+                        new ConfirmInChat.Item("抬头账号", req == null || req.accountNo() == null ? "（未填）" : req.accountNo()),
+                        new ConfirmInChat.Item("来源文件", req == null || req.fileName() == null ? "（未填）" : req.fileName()),
+                        new ConfirmInChat.Item("流水", rows + " 笔，合计 " + total.toPlainString() + " CNY"),
+                        new ConfirmInChat.Item("导入后", "整批入库或整批拒绝；重复流水会被挡下")));
         BankStatementBatch batch = commands.importRows(req.fileName(), req.accountNo(),
                 employee.getEmployeeId(), inputsOf(req.rows()));
         return batchFact(batch);

@@ -25,6 +25,10 @@ package rmb.domain.authorder {
         dutyCode : DutyCode
         outcome : String
         submittedAt : Date
+        // 审批结论与意见：结论落在 outcome，意见与时间落在本实例上，
+        // 供申请人与审批人回看（UC-01-01 §2「流程实例保留待办、处理结果、审批人、意见与活动记录」）。
+        decisionComment : String
+        decidedAt : Date
 
         inject dutyCatalog : IProcessDutyCatalog
 
@@ -68,6 +72,8 @@ package rmb.domain.authorder {
 
             branch approve(comment : String) '批准' {
                 this.outcome := 'APPROVED'
+                this.decisionComment := comment
+                this.decidedAt := new Date()
                 this.form.approveAndActivate(new Date())
                 forward end
             } log-message {
@@ -76,6 +82,8 @@ package rmb.domain.authorder {
 
             branch reject(comment : String) '驳回' {
                 this.outcome := 'REJECTED'
+                this.decisionComment := comment
+                this.decidedAt := new Date()
                 this.form.rejectAndReleaseBudget(new Date())
                 forward end
             } log-message {

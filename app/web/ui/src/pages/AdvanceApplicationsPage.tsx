@@ -229,7 +229,11 @@ export default function AdvanceApplicationsPage() {
                   {record.approvalOutcome
                     ? (OUTCOME_LABELS[record.approvalOutcome] ?? record.approvalOutcome)
                     : '尚无审批流程'}
+                  {record.approvalDecidedAt ? `（${formatDate(record.approvalDecidedAt)}）` : ''}
                 </Typography.Text>
+                {record.approvalComment ? (
+                  <Typography.Text>审批意见：{record.approvalComment}</Typography.Text>
+                ) : null}
               </Space>
             ),
           }}

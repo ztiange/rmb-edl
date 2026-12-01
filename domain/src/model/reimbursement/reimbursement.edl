@@ -1,21 +1,29 @@
 package rmb.domain.reimbursement {
 
     // 报销（module-02，UC-02-01/02）：消费在报销单草稿内登记即归属该单（REV-EXP-51），报销单引用一份费用申请，
-    // 草稿内明细绑定即占用票据，认账冲减往来、预算消耗、差额多退少补，止于两层结清。
+    // 凭证先选入报销单并由本单占用，再与明细配对；认账冲减往来、预算消耗、差额多退少补，止于两层结清。
     // 余额权威在往来账户（expenseaccount），单据不存余额；跨聚合编排见 reimbursement.integration。
     import java.math.BigDecimal
     import java.util.Date
+    import java.util.Set
     import rmb.domain.Money
     import rmb.domain.authorder.port.EmployeeProfilePort
     import rmb.domain.authorder.port.EmployeeReceivingAccount
     import rmb.domain.common.ApplicantRef
-    import rmb.domain.evidence.Invoice
     import rmb.domain.expenseaccount.ExpenseApplicationRef
     import rmb.domain.expenseaccount.CurrentAccountTransaction
     import rmb.domain.organization.Employee
     import rmb.domain.organization.ICostCenterCatalog
     import rmb.domain.reimbursement.port.ClaimOccupationPort
     import static com.uniquesoft.uidl.validation.Validates.*
+
+    // 报销跨边界只读取凭证身份及后续匹配所需参考：金额、币种、开票日期。
+    // id/source 由 ref 机制维护；归属、准入、购买方等事实按身份回查来源（REV-EXP-52）。
+    ref-contract ConsumptionEvidenceRef {
+        faceAmount : BigDecimal
+        faceCurrency : String
+        issuedAt : Date
+    }
 
     // 消费明细（UC-02-01）：员工对消费事实的主张，不是资金事实，不产生账户交易。
     // 登记即在报销单内发生：自登记起归属唯一一张报销单（REV-EXP-51）；单可写时可改、可作废。
@@ -99,7 +107,7 @@ package rmb.domain.reimbursement {
 
     // 报销单（UC-02-02、UC-02-03）：备用金报销引用已放款申请；直报由同一份填报草稿整单填写，
     // 提交时成立直报费用申请并绑定，草稿阶段不产生申请与往来账户。
-    // 消费登记即归属本单；草稿内明细绑定即占用票据；提交门禁通过后冻结材料；驳回回草稿并保留明细。
+    // 消费登记即归属本单；凭证选入即占用，行级配对可解除；提交门禁通过后冻结材料；驳回回草稿并保留材料。
     entity ReimbursementOrder {
 
         readonly required applicant : ApplicantRef
@@ -121,6 +129,7 @@ package rmb.domain.reimbursement {
 
         part entries : ExpenseEntry[*] opposite reimbursementOrder
         part lines : ReimbursementLine[*] opposite reimbursementOrder
+        selectedEvidences : Set<ConsumptionEvidenceRef>
 
         submittedAt : Date
         approvedBy : String
@@ -174,50 +183,85 @@ package rmb.domain.reimbursement {
             Assert(!this.directFiling, '只有备用金报销可执行此操作')
         }
 
-        // 步骤 2 / UC-02-03 步骤 3：默认沿用消费金额装配明细；草稿允许暂缺票据，每行有票由提交门禁把关。
-        op addLine(operator : Employee, entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
-            addLine(operator, entry, invoices, copyOf(entry.amount))
+        // 步骤 2 / UC-02-03 步骤 3：默认沿用消费金额装配明细；草稿允许暂缺凭证配对，提交时由门禁把关。
+        op addLine(operator : Employee, entry : ExpenseEntry) : ReimbursementLine {
+            addLine(operator, entry, copyOf(entry.amount))
         }
 
-        // 也可显式录入不超过消费金额的报销金额；草稿内绑定即占用票据。
-        op addLine(operator : Employee, entry : ExpenseEntry, invoices : java.util.List<Invoice>,
-                reimburseAmount : Money) : ReimbursementLine {
+        // 也可显式录入不超过消费金额的报销金额；建立明细不自动选入或配对凭证。
+        op addLine(operator : Employee, entry : ExpenseEntry, reimburseAmount : Money) : ReimbursementLine {
             assertDraftOperator(operator)
             Assert(entry !== null, '消费明细不能为空')
             Assert(entry.isRegistered, '消费明细须有效')
             Assert(entry.reimbursementOrder !== null && entry.reimbursementOrder.getId() == this.getId(),
                 '消费明细须与本单同属一张报销单')
-            Assert(invoices !== null, '票据集合不能为空')
             Assert(reimburseAmount !== null && reimburseAmount.amount.signum() > 0, '报销金额必须大于零')
             Assert(reimburseAmount.amount.compareTo(entry.amount.amount) <= 0, '报销金额不得超过消费金额')
             Assert(reimburseAmount.currency == this.currency, '报销币种与报销单不一致')
             for (existing : this.lines) {
                 Assert(existing.expenseEntry.getId() != entry.getId(), '同一消费明细单内重复使用')
             }
-            val seenInvoices = new java.util.ArrayList<Long>()
-            for (inv : invoices) {
-                Assert(inv !== null && inv.isAdmitted, '绑定票据须已准入凭证池')
-                Assert(inv.owner.getId() == this.applicant.getId() && inv.owner.getSource() == this.applicant.getSource(),
-                    '票据须本人归属，不可绑定他人票据')
-                Assert(!seenInvoices.contains(inv.getId()), '同一票据单内重复绑定')
-                seenInvoices.add(inv.getId())
-                Assert(!claimPort.isInvoiceOccupied(inv.getId()), '票据已被其他报销单绑定')
-            }
-            val line := this.createAndAddtoLines(entry, copyOf(reimburseAmount))
-            for (inv : invoices) {
-                line.createAndAddtoClaimedInvoices(inv)
-            }
-            line
+            this.createAndAddtoLines(entry, copyOf(reimburseAmount))
         }
 
-        // V1：草稿删行只解除票据绑定，消费明细仍属本单（可再次成行或另行作废）。
+        // 2.b/V14：把来源绑定构造出的权威快照选入本单；选入后立即独占，可与明细暂时无关。
+        op selectEvidence(operator : Employee, evidence : ConsumptionEvidenceRef) : void {
+            assertDraftOperator(operator)
+            assertEvidenceSnapshot(evidence)
+            Assert(claimPort.isEvidenceAdmittedAndOwned(evidence.getId(), evidence.getSource(),
+                this.applicant.getId(), this.applicant.getSource()),
+                '消费凭证须已准入且归属本人')
+            Assert(!claimPort.isEvidenceOccupiedByOther(evidence.getId(), evidence.getSource(), this.getId()),
+                '消费凭证已被其他未作废报销单选入')
+            if (!this.selectedEvidences.contains(evidence)) {
+                this.addtoSelectedEvidences(evidence)
+            }
+        }
+
+        // 2.c：只能配对本单已选凭证；凭证可暂时未配对，也可从一行解除后改配另一行。
+        op pairEvidence(operator : Employee, line : ReimbursementLine,
+                evidence : ConsumptionEvidenceRef) : void {
+            assertDraftOperator(operator)
+            Assert(line !== null && this.lines.contains(line), '报销明细不属于本报销单')
+            val selected := selectedEvidence(evidence)
+            for (other : this.lines) {
+                if (other.getId() != line.getId()) {
+                    Assert(!other.pairedEvidences.contains(selected), '同一消费凭证不得跨报销明细配对')
+                }
+            }
+            if (!line.pairedEvidences.contains(selected)) {
+                line.addtoPairedEvidences(selected)
+            }
+        }
+
+        // 解除配对只改变行级关系，凭证仍由本单占用。
+        op unpairEvidence(operator : Employee, line : ReimbursementLine,
+                evidence : ConsumptionEvidenceRef) : void {
+            assertDraftOperator(operator)
+            Assert(line !== null && this.lines.contains(line), '报销明细不属于本报销单')
+            val selected := selectedEvidence(evidence)
+            line.removeFromPairedEvidences(selected)
+        }
+
+        // 移出凭证先解除全部行级配对，再释放本单单级占用；失败由事务整体回滚。
+        op removeEvidence(operator : Employee, evidence : ConsumptionEvidenceRef) : void {
+            assertDraftOperator(operator)
+            val selected := selectedEvidence(evidence)
+            for (line : this.lines) {
+                line.removeFromPairedEvidences(selected)
+            }
+            this.removeFromSelectedEvidences(selected)
+        }
+
+        // V1：草稿删行只解除该行凭证配对，已选凭证仍属本单；消费明细仍属本单。
         op removeLine(operator : Employee, line : ReimbursementLine) : void {
             assertDraftOperator(operator)
             Assert(line !== null && this.lines.contains(line), '报销明细不属于本报销单')
+            line.removeAllPairedEvidences()
             this.removeFromLines(line)
         }
 
-        // V2：作废本单消费明细；其报销明细随同移除、票据绑定解除（REV-EXP-51）。
+        // V2：作废本单消费明细；其报销明细随同移除、凭证配对解除，凭证仍留本单（REV-EXP-51、REV-EXP-52）。
         // 消费归属本单不可移出，因此「删行」与「作废消费」在这里是同一动作的两个视角：
         // 只想换一种配票方式时按 removeLine 删行，消费仍留在本单可再次成行。
         op voidEntry(operator : Employee, entry : ExpenseEntry, voidedAt : Date, reason : String) : void {
@@ -226,6 +270,7 @@ package rmb.domain.reimbursement {
                 '消费明细不属于本报销单')
             for (line : new java.util.ArrayList<ReimbursementLine>(this.lines)) {
                 if (line.expenseEntry.getId() == entry.getId()) {
+                    line.removeAllPairedEvidences()
                     this.removeFromLines(line)
                 }
             }
@@ -233,14 +278,16 @@ package rmb.domain.reimbursement {
         }
 
         // V2：作废草稿留痕，流程终止，另起新报销单。
-        // V2：作废草稿。本单消费一并作废、报销明细终止、票据绑定解除（REV-EXP-51）：
-        // 消费归属本单不可移出，作废是它的终态；票据回到凭证池可被其他单据选用。
+        // V2：作废草稿。解除全部配对、移出全部已选凭证并释放占用，同时本单消费一并作废：
+        // 消费归属本单不可移出，作废是它的终态；凭证回到凭证池可被其他单据选入。
         op abandonBy(operator : Employee, reason : String) : void {
             assertDraftOperator(operator)
             val abandonedAt := new Date()
             for (line : new java.util.ArrayList<ReimbursementLine>(this.lines)) {
+                line.removeAllPairedEvidences()
                 this.removeFromLines(line)
             }
+            this.removeAllSelectedEvidences()
             for (entry : new java.util.ArrayList<ExpenseEntry>(this.entries)) {
                 if (entry.isRegistered) {
                     entry.voidBy(operator, abandonedAt, reason)
@@ -255,6 +302,23 @@ package rmb.domain.reimbursement {
             result.amount := amount.amount
             result.currency := amount.currency
             result
+        }
+
+        // 引用快照只接受完整的匹配参考；身份由选入来源绑定提供。
+        private op assertEvidenceSnapshot(evidence : ConsumptionEvidenceRef) : void {
+            Assert(evidence !== null, '消费凭证引用不能为空')
+            Assert(evidence.faceAmount !== null && evidence.faceAmount.signum() > 0, '消费凭证票面金额必须为正')
+            Assert(evidence.faceCurrency !== null && evidence.faceCurrency.trim.length > 0,
+                '消费凭证票面币种不能为空')
+            Assert(evidence.issuedAt !== null, '消费凭证开票日期不能为空')
+        }
+
+        // 行级配对必须复制本单已选集合中的权威值，不能信任调用方另造的快照。
+        private op selectedEvidence(evidence : ConsumptionEvidenceRef) : ConsumptionEvidenceRef {
+            assertEvidenceSnapshot(evidence)
+            val selected := this.selectedEvidences.findFirst[it == evidence]
+            Assert(selected !== null, '消费凭证须先选入本报销单')
+            selected
         }
 
         // 直报提交时绑定本单成立的费用申请；已绑定后只允许刷新同一申请的引用快照。
@@ -281,7 +345,8 @@ package rmb.domain.reimbursement {
             }
 
             val seenEntries = new java.util.ArrayList<Long>()
-            val seenInvoices = new java.util.ArrayList<Long>()
+            val seenEvidences = new java.util.ArrayList<String>()
+            var pairedEvidenceCount = 0
 
             for (line : this.lines) {
                 // 逐行报销金额须为正且不超过消费金额；费用标准为硬限额，限额来源待决。
@@ -295,28 +360,33 @@ package rmb.domain.reimbursement {
                 // 单内消费不重复
                 Assert(!seenEntries.contains(line.expenseEntry.getId()), '同一消费明细单内重复使用')
                 seenEntries.add(line.expenseEntry.getId())
-                // 每行有票
-                Assert(!line.claimedInvoices.isEmpty, '每行消费须附票据')
+                // 每行至少配对一张本单已选凭证
+                Assert(!line.pairedEvidences.isEmpty, '每行消费须至少配对一张消费凭证')
 
                 var BigDecimal faceTotal = BigDecimal.ZERO
-                for (ci : line.claimedInvoices) {
-                    // 同上下文直接引用票据，门禁直读活事实（准入/归属/票面/抬头），无需 ref-resolve。
-                    val invoice := ci.invoice
-                    Assert(invoice.isAdmitted, '绑定票据须已准入凭证池')
-                    // 票据限本人归属（UC2-T10）
-                    Assert(invoice.owner.getId() == this.applicant.getId() && invoice.owner.getSource() == this.applicant.getSource(), '票据须本人归属，不可绑定他人票据')
-                    Assert(invoice.faceCurrency == this.currency, '票据币种与报销单不一致')
-                    Assert(invoice.buyerName == companyName && invoice.buyerTaxpayerNo == companyTaxpayerNo, '购买方名称或纳税人识别号与公司登记资料不一致')
-                    // 单内票据不重复
-                    Assert(!seenInvoices.contains(invoice.getId()), '同一票据单内重复绑定')
-                    seenInvoices.add(invoice.getId())
-                    // 票据未被他单占用
-                    Assert(!claimPort.isInvoiceOccupiedByOther(invoice.getId(), this.getId()), '票据已被其他报销单绑定')
-                    faceTotal = faceTotal.add(invoice.faceAmount)
+                for (evidence : line.pairedEvidences) {
+                    Assert(this.selectedEvidences.contains(evidence), '配对凭证须先选入本报销单')
+                    Assert(evidence.faceCurrency == this.currency, '消费凭证票面币种与报销单不一致')
+                    Assert(claimPort.isEvidenceAdmittedAndOwned(evidence.getId(), evidence.getSource(),
+                        this.applicant.getId(), this.applicant.getSource()),
+                        '消费凭证须仍已准入且归属本人')
+                    Assert(claimPort.matchesCompanyBuyer(evidence.getId(), evidence.getSource(),
+                        companyName, companyTaxpayerNo),
+                        '购买方名称或纳税人识别号与公司登记资料不一致')
+                    Assert(!claimPort.isEvidenceOccupiedByOther(evidence.getId(), evidence.getSource(), this.getId()),
+                        '消费凭证已被其他未作废报销单选入')
+                    val evidenceKey := evidence.getSource() + ':' + evidence.getId()
+                    Assert(!seenEvidences.contains(evidenceKey), '同一消费凭证跨报销明细重复配对')
+                    seenEvidences.add(evidenceKey)
+                    pairedEvidenceCount := pairedEvidenceCount + 1
+                    faceTotal = faceTotal.add(evidence.faceAmount)
                 }
                 // 票面勾稽：票面合计 ≥ 报销金额（UC2-T3）
-                Assert(faceTotal.compareTo(line.reimburseAmount.amount) >= 0, '票面金额合计须不小于报销金额')
+                Assert(faceTotal.compareTo(line.reimburseAmount.amount) >= 0, '配对凭证票面金额合计须不小于报销金额')
             }
+            // 提交不允许存在未配对已选凭证；逐行互斥与子集校验后，数量相等即精确覆盖本单集合。
+            Assert(pairedEvidenceCount == this.selectedEvidences.size,
+                '报销单存在未配对或未有效覆盖的已选消费凭证')
         }
 
         domain-behavior Lifecycle {
@@ -403,20 +473,13 @@ package rmb.domain.reimbursement {
         }
     }
 
-    // 报销明细行：引用一条消费明细＋绑定票据（一条多票）＋报销金额（≤ 消费金额）。
+    // 报销明细行：引用一条消费明细＋配对本单已选凭证（一行多票）＋报销金额（≤ 消费金额）。
     entity ReimbursementLine {
         belongs to reimbursementOrder : ReimbursementOrder
         required expenseEntry : ExpenseEntry
         required reimburseAmount : Money
 
-        part claimedInvoices : LineInvoice[*] opposite line
-    }
-
-    // 票据绑定关联：reimbursement↔evidence 同上下文，直接引用票据实体（不立契约）；
-    // 一明细多票经中间实体承载（组合集合），门禁直读票据活事实。
-    entity LineInvoice {
-        belongs to line : ReimbursementLine
-        readonly required invoice : Invoice
+        pairedEvidences : Set<ConsumptionEvidenceRef>
     }
 
     entity-dao ExpenseEntryDAO for ExpenseEntry {
@@ -463,6 +526,30 @@ package rmb.domain.reimbursement {
 
         op findById(orderId : Long) : ReimbursementOrder {
             #[from ReimbursementOrder as o where o.id = {orderId}].uniqueResult
+        }
+
+        // 契约集合元素的 source 是生成身份列，不在 EDL Property 图；按 (source,id) 查宿主使用运行时 HQL。
+        // 排除已作废业务状态，不依赖运行时通用 active 标记。
+        op isEvidenceOccupied(evidenceId : Long, source : String) : Boolean {
+            getObjectFactory().createGenericQuery(ReimbursementOrder,
+                "select o from rmb.domain.reimbursement.impl.ReimbursementOrderImpl as o "
+                + "join o.selectedEvidences as ev "
+                + "where ev.id = :id and ev.source = :source and o.abandonedAt is null")
+                .setParameter('id', evidenceId)
+                .setParameter('source', source)
+                .list.size > 0
+        }
+
+        op isEvidenceOccupiedByOther(evidenceId : Long, source : String, excludeOrderId : Long) : Boolean {
+            getObjectFactory().createGenericQuery(ReimbursementOrder,
+                "select o from rmb.domain.reimbursement.impl.ReimbursementOrderImpl as o "
+                + "join o.selectedEvidences as ev "
+                + "where ev.id = :id and ev.source = :source "
+                + "and o.id <> :excludeOrderId and o.abandonedAt is null")
+                .setParameter('id', evidenceId)
+                .setParameter('source', source)
+                .setParameter('excludeOrderId', excludeOrderId)
+                .list.size > 0
         }
 
         // 步骤 1：员工创建报销单，引用一份费用申请；币种与费用归属沿申请定格。
@@ -517,7 +604,7 @@ package rmb.domain.reimbursement {
         condition self.directFiling = :directFiling
     }
 
-    // 当前有效占用：除已作废报销单外，明细行内票据从草稿绑定起持续排他占用。
+    // 明细 DAO 只负责消费成行查询；凭证占用反查归报销单 DAO，并以单级已选集合为权威。
     entity-dao ReimbursementLineDAO for ReimbursementLine {
 
         // 消费明细是否已被某条报销明细引用（单内至多一行，由 0..1 多重性表达）。
@@ -525,20 +612,6 @@ package rmb.domain.reimbursement {
             #[from ReimbursementLine as l where l.expenseEntry.id = {entryId}].list.size > 0
         }
 
-        // 票据是否被任一生效报销单占用。
-        // 同上下文直接引用，票据来源唯一，按 id 派生即可。
-        op isInvoiceOccupied(invoiceId : Long) : Boolean {
-            #[from LineInvoice as ci where ci.invoice.id = {invoiceId}].list.filter[
-                ci | !ci.line.reimbursementOrder.isAbandoned
-            ].size > 0
-        }
-
-        // 票据是否被他单占用（报销提交门禁，排除本单）。
-        op isInvoiceOccupiedByOther(invoiceId : Long, excludeOrderId : Long) : Boolean {
-            #[from LineInvoice as ci where ci.invoice.id = {invoiceId}].list.filter[
-                ci | ci.line.reimbursementOrder.getId() != excludeOrderId && !ci.line.reimbursementOrder.isAbandoned
-            ].size > 0
-        }
     }
 
     // 图 05 的报销认账交易：由报销模块拥有，关联报销单；认账不要求银行流水，故无匹配标识。

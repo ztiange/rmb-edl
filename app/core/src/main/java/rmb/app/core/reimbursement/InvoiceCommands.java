@@ -34,6 +34,9 @@ public class InvoiceCommands {
     @Autowired
     private InvoiceReceiptService receiptService;
 
+    @Autowired
+    private FilingLocks locks;
+
     public Invoice receive(Employee employee, InvoiceInput input) {
         requireMaterial(input);
         return receiptService.receiveAndCheck(employee, trim(input.invoiceNo()), trim(input.invoiceCode()),
@@ -44,6 +47,7 @@ public class InvoiceCommands {
     // 纠正后重验：只对被拒票据有意义，已准入的票面定格由领域拒绝
     public Invoice recheck(Employee employee, long id, InvoiceInput input) {
         Invoice invoice = requireOwn(id, employee);
+        locks.lock(invoice);
         requireMaterial(input);
         receiptService.recheck(employee, invoice, trim(input.invoiceNo()), trim(input.invoiceCode()),
                 input.issuedAt(), input.faceAmount(), currency(input.faceCurrency()),

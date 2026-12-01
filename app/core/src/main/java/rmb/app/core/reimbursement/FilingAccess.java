@@ -31,6 +31,15 @@ public class FilingAccess {
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
 
+    // 消费登记只要求单据本人，直报与备用金填报均可承载本单消费。
+    public ReimbursementOrder requireOwn(long id, Employee employee) {
+        ReimbursementOrder order = orderDAO.findById(id);
+        if (order == null || !ownedBy(order, employee)) {
+            throw ApiRejection.notFound("FILING_NOT_FOUND", "报销单不存在");
+        }
+        return order;
+    }
+
     // 直报填报：directFiling = true
     public ReimbursementOrder requireOwnDirect(long id, Employee employee) {
         ReimbursementOrder order = orderDAO.findById(id);

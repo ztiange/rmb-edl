@@ -1,6 +1,6 @@
 @startuml
 !include style.puml
-title 04 · 消费与报销 — 单内消费、报销明细与认账
+title 04 · 消费与报销 — 单内消费、凭证选入、行级配对与认账
 
 package "消费与报销" {
   class "报销单" as Report {
@@ -29,7 +29,11 @@ package "消费与报销" {
   class "报销明细" as Line {
     报销金额 : 金额
   }
-  class "消费凭证" as Evidence <<引用>>
+  class "消费凭证引用" as EvidenceRef <<ref-contract>> {
+    票面金额 : 金额
+    票面币种 : CNY
+    开票日期 : 日期
+  }
   class "费用申请单" as Application <<引用>>
   class "认账事实" as Recognition {
     认账时间
@@ -47,8 +51,9 @@ package "消费与报销" {
 Report "0..*" --> "0..1" Application : 事由与归属依据\n{备用金创建即引用 / 直报整单提交时同成败成立；被引用数 备用金 0..* / 直报 0..1}
 Report "1" *-- "0..*" Expense : 单内消费\n{登记即归属本单；提交生效时 1..*}
 Report "1" *-- "0..*" Line : 报销明细\n{草稿可空；提交生效时 1..*}
+Report "1" *-- "0..*" EvidenceRef : 本单已选凭证\n{选入即由本单独占；草稿允许未配对；提交时须全部配对}
 Line "0..1" --> "1" Expense : 引用\n{消费须与本行同属一张报销单}
-Line "1" --> "1..*" Evidence : 逐行绑定\n{票据已准入且归属本人；一张票据至多绑定一行；跨单互斥}
+Line "0..*" --> "0..*" EvidenceRef : 行级配对\n{配对项须属于本单；一张凭证至多配一行；提交时每行至少一张}
 Report "1" -- "0..1" Recognition : 批准后成立
 Report "1" -- "0..*" Approval : 每轮提交一个\n{驳回重提新增实例，历次结论各自留痕}
 @enduml

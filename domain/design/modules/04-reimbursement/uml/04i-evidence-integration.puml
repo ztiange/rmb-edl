@@ -1,0 +1,30 @@
+@startuml
+!include style.puml
+title 04i · 报销凭证集成 — 消费凭证引用与来源绑定
+left to right direction
+
+package "消费与报销" as Reimbursement {
+  class "报销单" as ReimbursementOrder
+
+  class "消费凭证引用" as ConsumptionEvidenceRef <<ref-contract>> {
+    票面金额 : 金额
+    票面币种 : CNY
+    开票日期 : 日期
+  }
+
+}
+
+package "消费凭证" as Evidence {
+  class "消费凭证" as EvidenceEntity
+  class "消费凭证→引用绑定" as ConsumptionEvidenceFromEvidence <<ref-binding>> {
+    票面金额 ← 票面金额
+    票面币种 ← 票面币种
+    开票日期 ← 开票日期
+  }
+}
+
+ReimbursementOrder --> ConsumptionEvidenceRef : 已选凭证集合
+ConsumptionEvidenceFromEvidence --> EvidenceEntity : 来源
+ConsumptionEvidenceFromEvidence ..> ConsumptionEvidenceRef : 以身份与匹配参考快照适配
+
+@enduml
