@@ -134,7 +134,7 @@ public class EmployeeAdminController {
         // 此处补发一次性临时密码交付给建档人，并按账号是否已代表该员工回报绑定结果
         Account account = accountDAO.findByAccountId(employeeId);
         String temporaryPassword = account.issueTemporaryPassword();
-        boolean workflowIdentityBound = account.getUser() != null;
+        boolean workflowIdentityBound = account.getEmployee() != null;
         return new CreatedEmployeeDto(toDto(employee), temporaryPassword, workflowIdentityBound);
     }
 
@@ -172,7 +172,7 @@ public class EmployeeAdminController {
             }
         }
         Account autoProvisioned = accountDAO.findByAccountId(employeeId);
-        if (autoProvisioned != null && autoProvisioned.getUser() == null && terminateIfActive(autoProvisioned)) {
+        if (autoProvisioned != null && autoProvisioned.getEmployee() == null && terminateIfActive(autoProvisioned)) {
             terminated++;
         }
         return terminated;

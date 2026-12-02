@@ -94,7 +94,7 @@ public class AccountAdminController {
     }
 
     // 流程 E：绑定员工流程身份（手工开通与存量账号；建档自动开通的账号已随建档绑定，REV-ORG-07）。
-    // 只影响流程参与能力，不改账号状态与授权判定（REV-AC-07）
+    // 只影响流程参与能力，不改账号状态与授权判定（REV-AC-11）
     @PostMapping("/{accountId}/bind-employee")
     @RequiresPermission(resource = Permissions.ACCESSCTL, action = Permissions.BIND_IDENTITY)
     @Transactional
@@ -115,7 +115,7 @@ public class AccountAdminController {
         if (Boolean.TRUE.equals(employee.isResigned())) {
             throw ApiRejection.badRequest("EMPLOYEE_RESIGNED", "离职员工的流程身份不可再绑定");
         }
-        account.bindEmployeeUser(employee);
+        account.bindEmployee(employee);
         return Map.of("ok", true, "employeeId", employeeId);
     }
 
@@ -177,7 +177,7 @@ public class AccountAdminController {
     }
 
     private AccountDto toDto(Account account) {
-        String employeeId = account.getUser() == null ? null : account.getUser().getEmployee().getEmployeeId();
+        String employeeId = account.getEmployee() == null ? null : account.getEmployee().getEmployeeId();
         return new AccountDto(account.getAccountId(), account.getStatus().name(), employeeId);
     }
 }

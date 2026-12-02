@@ -19,12 +19,10 @@ import org.springframework.web.bind.annotation.RestController;
 
 import com.uniquesoft.gwt.shared.validation.ValidationException;
 
-import edu.fudan.langlab.domain.security.User;
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
-import rmb.app.common.ApiRejection;
 import rmb.app.core.authorder.AdvanceApplicationCommands;
 import rmb.app.support.AdvanceApplicationStatus;
 import rmb.domain.authorder.AdvanceApplicationForm;
@@ -40,7 +38,6 @@ import rmb.domain.authorder.port.QuotaLimits;
 import rmb.domain.authorder.port.QuotaPolicyPort;
 import rmb.domain.organization.CostCenter;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
 import rmb.domain.organization.ICostCenterCatalog;
 
 // 备用金申请（步骤 5，UC-01-01 步骤 1–3、V1、V2、V3、V5、V7、V10）：
@@ -199,14 +196,9 @@ public class AdvanceApplicationController {
         return toDto(commands.abandon(employee, id, req.reason()));
     }
 
-    // 会话流程身份桥：未绑定 EmployeeUser 的账号可登录但不能申请（REV-AC-07）
+    // 会话流程身份桥：未绑定员工的账号可登录但不能申请（REV-AC-11）
     private Employee currentEmployee() {
-        User user = systemUserService.getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
-                    "当前账号未绑定员工流程身份，不能申请备用金");
-        }
-        return employeeUser.getEmployee();
+        return systemUserService.requireEmployee("当前账号未绑定员工流程身份，不能申请备用金");
     }
 
     // 额度规则缺失时不阻断表单前置信息（提交门禁由备用金形式校验并给出领域文案）

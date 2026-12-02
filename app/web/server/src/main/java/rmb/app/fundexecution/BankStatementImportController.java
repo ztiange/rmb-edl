@@ -21,7 +21,6 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
-import edu.fudan.langlab.domain.security.User;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
@@ -36,7 +35,6 @@ import rmb.domain.fundexecution.BankStatementRow;
 import rmb.domain.fundexecution.BankStatementRowKind;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
 
 // 银行流水批量导入（步骤 6，UC-13-01 步骤 1–4、V1、V3、V4、V5）：
 // 出纳上传单 sheet Excel → 逐行预览分类（可入库 / 重复 / 异常）→ 确认导入整批入库或整批拒绝 → 批次可查。
@@ -186,14 +184,9 @@ public class BankStatementImportController {
         return name == null || name.trim().isEmpty() ? "未命名流水文件" : name.trim();
     }
 
-    // 会话流程身份桥：未绑定 EmployeeUser 的账号可登录但不能导入（REV-AC-07）
+    // 会话流程身份桥：未绑定员工的账号可登录但不能导入（REV-AC-11）
     private Employee currentEmployee() {
-        User user = systemUserService.getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
-                    "当前账号未绑定员工流程身份，不能导入银行流水");
-        }
-        return employeeUser.getEmployee();
+        return systemUserService.requireEmployee("当前账号未绑定员工流程身份，不能导入银行流水");
     }
 
     private PreviewRowDto toDto(BankStatementPreviewRow preview) {

@@ -4,13 +4,12 @@ package rmb.domain.authorder {
     import java.util.Date
     import edu.fudan.langlab.domain.task.TSKTask
     import edu.fudan.langlab.domain.task.TSKTaskStatus
-    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.task.TSKParticipantOwner
     import edu.fudan.langlab.domain.workflow.ProcessManager
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.organization.EmployeeUser
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceDAO
     import rmb.domain.evidence.InvoiceAdmissionService
@@ -514,7 +513,7 @@ package rmb.domain.authorder {
             val draftTasks := filingTaskOps.draftTasksOf(rebOrder)
             assertEquals(1, draftTasks.size)
             assertEquals(TSKTaskStatus.processing, draftTasks.head.getTask().status)
-            assertEquals(employee.employeeId, taskOwnerUserId(draftTasks.head.getTask()))
+            assertEquals(employee.getId(), taskOwnerId(draftTasks.head.getTask()))
             assertEquals(0, rebApprovalService.pendingApprovals.size)
             assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0202T'])
 
@@ -526,7 +525,7 @@ package rmb.domain.authorder {
             assertNotNull(approval)
             assertTrue(rebApprovalService.pendingApprovals.exists[it == approval])
             assertEquals(approver, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
-            assertEquals(approver.employeeId, ownerUserId(approval))
+            assertEquals(approver.getId(), ownerId(approval))
             // 审批未完成时尚未认账，出纳侧不出现待办
             assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0202T'])
 
@@ -544,7 +543,7 @@ package rmb.domain.authorder {
             val pendingTasks := arrangementTaskOps.pendingTasksOf(supplement)
             assertEquals(1, pendingTasks.size)
             assertEquals(TSKTaskStatus.processing, pendingTasks.head.getTask().status)
-            assertEquals(cashier.employeeId, taskOwnerUserId(pendingTasks.head.getTask()))
+            assertEquals(cashier.getId(), taskOwnerId(pendingTasks.head.getTask()))
 
             // 4. 出纳声明已办理 → 待办理销办，匹配待办出现
             supplement.declare(cashier.name, new Date())
@@ -566,18 +565,18 @@ package rmb.domain.authorder {
             assertEquals(TSKTaskStatus.finished, arrangementTaskOps.matchingTasksOf(supplement).head.getTask().status)
         }
 
-        // 待办归属的登录标识：从流程实例当前令牌取得唯一责任人（TSKUserOwner → 员工平台身份）。
-        // 待办归属的登录标识：任务壳的负责人（TSKUserOwner → 员工平台身份）。
-        private op taskOwnerUserId(task : TSKTask) : String {
-            val owner := task.extension.owners.head as TSKUserOwner
-            val user := owner.user as EmployeeUser
-            user.userid
+        // 待办负责人的工号：从流程实例当前令牌取得唯一责任人。
+        // 待办负责人的工号：任务壳的负责人。
+        private op taskOwnerId(task : TSKTask) : Long {
+            val owner := task.extension.owners.head as TSKParticipantOwner
+            assertEquals('rmb.domain.organization.Employee', owner.participantRef.source)
+            owner.participantRef.getId()
         }
 
-        private op ownerUserId(approval : ReimbursementApproval) : String {
-            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKUserOwner
-            val user := owner.user as EmployeeUser
-            user.userid
+        private op ownerId(approval : ReimbursementApproval) : Long {
+            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKParticipantOwner
+            assertEquals('rmb.domain.organization.Employee', owner.participantRef.source)
+            owner.participantRef.getId()
         }
 
         private op approveOrder(filing : ReimbursementOrder) : void {

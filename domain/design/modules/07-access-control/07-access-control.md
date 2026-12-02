@@ -51,7 +51,7 @@
 - 凭证是账号的值对象分区（密码校验材料），不建独立凭证实体；哈希算法与参数属实现层安全基线，不在需求层固定（密码策略 §2）；
 - 访问权限判定是协作职责而非生命周期实体，依赖账号、角色、授权与动作四类事实；
 - 会话 / 令牌归装配层，本模块不建模（UC-12-03 §7）；
-- 员工档案不建主数据视图：本模块只在两处引用员工事实——监听员工创建完成自动开号、按离职动作终止其登录账号（绑定账号与同工号未绑定账号）（[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)、[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)）；账号可选绑定员工平台身份 EmployeeUser（平台 BaseUser 子类，userid 取工号，每员工至多一个）作为流程身份桥（[REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md)）；员工建档自动开号的同一事务内绑定该员工的流程身份，手工开通与存量账号仍由账号管理显式绑定（[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）。
+- 员工档案不建主数据视图：本模块只在两处引用员工事实——监听员工创建完成自动开号、按离职动作终止其登录账号（绑定账号与同工号未绑定账号）（[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)、[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)）；账号可选绑定员工（`Account.employee`，每员工至多一个代表账号），流程参与者由组织模块的 `WorkflowParticipantFromEmployee` 投影为 `WorkflowParticipantRef`（[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)）；员工建档自动开号的同一事务内完成绑定，手工开通与存量账号仍由账号管理显式绑定（[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）。
 
 ### 2.2 不变式
 
@@ -60,7 +60,7 @@
 1. **判定四条件与待首改门禁**：账号正常 ∧ 角色启用 ∧ 授权启用 ∧（资源码＋动作码）匹配，同时成立才放行；待首改账号只允许改密，任一停用即时拒绝（UC-12-01 §7、[REV-AC-01](../../../doc/decisions/2026-11-15-account-state-integrity.md)）。
 2. **授权与分配幂等**：同一（角色，动作）授权、同一（账号，角色）分配重复操作不产生第二条记录；图 07 多重性不表达成对唯一（UC-12-01 §7）。
 3. **配置即时生效**：权限判定使用最新配置，不保存判定快照；停用角色使其全部授权即时失效，启用后恢复（UC-12-01 §7、V3）。
-4. **流程身份桥成对唯一，建档自动绑定**：同一 EmployeeUser 至多绑定一个账号，账号至多绑定一次；绑定与否不影响开通、登录与授权判定。员工建档自动开通的账号在同事务内完成绑定；该员工已由其他账号代表时跳过绑定，建档与开号照常成立（UC-12-02 流程 E/G、V8/V9/V12，[REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）。
+4. **账号—员工绑定成对唯一，建档自动绑定**：同一员工至多由一个账号代表，账号至多绑定一名员工；绑定与否不影响开通、登录与授权判定。员工建档自动开通的账号在同事务内完成绑定；该员工已由其他账号代表时跳过绑定，建档与开号照常成立（UC-12-02 流程 E/G、V8/V9/V12，[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）。
 5. **自动开通与建档同成败**：员工建档联动开通失败（含工号已被既有账号占用）时，账号与员工档案都不成立，不存在「有档案无账号」或「有账号无档案」的中间态（UC-11-01 V7、UC-12-02 V11，REV-ORG-04）。该约束跨组织与访问控制两个视图，图 07a 表达不了，故列于此。
 6. **离职终止覆盖自动开通账号**：离职除了终止绑定该员工的账号，还要终止标识等于其工号且未绑定其他员工的账号；同工号账号已绑定其他员工时不终止（归属以绑定为准），已终止的幂等跳过，两者重合只计一次（UC-11-02 步骤 2、V2，REV-ORG-06）。该判定同时用到账号标识与绑定关系，图 07a 的单账号视图表达不了，故列于此。
 
@@ -101,7 +101,7 @@
 | 首改 / 自助改密 | 员工本人 | 旧密码、新密码 | 验旧＋强度通过则更新；首改转正常 | UC-12-02 流程 A、V1/V2/V5 |
 | 停用 / 启用账号 | 账号管理员 | 账号 | 即时失效 / 恢复停用前状态；终止账号拒绝启用 | UC-12-02 流程 C、V4、V10 |
 | 终止账号 | 系统（员工离职联动） | 员工、其登录账号 | 绑定账号与同工号未绑定账号进入终态（已绑定其他员工的同工号账号不在此列），登录与权限判定即时拒绝，不可启用 | [UC-11-02 主流程](../../../spec/modules/module-11-organization/use-cases/UC-11-02-员工离职与账号停用.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)、UC-12-02 流程 F、V6 |
-| 绑定流程身份 | 账号管理员（手工与存量账号） | 账号、员工 | 员工无 EmployeeUser 时按工号建立；已绑定其他账号或账号已绑定则拒绝；建档自动开通的账号已在流程 G 绑定，不走本动作 | [UC-12-02 流程 E](../../../spec/modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)、V8/V9、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md) |
+| 绑定员工 | 账号管理员（手工与存量账号） | 账号、员工 | 建立账号—员工绑定；员工已由其他账号代表或账号已绑定则拒绝；建档自动开通的账号已在流程 G 绑定，不走本动作 | [UC-12-02 流程 E](../../../spec/modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)、V8/V9、[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md) |
 
 **认证与判定**
 
@@ -124,7 +124,7 @@
 
 ### 3.4 依赖外部的接口
 
-授权判定独立于员工主数据：账号与授权配置不依赖员工档案；本模块对组织模块的依赖只有三处——建档联动开通、离职联动终止（绑定账号与同工号未绑定账号）与可选身份桥（REV-ORG-04、REV-ORG-06、REV-ORG-03、REV-AC-07），均不构成授权前提。外部身份接入（IdP / SSO）为后续范围，本期不依赖（UC-12-02 §8）。
+授权判定独立于员工主数据：账号与授权配置不依赖员工档案；本模块对组织模块的依赖只有三处——建档联动开通、离职联动终止（绑定账号与同工号未绑定账号）与可选的账号—员工绑定（REV-ORG-04、REV-ORG-06、REV-ORG-03、REV-AC-11），均不构成授权前提。外部身份接入（IdP / SSO）为后续范围，本期不依赖（UC-12-02 §8）。
 
 ### 3.5 消息接口
 
@@ -149,7 +149,7 @@
 | 认证口径、待首改门禁与停用 / 终止即时失效 | [UC-12-03 §7](../../../spec/modules/module-12-access-control/use-cases/UC-12-03-登录与身份认证.md) |
 | 动作维护边界（删除延期、改名不改码） | [REV-AC-05](../../../doc/decisions/2026-11-15-delete-action-scope.md)、[REV-AC-06](../../../doc/decisions/2026-11-15-action-name-and-code.md) |
 | 授权角色与流程职责分离 | [UC-12-01 §1](../../../spec/modules/module-12-access-control/use-cases/UC-12-01-角色与权限配置.md)、[REV-ORG-01D](../../../doc/decisions/2026-11-15-workflow-owned-assignee-query.md) |
-| 流程身份桥（Account.user、绑定查重、建档自动绑定） | [UC-12-02 流程 E/G、V8/V9/V12](../../../spec/modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)、[REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md) |
+| 账号—员工绑定（Account.employee、绑定查重、建档自动绑定） | [UC-12-02 流程 E/G、V8/V9/V12](../../../spec/modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)、[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md) |
 
 ## 6. 待裁决
 

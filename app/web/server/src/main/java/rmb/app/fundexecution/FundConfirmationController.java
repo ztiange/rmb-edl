@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.langlab.domain.security.User;
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
@@ -29,7 +28,6 @@ import rmb.domain.fundexecution.FundSourceRef;
 import rmb.domain.fundexecution.MatchGroup;
 import rmb.domain.fundexecution.MatchGroupDAO;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
 
 // 流水核对（UC-13-02 主流程、V1、V5、V7）：
 // 自动匹配优先，不能成立时转人工；规则校验与匹配组落库归领域确认服务。
@@ -146,12 +144,7 @@ public class FundConfirmationController {
     }
 
     private Employee currentEmployee() {
-        User user = systemUserService.getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
-                    "当前账号未绑定员工流程身份，不能办理执行确认");
-        }
-        return employeeUser.getEmployee();
+        return systemUserService.requireEmployee("当前账号未绑定员工流程身份，不能办理执行确认");
     }
 
     private MatchDto toDto(MatchGroup matchedGroup) {

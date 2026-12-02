@@ -362,7 +362,7 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.items[0].id").value(approvalId));
     }
 
-    // 必填与收款账户缺失在保存阶段拒绝；未绑定员工流程身份的账号不能申请（V7、REV-AC-07）。
+    // 必填与收款账户缺失在保存阶段拒绝；未绑定员工的账号不能申请（V7、REV-AC-11）。
     @Test
     void rejectsIncompleteMaterialAndMissingReceivingAccount() throws Exception {
         // 1. 缺少公务事由、费用归属或金额 → 400，不建立申请
@@ -555,7 +555,7 @@ class AdvanceApplicationControllerTest {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
         Account account = accountDAO.findByAccountId(employeeId);
         assertNotNull(account);
-        assertTrue(account.getUser() != null);
+        assertTrue(account.getEmployee() != null);
         account.resetToTemporaryPassword(TEMP_PASSWORD);
         account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;

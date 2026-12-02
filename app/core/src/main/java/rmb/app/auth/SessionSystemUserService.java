@@ -9,58 +9,61 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 import edu.fudan.langlab.domain.organization.Party;
 import edu.fudan.langlab.domain.security.ISystemUserService;
 import edu.fudan.langlab.domain.security.User;
+import edu.fudan.langlab.domain.workflow.CurrentWorkflowParticipant;
+import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
-import rmb.domain.organization.ProcessActorDAO;
+import rmb.domain.organization.integration.WorkflowParticipantFromEmployee;
 
-// 会话身份桥（REV-AC-07）：会话 accountId → Account → 可选绑定的 EmployeeUser；
-// getCurrentUserAsParty 经 user.employee → ProcessActor（首次流程参与时建立，归属组织模块）。
-// 未绑定账号的流程身份为空：可登录、可办有权限的业务，但不能成为流程参与者。
-// 平台当前唯一活消费点是 ProcessManager.createActivity 的 executer 留痕。
+// 从浏览器会话或助手请求解析账号与员工，供业务门禁、待办查询和活动留痕共用。
 @Service
-public class SessionSystemUserService implements ISystemUserService {
+public class SessionSystemUserService implements CurrentWorkflowParticipant, ISystemUserService {
 
     @Autowired
     private AccountDAO accountDAO;
 
-    @Autowired
-    private ProcessActorDAO processActorDAO;
-
-    @Override
     @Transactional(readOnly = true)
-    public User getCurrentUser() {
+    public Employee currentEmployee() {
         String accountId = currentAccountId();
         if (accountId == null) {
             return null;
         }
-        // 在当前事务内重查账号，避免使用拦截器加载的游离实体触发懒加载
         Account account = accountDAO.findByAccountId(accountId);
-        return account == null ? null : account.getUser();
+        return account == null ? null : account.getEmployee();
     }
 
     @Override
     @Transactional(readOnly = true)
-    public Party getCurrentUserAsParty() {
-        User user = getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser)) {
-            return null;
-        }
-        return processActorDAO.findByEmployee(employeeUser.getEmployee());
+    public WorkflowParticipantRef getCurrentParticipant() {
+        Employee employee = currentEmployee();
+        return employee == null ? null : WorkflowParticipantFromEmployee.toRef(employee);
+    }
+
+    // 平台活动日志仍按 ISystemUserService 取登录标识；流程参与者身份走 CurrentWorkflowParticipant。
+    @Override
+    @Transactional(readOnly = true)
+    public User getCurrentUser() {
+        String accountId = currentAccountId();
+        return accountId == null ? null : new User(accountId);
     }
 
     @Override
     public void setCurrentUser(User user) {
-        // 会话写入归 AuthController（键为 accountId）；平台无 setCurrentUser 调用点
+        // 会话写入归登录控制器（键为 accountId），平台无 setCurrentUser 调用点。
+    }
+
+    @Override
+    public Party getCurrentUserAsParty() {
+        return null;
     }
 
     @Override
     public void logout() {
-        // 会话失效归 AuthController.logout；平台无 logout 调用点
+        // 会话失效归登录控制器，平台无 logout 调用点。
     }
 
     // 会话账号标识：权限判定的入参口径（RBAC 以 accountId 授权），业务留痕不取此值。
@@ -82,13 +85,17 @@ public class SessionSystemUserService implements ISystemUserService {
         return account instanceof Account value ? value.getAccountId() : null;
     }
 
-    // 员工流程身份：未绑定 EmployeeUser 的账号可登录、可办有权限的业务，但不能成为流程参与者（REV-AC-07）。
     @Transactional(readOnly = true)
     public Employee requireEmployee() {
-        User user = getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED", "当前账号未绑定员工流程身份");
+        return requireEmployee("当前账号未绑定员工流程身份");
+    }
+
+    @Transactional(readOnly = true)
+    public Employee requireEmployee(String message) {
+        Employee employee = currentEmployee();
+        if (employee == null) {
+            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED", message);
         }
-        return employeeUser.getEmployee();
+        return employee;
     }
 }

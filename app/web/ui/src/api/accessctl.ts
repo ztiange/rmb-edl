@@ -45,7 +45,7 @@ export const accountsApi = {
     api.post<{ ok: boolean; status: AccountStatus }>(
       `/api/accessctl/accounts/${encodeURIComponent(accountId)}/enable`,
     ),
-  // 流程 E：绑定员工流程身份，不改账号状态与授权判定（REV-AC-07）
+  // 流程 E：绑定员工，不改账号状态与授权判定（REV-AC-11）
   bindEmployee: (accountId: string, employeeId: string) =>
     api.post<{ ok: boolean; employeeId: string }>(
       `/api/accessctl/accounts/${encodeURIComponent(accountId)}/bind-employee`,

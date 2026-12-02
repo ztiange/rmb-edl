@@ -1,21 +1,19 @@
 package rmb.domain.authorder {
 
     import java.math.BigDecimal
-    import java.util.Collection
     import java.util.Date
     import edu.fudan.langlab.domain.task.TSKTask
-    import edu.fudan.langlab.domain.task.TSKTaskCriteria
-    import edu.fudan.langlab.domain.task.TSKTaskOwners
+    import edu.fudan.langlab.domain.workflow.ProcessTaskExtensionService
     import edu.fudan.langlab.domain.task.TSKTaskStatus
-    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.task.TSKParticipantOwner
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.organization.EmployeeUser
+    import rmb.domain.organization.integration.WorkflowParticipantFromEmployee
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
-    import rmb.domain.organization.ProcessActorDAO
     import rmb.domain.authorder.integration.AdvanceSettlementService
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
@@ -73,8 +71,7 @@ package rmb.domain.authorder {
         inject evidenceService : ReimbursementEvidenceService
         inject settlementService : ReimbursementSettlementService
         inject recognitionDAO : RecognitionTransactionDAO
-        inject taskOwners : TSKTaskOwners
-        inject actorDAO : ProcessActorDAO
+        inject workflowTasks : ProcessTaskExtensionService
         inject refundTaskOps : AdvanceApplicationTaskOps
         inject arrangementTaskOps : FundArrangementTaskOps
 
@@ -117,7 +114,7 @@ package rmb.domain.authorder {
             // 4.a 退款安排成立即建借款人的退款待办；退款不再产生出纳的「资金安排待办理」（REV-EXP-56）
             val refundTask := takeTask(applicant, 'AdvanceRefundTask')
             assertEquals(TSKTaskStatus.processing, refundTask.status)
-            assertEquals(applicant.employeeId, ownerUserId(refundTask))
+            assertEquals(applicant.getId(), ownerId(refundTask))
             assertEquals(application.getId(), (refundTask.extension as AdvanceRefundTask).target.getId())
             assertEquals('备用金退款待办理：出差调研', refundTask.description)
             assertEquals(0, arrangementTaskOps.pendingTasksOf(refundArrangement).size)
@@ -325,14 +322,8 @@ package rmb.domain.authorder {
         // ---- 任务驱动取数：与页面待办、助手 /api/agent/work 同读任务表（REV-EXP-53） ----
 
         // 本人名下的在办待办（口径同 ApprovalTaskQuery.myProcessingTasks）
-        private op myTasks(employee : Employee) : Collection<TSKTask> {
-            val owner := taskOwners.asTaskOwner(actorDAO.actorOf(employee))
-            val query := (findby TSKTaskCriteria())=>[
-                it.owner := owner
-                it.status := TSKTaskStatus.processing
-            ]
-            query.addASC('genDate')
-            query.list
+        private op myTasks(employee : Employee) : Iterable<TSKTask> {
+            workflowTasks.findProcessingTasks(WorkflowParticipantFromEmployee.toRef(employee))
         }
 
         // 领取本人名下指定类型的唯一在办待办；没有或多于一条都说明待办投影失真
@@ -342,11 +333,11 @@ package rmb.domain.authorder {
             matched.head
         }
 
-        // 待办归属的登录标识：任务壳的负责人（TSKUserOwner → 员工平台身份）
-        private op ownerUserId(task : TSKTask) : String {
-            val owner := task.extension.owners.head as TSKUserOwner
-            val user := owner.user as EmployeeUser
-            user.userid
+        // 待办负责人的工号：任务壳的负责人
+        private op ownerId(task : TSKTask) : Long {
+            val owner := task.extension.owners.head as TSKParticipantOwner
+            assertEquals('rmb.domain.organization.Employee', owner.participantRef.source)
+            owner.participantRef.getId()
         }
 
         private op matchPayment(arrangement : FundArrangement, bankRef : String) : void {

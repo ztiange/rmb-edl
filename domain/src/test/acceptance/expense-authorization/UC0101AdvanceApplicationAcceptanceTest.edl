@@ -3,12 +3,11 @@ package rmb.domain.authorder {
     import java.math.BigDecimal
     import java.util.Date
     import edu.fudan.langlab.domain.task.TSKTaskStatus
-    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.task.TSKParticipantOwner
     import edu.fudan.langlab.domain.workflow.ProcessManager
     import rmb.domain.Money
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.organization.EmployeeUser
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
@@ -428,7 +427,7 @@ package rmb.domain.authorder {
             assertNotNull(approval)
             assertTrue(approvalService.pendingApprovals.exists[it == approval])
             assertEquals(approver, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
-            assertEquals(approver.employeeId, ownerUserId(approval))
+            assertEquals(approver.getId(), ownerId(approval))
             // 审批未完成时尚无放款安排，出纳侧不出现待办
             assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0101T'])
 
@@ -461,7 +460,7 @@ package rmb.domain.authorder {
             ensureCashier()
         }
 
-        // 待办归属的登录标识：从流程实例当前令牌取得唯一责任人（TSKUserOwner → 员工平台身份）。
+        // 待办负责人的工号：从流程实例当前令牌取得唯一责任人。
         // 待办理/待匹配待办归属「出纳」职责（task-driven）：形成资金安排前必须有出纳（WF-R3 同口径）。
         private op ensureCashier() : void {
             if (employeeDAO.findByEmployeeId('E-CASHIER') === null) {
@@ -470,10 +469,10 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.cashier, 'E-CASHIER')
         }
 
-        private op ownerUserId(approval : ExpenseApplicationApproval) : String {
-            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKUserOwner
-            val user := owner.user as EmployeeUser
-            user.userid
+        private op ownerId(approval : ExpenseApplicationApproval) : Long {
+            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKParticipantOwner
+            assertEquals('rmb.domain.organization.Employee', owner.participantRef.source)
+            owner.participantRef.getId()
         }
 
         private op money(amount : BigDecimal) : Money {

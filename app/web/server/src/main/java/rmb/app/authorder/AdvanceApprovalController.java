@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.langlab.domain.security.User;
 import edu.fudan.langlab.domain.task.TSKTask;
 import edu.fudan.langlab.domain.workflow.BusinessProcess;
 import edu.fudan.mylang.pf.IObjectFactory;
@@ -31,7 +30,6 @@ import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
 
 // 备用金审批工作台（步骤 5，UC-01-01 步骤 5–6）：任务驱动——待办归属读流程启动时快照的 TSKTask，
 // 改派职责不移动在办任务（UC-11-05 V1、WF-R6）。只接受原样全额批准或驳回；办理仍由 approveAdvance
@@ -104,12 +102,7 @@ public class AdvanceApprovalController {
     }
 
     private Employee currentEmployee() {
-        User user = systemUserService.getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
-                    "当前账号未绑定员工流程身份，不能审批备用金申请");
-        }
-        return employeeUser.getEmployee();
+        return systemUserService.requireEmployee("当前账号未绑定员工流程身份，不能审批备用金申请");
     }
 
     // 非本人名下在办任务或已出结论的审批按不存在处理：不暴露他人待办与已办结论

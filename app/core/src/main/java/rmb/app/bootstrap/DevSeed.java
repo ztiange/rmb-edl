@@ -148,13 +148,13 @@ public class DevSeed implements CommandLineRunner {
         }
     }
 
-    // 账号与流程身份分离（REV-AC-03/REV-AC-07）：员工流程身份已随建档自动绑定到同工号账号（REV-ORG-07）。
+    // 账号授权与流程参与分离（REV-AC-03/REV-AC-11）：员工流程参与能力已随建档自动绑定到同工号账号（REV-ORG-07）。
     // 此处只处理仍未首改的开发桩账号：重置为约定密码并补做首改（开发便利，生产账号必须首登改密），
     // 转为正常状态；权限判定要求账号正常（isAllowed），否则免密走查会被判无权限。
     // 档案不存在或尚未开通账号时跳过；已正常的账号不动，重启不重置联调状态。
     private void seedEmployeeLogin(String employeeId, String password) {
         Account account = accountDAO.findByAccountId(employeeId);
-        if (account == null || account.getUser() == null) {
+        if (account == null || account.getEmployee() == null) {
             return;
         }
         if (!Boolean.TRUE.equals(account.isPasswordChangeRequired())) {

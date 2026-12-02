@@ -236,7 +236,7 @@ class BankStatementImportControllerTest {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
         Account account = accountDAO.findByAccountId(employeeId);
         assertNotNull(account);
-        assertTrue(account.getUser() != null);
+        assertTrue(account.getEmployee() != null);
         account.resetToTemporaryPassword(TEMP_PASSWORD);
         account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;

@@ -18,7 +18,7 @@
 **流程 + 节点 + 业务上下文 → 唯一责任人身份。**
 
 - **WF-R1 输入**：调用方确定所属流程、目标节点及业务上下文。申请、报销可使用申请人及单据；批量流水可使用公司账户、批次或安排等上下文，不强制存在单一申请人。各流程的入口与上下文线索见索引。
-- **WF-R2 成功**：返回恰好一名可由任务系统识别的责任人。任务系统只接受 UserActor（平台身份 user 非空）作为待办归属；本系统的流程参与者适配为 ProcessActor extends UserActor，其平台身份 EmployeeUser 在首次流程参与时按工号自动建立（[REV-AC-07](../../doc/decisions/2026-11-18-identity-bridge-useractor.md)、[REV-ORG-08](../../doc/decisions/2026-11-20-process-duty-configuration.md)）。申请人、借款员工、消费和票据归属人的必要身份引用继续保留；已有本人办理约束不因接口实现而放宽。
+- **WF-R2 成功**：返回恰好一名可由任务系统识别的责任人。本系统统一使用 `WorkflowParticipantRef` 表达流程参与者，待办落 `TSKParticipantOwner`；组织模块通过 `WorkflowParticipantFromEmployee` 把员工投影为参与者引用（[REV-AC-11](../../doc/decisions/2026-12-02-workflow-participant-ref.md)、[REV-ORG-08](../../doc/decisions/2026-11-20-process-duty-configuration.md)）。申请人、借款员工、消费和票据归属人的必要身份引用继续保留；已有本人办理约束不因接口实现而放宽。
 - **WF-R3 无结果**：未配置主管、财务或出纳等导致查不到责任人时，直接抛出异常，不返回可供指派的结果；本期不设计补配、兜底或人工选择流程。
 - **WF-R4 多结果**：无法确定唯一责任人时抛出异常。RBAC 的角色成员集合只是候选来源，角色有多人时由上下文或额外配置确定唯一人员；不得任取第一个或直接返回候选列表。
 - **WF-R5 查询无副作用**：查询成功或失败均不自行创建、改派任务，不改变单据、身份资料或授权配置；失败不改变既有任务指派。

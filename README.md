@@ -62,7 +62,7 @@ cd domain
 4. 与依赖运行时同源的 `~/Projects/lang-edl-v5/lang-edl/cli/target/edl-compiler.jar`；
 5. 已安装的 EDL VS Code 扩展里的 `/resources/edl-compiler.jar`（取版本号最大的扩展）。
 
-模型中的 `ProcessActor` 等实体继承运行时 `UserActor` / `Party`。这些运行时概念的**模型与实现都由 maven 依赖提供**：
+本工程模型会引用 `WorkflowParticipantRef` 等运行时概念。这些运行时概念的**模型与实现都由 maven 依赖提供**：
 `edl.common` 与 `edldomain` 把各自的 `.edl` 打进 jar，编译器直接索引 classpath 里的模型即可解析父类型，
 本工程只生成自己的 `rmb/**`。`build.sh` 会断言生成目录与 `rmb` jar 中都不含 `edu/fudan/langlab` 类，
 避免运行时实现被重复生成、与依赖 jar 形成两份同名类。

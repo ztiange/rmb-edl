@@ -13,10 +13,6 @@ package "组织与员工" as Organization {
     收款户名 : 文本 [0..1] {须等于姓名}
   }
 
-  class "员工平台身份" as EmployeeUser {
-    平台用户标识 : 文本 {全局唯一}
-  }
-
   class "流程职责" as DutyCode <<代码声明>> {
     职责码 : 财务审批 / 出纳 {随版本声明，界面只读}
     名称 : 文本
@@ -47,8 +43,7 @@ class "登录账号" as Account <<引用>> {
 CostCenterCatalog ..> CostCenter : 返回
 Employee ..> CostCenterCatalog : 查询可选范围
 
-Account "0..1" -- "0..1" EmployeeUser : 可选绑定
-Employee "1" -- "0..1" EmployeeUser : 流程身份
+Account "0..1" -- "1" Employee : 绑定员工\n{每员工至多一个代表账号}
 DutyCode "1" -- "0..1" DutyAssignment : 当前指定\n{一个职责至多一名员工}
 Employee "1" -- "0..*" DutyAssignment : 担任\n{同一员工可兼任多个职责}
 

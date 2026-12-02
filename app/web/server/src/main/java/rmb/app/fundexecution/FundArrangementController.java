@@ -14,7 +14,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.langlab.domain.security.User;
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
@@ -28,7 +27,6 @@ import rmb.domain.fundexecution.FundConfirmationService;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.FundSourceRef;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
 
 // 资金安排（UC-01-01 步骤 7–9、UC-13-02 §7.1）：
 // 待办理 → 出纳执行确认（登记「已办理」）→ 进入待匹配列表；匹配候选按对方账号与基准日期取已入库流水。
@@ -134,12 +132,7 @@ public class FundArrangementController {
     }
 
     private Employee currentEmployee() {
-        User user = systemUserService.getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
-                    "当前账号未绑定员工流程身份，不能办理资金安排");
-        }
-        return employeeUser.getEmployee();
+        return systemUserService.requireEmployee("当前账号未绑定员工流程身份，不能办理资金安排");
     }
 
     private FundArrangement requireArrangement(long id) {

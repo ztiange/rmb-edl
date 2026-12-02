@@ -16,7 +16,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.langlab.domain.security.User;
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
@@ -36,7 +35,6 @@ import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
 
 // 备用金结清（步骤 12，UC-01-03 主流程与 V1、V2、V3）：
 // 余额方向决定入口——员工欠公司由员工或财务发起退款，公司欠员工等待报销认账转入的补付，
@@ -207,12 +205,7 @@ public class AdvanceSettlementController {
     }
 
     private Employee currentEmployee() {
-        User user = systemUserService.getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
-                    "当前账号未绑定员工流程身份，不能办理备用金结清");
-        }
-        return employeeUser.getEmployee();
+        return systemUserService.requireEmployee("当前账号未绑定员工流程身份，不能办理备用金结清");
     }
 
     private boolean canSettleAny() {

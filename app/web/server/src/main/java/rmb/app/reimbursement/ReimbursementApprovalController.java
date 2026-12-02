@@ -15,7 +15,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.langlab.domain.security.User;
 import edu.fudan.langlab.domain.task.TSKTask;
 import edu.fudan.langlab.domain.workflow.BusinessProcess;
 import edu.fudan.mylang.pf.IObjectFactory;
@@ -30,7 +29,6 @@ import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeUser;
 import rmb.domain.reimbursement.ReimbursementApproval;
 import rmb.domain.reimbursement.ReimbursementOrder;
 
@@ -121,12 +119,7 @@ public class ReimbursementApprovalController {
     }
 
     private Employee currentEmployee() {
-        User user = systemUserService.getCurrentUser();
-        if (!(user instanceof EmployeeUser employeeUser) || employeeUser.getEmployee() == null) {
-            throw ApiRejection.forbidden("EMPLOYEE_IDENTITY_REQUIRED",
-                    "当前账号未绑定员工流程身份，不能审批报销单");
-        }
-        return employeeUser.getEmployee();
+        return systemUserService.requireEmployee("当前账号未绑定员工流程身份，不能审批报销单");
     }
 
     // 非本人名下在办任务或已出结论的审批按不存在处理，不暴露他人待办与历史结论

@@ -6,22 +6,20 @@ package rmb.domain.authorder {
 
     import java.math.BigDecimal
     import java.util.Date
-    import java.util.Collection
     import edu.fudan.langlab.domain.task.ProcessTaskExtension
     import edu.fudan.langlab.domain.task.TSKTask
-    import edu.fudan.langlab.domain.task.TSKTaskCriteria
-    import edu.fudan.langlab.domain.task.TSKTaskOwners
+    import edu.fudan.langlab.domain.workflow.ProcessTaskExtensionService
     import edu.fudan.langlab.domain.task.TSKTaskStatus
-    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.task.TSKParticipantOwner
     import edu.fudan.langlab.domain.workflow.BusinessProcess
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.organization.EmployeeUser
+    import rmb.domain.organization.integration.WorkflowParticipantFromEmployee
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
-    import rmb.domain.organization.ProcessActorDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceDAO
@@ -92,8 +90,7 @@ package rmb.domain.authorder {
         inject budgetDAO : BudgetFixtureDAO
         inject occupancyDAO : BudgetOccupancyFixtureDAO
         inject consumptionDAO : BudgetConsumptionFixtureDAO
-        inject taskOwners : TSKTaskOwners
-        inject actorDAO : ProcessActorDAO
+        inject workflowTasks : ProcessTaskExtensionService
 
         // 备用金从开通账号、申请审批、放款匹配、消费票据、报销认账到差额补付与两层结清的完整闭环，
         // 三个人各自只从待办里领事办，闭环后待办全部清空（UC-01-01 主流程、UC-01-03 V2、UC-02-02 主流程）。
@@ -142,7 +139,7 @@ package rmb.domain.authorder {
                 '出差调研', 'CC-E2E-ADV', money(new BigDecimal('1000')))
             val draftTask := takeTask(employee, 'AdvanceDraftTask')
             assertEquals(TSKTaskStatus.processing, draftTask.status)
-            assertEquals(employee.employeeId, ownerUserId(draftTask))
+            assertEquals(employee.getId(), ownerId(draftTask))
             assertEquals(application.getId(), (draftTask.extension as AdvanceDraftTask).target.getId())
             assertEquals('备用金申请草稿待提交：出差调研', draftTask.description)
 
@@ -277,14 +274,8 @@ package rmb.domain.authorder {
         // ---- 任务驱动取数：与页面工作台、助手 /api/agent/work 同读任务表（REV-EXP-53） ----
 
         // 本人名下的在办待办：按负责人 + processing 取数，流程任务与实体任务在同一张表里（口径同 ApprovalTaskQuery.myProcessingTasks）
-        private op myTasks(employee : Employee) : Collection<TSKTask> {
-            val owner := taskOwners.asTaskOwner(actorDAO.actorOf(employee))
-            val query := (findby TSKTaskCriteria())=>[
-                it.owner := owner
-                it.status := TSKTaskStatus.processing
-            ]
-            query.addASC('genDate')
-            query.list
+        private op myTasks(employee : Employee) : Iterable<TSKTask> {
+            workflowTasks.findProcessingTasks(WorkflowParticipantFromEmployee.toRef(employee))
         }
 
         // 领取本人名下指定类型的唯一在办待办；没有或多于一条都说明待办投影失真
@@ -301,11 +292,11 @@ package rmb.domain.authorder {
             (matched.head.extension as ProcessTaskExtension).businessProcess
         }
 
-        // 待办归属的登录标识：任务壳的负责人（TSKUserOwner → 员工平台身份）
-        private op ownerUserId(task : TSKTask) : String {
-            val owner := task.extension.owners.head as TSKUserOwner
-            val user := owner.user as EmployeeUser
-            user.userid
+        // 待办负责人的工号：任务壳的负责人
+        private op ownerId(task : TSKTask) : Long {
+            val owner := task.extension.owners.head as TSKParticipantOwner
+            assertEquals('rmb.domain.organization.Employee', owner.participantRef.source)
+            owner.participantRef.getId()
         }
 
         // ---- 夹具 ----

@@ -1,11 +1,18 @@
 package rmb.domain.organization.integration {
 
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
 
     ref-binding ApplicantRefFromEmployee for ApplicantRef {
         from Employee {
             name : name
+        }
+    }
+
+    ref-binding WorkflowParticipantFromEmployee for WorkflowParticipantRef {
+        from Employee {
+            displayName : name
         }
     }
 }

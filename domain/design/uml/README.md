@@ -143,7 +143,7 @@ EDL/JPA 不允许 `@MappedSuperclass` 抽象实体直接作为关联目标。EDL
 
 ## 访问控制的账号、角色与授权模型
 
-访问控制以登录账号作为访问系统的身份。员工建档路径的账号标识固定取工号，手工开通的标识不强制等于工号；账号与员工档案之间仍不建立必选关联，流程身份桥按需绑定（[REV-ORG-04](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-AC-07](../../doc/decisions/2026-11-18-identity-bridge-useractor.md)）；外部身份接入属于后续范围，本模型不预设 IdP、SSO 或本地与外部身份混合的方案。账号的凭证要求是密码策略的投影，密码校验材料作为凭证值对象的属性；初始凭证、首改与重置的规则仍以[密码策略](../../spec/cross-cutting/password-policy.md)为唯一正文。
+访问控制以登录账号作为访问系统的身份。员工建档路径的账号标识固定取工号，手工开通的标识不强制等于工号；账号与员工档案之间仍不建立必选关联，账号按需绑定员工，流程参与者由组织模块投影为 `WorkflowParticipantRef`（[REV-ORG-04](../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-AC-11](../../doc/decisions/2026-12-02-workflow-participant-ref.md)）；外部身份接入属于后续范围，本模型不预设 IdP、SSO 或本地与外部身份混合的方案。账号的凭证要求是密码策略的投影，密码校验材料作为凭证值对象的属性；初始凭证、首改与重置的规则仍以[密码策略](../../spec/cross-cutting/password-policy.md)为唯一正文。
 
 | 概念 | 表达方式与职责 |
 |---|---|

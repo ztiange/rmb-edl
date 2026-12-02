@@ -1,6 +1,6 @@
 @startuml
 !include style.puml
-title 02i · 申请人引用集成 — 契约与员工绑定
+title 02i · 引用集成 — 申请人引用与流程参与者
 allowmixing
 
 package "费用申请" as Application {
@@ -9,12 +9,21 @@ package "费用申请" as Application {
   }
 }
 
+package "流程引擎" as Workflow {
+  class "流程参与者引用" as WorkflowParticipantRef <<ref-contract>> {
+    展示名 : 文本（快照）
+  }
+}
+
 package "组织与员工" as Organization {
   class "员工" as Employee
   class "员工→申请人绑定" as ApplicantFromEmployee <<ref-binding>>
+  class "员工→流程参与者绑定" as WorkflowParticipantFromEmployee <<ref-binding>>
 }
 
 ApplicantFromEmployee --> Employee : 来源
 ApplicantFromEmployee ..> ApplicantRef : 以身份与姓名快照适配
+WorkflowParticipantFromEmployee --> Employee : 来源
+WorkflowParticipantFromEmployee ..> WorkflowParticipantRef : 以身份与姓名快照适配
 
 @enduml

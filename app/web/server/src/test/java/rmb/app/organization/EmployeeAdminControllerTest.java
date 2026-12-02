@@ -102,8 +102,8 @@ class EmployeeAdminControllerTest {
         Account provisioned = accountDAO.findByAccountId("T1001");
         assertNotNull(provisioned);
         assertTrue(Boolean.TRUE.equals(provisioned.isPasswordChangeRequired()));
-        assertNotNull(provisioned.getUser());
-        assertEquals("T1001", provisioned.getUser().getUserid());
+        assertNotNull(provisioned.getEmployee());
+        assertEquals("T1001", provisioned.getEmployee().getEmployeeId());
         assertEquals(provisioned, accountDAO.authenticate("T1001", temporaryPassword));
 
         // 2.2 费用归属只读回显：外部系统授权后可查到编码与名称，本系统不提供维护入口（REV-ORG-05）
@@ -171,7 +171,7 @@ class EmployeeAdminControllerTest {
         Account kept = accountDAO.findByAccountId("T5001");
         assertEquals(existing, kept);
         assertEquals(kept, accountDAO.authenticate("T5001", FINAL_PASSWORD));
-        assertNull(kept.getUser());
+        assertNull(kept.getEmployee());
     }
 
     @Test
@@ -232,7 +232,7 @@ class EmployeeAdminControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.workflowIdentityBound").value(true));
         Account autoBound = accountDAO.findByAccountId("T3001");
-        assertNotNull(autoBound.getUser());
+        assertNotNull(autoBound.getEmployee());
         // 完成首改后成为正常账号，用于验证离职后已登录会话即时失效
         autoBound.resetToTemporaryPassword(TEMP_PASSWORD);
         autoBound.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
@@ -294,8 +294,8 @@ class EmployeeAdminControllerTest {
         Employee employeeT6002 = employeeDAO.findByEmployeeId("T6002");
         Account accountT6001 = accountDAO.findByAccountId("T6001");
         Account accountT6002 = accountDAO.findByAccountId("T6002");
-        ReflectionTestUtils.setField(accountT6001, "user", employeeT6002.asUser());
-        ReflectionTestUtils.setField(accountT6002, "user", null);
+        ReflectionTestUtils.setField(accountT6001, "employee", employeeT6002);
+        ReflectionTestUtils.setField(accountT6002, "employee", null);
 
         // 2. T6001 离职 → 同工号账号已绑定 T6002，归属对方，不随本次离职终止（REV-ORG-06 结论 2）
         mockMvc.perform(post("/api/organization/employees/T6001/resign")

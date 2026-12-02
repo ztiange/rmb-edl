@@ -25,7 +25,7 @@ package rmb.domain.fundexecution {
         }
 
         task-owner {
-            taskOwners.asTaskOwner(dutyCatalog.actorFor(DutyCode.cashier))
+            taskOwners.newParticipantOwner(dutyCatalog.participantFor(DutyCode.cashier))
         }
 
         task-due-date {
@@ -53,7 +53,7 @@ package rmb.domain.fundexecution {
         }
 
         task-owner {
-            taskOwners.asTaskOwner(dutyCatalog.actorFor(DutyCode.cashier))
+            taskOwners.newParticipantOwner(dutyCatalog.participantFor(DutyCode.cashier))
         }
 
         task-due-date {

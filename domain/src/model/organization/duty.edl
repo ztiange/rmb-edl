@@ -1,7 +1,6 @@
 package rmb.domain.organization {
 
-    import edu.fudan.langlab.domain.organization.Party
-    import edu.fudan.langlab.domain.workflow.UserActor
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import java.util.Date
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
@@ -75,56 +74,24 @@ package rmb.domain.organization {
         }
     }
 
-    // 流程参与者适配（REV-AC-07）：任务系统只接受 UserActor 作为待办归属；
-    // 该实体只承载「员工如何成为流程参与者」，不承担职责选择策略。
-    entity ProcessActor extends UserActor {
-        required employee : Employee
-
-        op getEntityName() : String {
-            employee.name
-        }
-    }
-
-    entity-dao ProcessActorDAO for ProcessActor {
-        op ^create(employee : Employee) : ProcessActor {
-            Assert(employee !== null, '员工档案不能为空')
-            Assert(findByEmployee(employee) === null, '同一员工不能重复建立流程参与者')
-            // 平台身份在首次流程参与时建立（REV-AC-07，沿用 TSKUserOwner 按需创建约定）
-            create ProcessActor(employee.ensureUser, employee)
-        }
-
-        op findByEmployee(employee : Employee) : ProcessActor {
-            #[from ProcessActor as a where a.employee = {employee}].uniqueResult
-        }
-
-        // 解析为流程引擎可识别的参与者；首次参与流程时按需建立平台身份。
-        op actorOf(employee : Employee) : ProcessActor {
-            Assert(employee !== null, '员工档案不能为空')
-            val existing := findByEmployee(employee)
-            if (existing !== null) existing
-            else ^create(employee)
-        }
-    }
-
     // 流程职责读取契约：流程只声明「本节点按哪个职责取人」，配置与存储归本模块，
     // 查询入口归各流程（UC-11-05 §7、REV-ORG-08）。
     interface IProcessDutyCatalog {
         op assigneeOf(code : DutyCode) : Employee
-        op actorFor(code : DutyCode) : Party
+        op participantFor(code : DutyCode) : WorkflowParticipantRef
     }
 
     // 读取适配：职责的配置入口与存储归本模块，对外只提供这份只读契约（提交前门禁、流程取人）。
     // 适配器只转调职责指定与流程参与者查询，不缓存、不兜底。
     service ProcessDutyCatalog implements IProcessDutyCatalog {
         inject dutyDAO : DutyAssignmentDAO
-        inject actorDAO : ProcessActorDAO
 
         op assigneeOf(code : DutyCode) : Employee {
             dutyDAO.requireAssigneeOf(code)
         }
 
-        op actorFor(code : DutyCode) : Party {
-            actorDAO.actorOf(dutyDAO.requireAssigneeOf(code))
+        op participantFor(code : DutyCode) : WorkflowParticipantRef {
+            ref-build WorkflowParticipantRef(assigneeOf(code))
         }
 
         // EDL interface 生成的代理入口对内部职责目录无意义，与外部端口的处理一致。

@@ -1,7 +1,7 @@
 # module-12 访问控制（Access Control）
 
 <a id="一模块定位"></a>
-本期保留 RBAC 角色与权限配置、凭证管理和登录认证支持；账号有两个开通入口：员工建档联动自动开通（标识=工号、临时密码一次性返回，并在同一事务内绑定该员工流程身份，[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）与管理员手工开通（非员工账号与异常补救，标识不要求等于工号）。登录不依赖员工档案；流程身份桥引用员工档案（[REV-AC-07](../../../doc/decisions/2026-11-18-identity-bridge-useractor.md)），手工开通与存量账号按 UC-12-02 流程 E 绑定。员工建档与离职联动见 [module-11](../module-11-organization/README.md)。
+本期保留 RBAC 角色与权限配置、凭证管理和登录认证支持；账号有两个开通入口：员工建档联动自动开通（标识=工号、临时密码一次性返回，并在同一事务内把账号绑定该员工，[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）与管理员手工开通（非员工账号与异常补救，标识不要求等于工号）。登录不依赖员工档案；账号可选绑定员工，流程参与者由组织模块投影为 `WorkflowParticipantRef`（[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)），手工开通与存量账号按 UC-12-02 流程 E 绑定。员工建档与离职联动见 [module-11](../module-11-organization/README.md)。
 
 <a id="二用例清单"></a>
 ## 用例

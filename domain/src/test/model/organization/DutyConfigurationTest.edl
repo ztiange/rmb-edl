@@ -1,14 +1,14 @@
 package rmb.domain.organization {
 
     import java.util.UUID
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.organization.EmployeeUser
+    import rmb.domain.organization.integration.WorkflowParticipantFromEmployee
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignment
     import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.organization.IProcessDutyCatalog
-    import rmb.domain.organization.ProcessActor
 
     test-case DutyConfigurationTest {
         inject employeeDAO : EmployeeDAO
@@ -55,10 +55,9 @@ package rmb.domain.organization {
             assertEquals(employee, dutyDAO.findByCode(DutyCode.cashier).assignee)
             assertEquals(2, dutyDAO.listAssignments.size)
 
-            // 3. 两个职责解析为同一个流程参与者（同员工只建立一份流程身份）
-            assertEquals(dutyCatalog.actorFor(DutyCode.financeApproval), dutyCatalog.actorFor(DutyCode.cashier))
-            val processActor := dutyCatalog.actorFor(DutyCode.cashier) as ProcessActor
-            assertEquals(employee, processActor.employee)
+            // 3. 两个职责解析出的引用有相同的员工身份
+            assertEquals(dutyCatalog.participantFor(DutyCode.financeApproval), dutyCatalog.participantFor(DutyCode.cashier))
+            assertEquals(WorkflowParticipantFromEmployee.toRef(employee), dutyCatalog.participantFor(DutyCode.cashier))
         }
 
         // 职责未指定时解析失败，不返回候选或默认责任人，既有指定不受影响（UC-11-05 V4、WF-R3）。
@@ -76,7 +75,7 @@ package rmb.domain.organization {
 
             // 3. 尝试按出纳取流程参与者 → 同样被拒绝，且不建立任何流程身份
             try {
-                dutyCatalog.actorFor(DutyCode.cashier)
+                dutyCatalog.participantFor(DutyCode.cashier)
                 fail('unassigned duty must not resolve actor')
             } catch (e : Exception) {
             }
@@ -111,22 +110,18 @@ package rmb.domain.organization {
             assertEquals(1, assignmentsOf(DutyCode.financeApproval).size)
         }
 
-        // 同一员工只建立一份流程参与者，重复解析返回同一实例并绑定平台身份（REV-AC-07、UC-11-05 步骤 5）。
-        test-op reusesProcessActorForSameEmployee() : void {
-            // 1. 指定财务审批并两次解析 → 得到同一流程参与者
+        // 重复解析同一员工得到同一个引用身份（UC-11-05 步骤 5、WF-R2）。
+        test-op resolvesSameParticipantIdentityForSameEmployee() : void {
+            // 1. 指定财务审批并两次解析 → 得到相同身份
             val employee := newEmployee('流程参与者员工')
             dutyDAO.assign(DutyCode.financeApproval, employee.employeeId)
-            val first := dutyCatalog.actorFor(DutyCode.financeApproval)
-            val second := dutyCatalog.actorFor(DutyCode.financeApproval)
+            val first := dutyCatalog.participantFor(DutyCode.financeApproval)
+            val second := dutyCatalog.participantFor(DutyCode.financeApproval)
             assertEquals(first, second)
 
-            // 2. 检查该参与者绑定员工，并承载按工号建立的平台身份
-            val processActor := first as ProcessActor
-            assertEquals(employee, processActor.employee)
-            assertNotNull(employee.asUser)
-            val user := processActor.user as EmployeeUser
-            assertEquals(employee.employeeId, user.userid)
-            assertEquals(employee, user.employee)
+            // 2. 检查该引用的身份和显示名
+            assertEquals(WorkflowParticipantFromEmployee.toRef(employee), first)
+            assertEquals(employee.name, first.displayName)
         }
 
         private op assignmentsOf(code : DutyCode) : Iterable<DutyAssignment> {

@@ -47,9 +47,8 @@ package rmb.domain.accessctl {
             assertEquals(account, accountDAO.authenticate(employeeId, secondPassword))
 
             // 3. 流程身份已在开号时绑定：账号代表该员工，userid 取工号
-            assertEquals(employee, account.user.employee)
-            assertEquals(employeeId, account.user.userid)
-            assertEquals(account.user, employee.asUser)
+            assertEquals(employee, account.employee)
+            assertEquals(employeeId, account.employee.employeeId)
 
             // 4. 本人凭最新临时密码完成首改 → 正常
             account.changeOwnPassword(secondPassword, 'onboard-pass-1')
@@ -110,33 +109,33 @@ package rmb.domain.accessctl {
             assertTrue(account.isPasswordChangeRequired)
         }
 
-        // 流程 E 的手工绑定只能给尚未被代表的员工开新通道：建档已代表后抢绑与改绑均拒绝（UC-12-02 流程 E、V8/V9，REV-AC-07、REV-ORG-07）。
+        // 流程 E 的手工绑定只能给尚未被代表的员工开新通道：建档已代表后抢绑与改绑均拒绝（UC-12-02 流程 E、V8/V9，REV-AC-11、REV-ORG-07）。
         test-op rejectsConflictingWorkflowIdentityBinding() : void {
             // 1. 员工甲建档 → 其同工号账号已成为代表账号；另开手工账号，未绑定流程身份
             val employee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '流程身份员工')
             val representative := accountDAO.findByAccountId(employee.employeeId)
-            assertEquals(employee, representative.user.employee)
+            assertEquals(employee, representative.employee)
             val manual := accountDAO.^create('local-' + UUID.randomUUID.toString)
-            assertEquals(null, manual.user)
+            assertEquals(null, manual.employee)
 
             // 2. 手工账号尝试绑定已由同工号账号代表的员工 → 应被拒绝，两会话身份均不变
             try {
-                manual.bindEmployeeUser(employee)
-                fail('employee user already bound to another account should be rejected')
+                manual.bindEmployee(employee)
+                fail('employee already bound to another account should be rejected')
             } catch (e : Exception) {
             }
-            assertEquals(null, manual.user)
-            assertEquals(employee.asUser, representative.user)
+            assertEquals(null, manual.employee)
+            assertEquals(employee, representative.employee)
 
             // 3. 已绑定的代表账号尝试改绑另一员工 → 应被拒绝，原绑定不变
             val anotherEmployee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '另一员工')
             try {
-                representative.bindEmployeeUser(anotherEmployee)
+                representative.bindEmployee(anotherEmployee)
                 fail('rebinding a bound account should be rejected')
             } catch (e : Exception) {
             }
-            assertEquals(employee, representative.user.employee)
-            assertEquals(anotherEmployee, anotherEmployee.asUser.employee)
+            assertEquals(employee, representative.employee)
+            assertEquals(anotherEmployee, accountDAO.findByAccountId(anotherEmployee.employeeId).employee)
         }
 
         // 离职联动把账号推进终止终态：不可启用、不可重置、不可绑定，登录即时拒绝（UC-12-02 流程 F、V6、V10，REV-AC-09）。
@@ -171,11 +170,11 @@ package rmb.domain.accessctl {
 
             // 5. 尝试绑定流程身份 → 应被拒绝，账号仍无流程身份
             try {
-                account.bindEmployeeUser(employee)
+                account.bindEmployee(employee)
                 fail('terminated account must not bind employee user')
             } catch (e : Exception) {
             }
-            assertEquals(null, account.user)
+            assertEquals(null, account.employee)
 
             // 6. 原密码登录即时拒绝
             assertEquals(null, accountDAO.authenticate(account.accountId, 'new-pass-1'))

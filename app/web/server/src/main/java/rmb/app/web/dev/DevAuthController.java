@@ -58,7 +58,7 @@ public class DevAuthController {
             if (Boolean.TRUE.equals(account.isInactive()) || Boolean.TRUE.equals(account.isTerminated())) {
                 continue;
             }
-            Employee employee = account.getUser() == null ? null : account.getUser().getEmployee();
+            Employee employee = account.getEmployee();
             items.add(new DevAccountDto(account.getAccountId(), employee == null ? null : employee.getName()));
         }
         return Map.of("items", items);

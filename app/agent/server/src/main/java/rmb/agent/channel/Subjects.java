@@ -27,7 +27,7 @@ public class Subjects {
         return systemUserService.currentAccountId();
     }
 
-    // 员工流程身份：未绑定 EmployeeUser 的账号可以登录，但不能办需要流程身份的事
+    // 员工流程身份：未绑定员工的账号可以登录，但不能办需要流程身份的事
     public Employee requireEmployee() {
         return systemUserService.requireEmployee();
     }

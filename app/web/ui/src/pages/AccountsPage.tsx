@@ -88,7 +88,7 @@ export default function AccountsPage() {
     onError: (error) => message.error(errorText(error)),
   });
 
-  // 流程 E：绑定员工流程身份（手工开通与存量账号）。只影响流程参与，不改账号状态与授权（REV-AC-07、REV-ORG-07）
+  // 流程 E：绑定员工（手工开通与存量账号）。只影响流程参与，不改账号状态与授权（REV-AC-11、REV-ORG-07）
   const bindMutation = useMutation({
     mutationFn: ({ accountId, employeeId }: { accountId: string; employeeId: string }) =>
       accountsApi.bindEmployee(accountId, employeeId),

@@ -3,7 +3,7 @@ package rmb.domain.organization {
     import java.math.BigDecimal
     import java.util.Date
     import java.util.UUID
-    import edu.fudan.langlab.domain.task.TSKUserOwner
+    import edu.fudan.langlab.domain.task.TSKParticipantOwner
     import edu.fudan.langlab.domain.workflow.ProcessManager
     import rmb.domain.Money
     import rmb.domain.authorder.ExpenseApplication
@@ -16,10 +16,10 @@ package rmb.domain.organization {
     import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.organization.IProcessDutyCatalog
     import rmb.domain.organization.DutyCode
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
-    import rmb.domain.organization.EmployeeUser
-    import rmb.domain.organization.ProcessActor
+    import rmb.domain.organization.integration.WorkflowParticipantFromEmployee
 
     test-case UC1105ProcessDutyConfigurationAcceptanceTest {
         inject employeeDAO : EmployeeDAO
@@ -52,8 +52,7 @@ package rmb.domain.organization {
 
             // 4. 之后的节点责任人查询返回该员工，且解析成恰好一名流程参与者
             assertEquals(approver, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
-            val processActor := dutyCatalog.actorFor(DutyCode.financeApproval) as ProcessActor
-            assertEquals(approver, processActor.employee)
+            assertEquals(WorkflowParticipantFromEmployee.toRef(approver), dutyCatalog.participantFor(DutyCode.financeApproval))
         }
 
         // 更换职责指定的员工只影响之后的节点责任人查询，已在办的审批待办仍归原员工（UC-11-05 V1、WF-R6）。
@@ -66,7 +65,7 @@ package rmb.domain.organization {
             dutyDAO.assign(DutyCode.financeApproval, firstApprover.employeeId)
             val firstApplication := submitAdvance(applicant, 'CC-UC1105-V1', new BigDecimal('500'))
             val firstApproval := approvalService.approvalOf(firstApplication.currentProposal.advanceForm)
-            assertEquals(firstApprover.employeeId, ownerUserId(firstApproval))
+            assertEquals(firstApprover.getId(), ownerId(firstApproval))
 
             // 2. 改派给审批乙 → 配置保存成功，责任人查询按新指定解析
             dutyDAO.assign(DutyCode.financeApproval, secondApprover.employeeId)
@@ -74,13 +73,13 @@ package rmb.domain.organization {
             assertEquals(1, dutyDAO.listAssignments.size)
 
             // 3. 已在办的审批待办不自动改派，仍归审批甲
-            assertEquals(firstApprover.employeeId, ownerUserId(firstApproval))
+            assertEquals(firstApprover.getId(), ownerId(firstApproval))
             assertFalse(firstApproval.isFinished)
 
             // 4. 改派后新提交的申请 → 审批待办归审批乙
             val secondApplication := submitAdvance(applicant, 'CC-UC1105-V1', new BigDecimal('400'))
             val secondApproval := approvalService.approvalOf(secondApplication.currentProposal.advanceForm)
-            assertEquals(secondApprover.employeeId, ownerUserId(secondApproval))
+            assertEquals(secondApprover.getId(), ownerId(secondApproval))
         }
 
         // 同一员工可兼任财务审批与出纳，两个职责各自保存指定（UC-11-05 V2）。
@@ -96,7 +95,7 @@ package rmb.domain.organization {
             assertEquals(employee, dutyDAO.requireAssigneeOf(DutyCode.cashier))
 
             // 3. 两个职责解析为同一名流程参与者
-            assertEquals(dutyCatalog.actorFor(DutyCode.financeApproval), dutyCatalog.actorFor(DutyCode.cashier))
+            assertEquals(dutyCatalog.participantFor(DutyCode.financeApproval), dutyCatalog.participantFor(DutyCode.cashier))
         }
 
         // 财务审批未指定时提交备用金被拒绝：不出审批流程、不占预算、申请仍是草稿；指定后可正常提交（UC-11-05 V4、UC-01-01 §7）。
@@ -169,11 +168,11 @@ package rmb.domain.organization {
             application
         }
 
-        // 审批待办归属的登录标识：从流程实例的待办取得唯一责任人（TSKUserOwner → 员工平台身份）。
-        private op ownerUserId(approval : ExpenseApplicationApproval) : String {
-            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKUserOwner
-            val user := owner.user as EmployeeUser
-            user.userid
+        // 审批待办负责人的工号：从流程实例的待办取得唯一责任人。
+        private op ownerId(approval : ExpenseApplicationApproval) : Long {
+            val owner := processManager.taskOf(approval.tokens.head).owners.head as TSKParticipantOwner
+            assertEquals('rmb.domain.organization.Employee', owner.participantRef.source)
+            owner.participantRef.getId()
         }
 
         private op money(amount : BigDecimal) : Money {
