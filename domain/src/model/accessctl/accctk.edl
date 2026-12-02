@@ -1,0 +1,402 @@
+package rmb.domain.accessctl {
+
+    import rmb.domain.accessctl.PasswordPolicy
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.EmployeeUser
+
+    enum AccountResumeState {
+        passwordChangeRequired : "待首改"
+        active : "正常"
+    }
+
+    entity Account {
+        readonly required accountId : String
+        readonly required passwordHash : String
+        readonly resumeState : AccountResumeState
+        // 可选流程身份桥（REV-AC-07）：授权判定不读；同一 EmployeeUser 至多绑定一个账号
+        readonly user : EmployeeUser
+
+        // 认证只核验账号状态与凭证，会话由应用层建立（UC-12-03）
+        op authenticate(password : String) : Account {
+            if ((isPasswordChangeRequired || isActive) && PasswordPolicy.matches(password, passwordHash)) {
+                this
+            } else {
+                null
+            }
+        }
+
+        // 账号当前已分配且启用的角色；停用角色的分配记录保留，但不进入列表（UC-12-01 V3）
+        op roles() : Iterable<Role> {
+            #[from RoleAssignment as ra where ra.account = {this}].list.^map[role].filter[it.isActive]
+        }
+
+        private op findAssignment(role : Role) : RoleAssignment {
+            #[from RoleAssignment as ra where ra.account = {this} and ra.role = {role}].uniqueResult
+        }
+
+        // 授权判定（UC-12-01）：账号须有效，且任一有效角色对目标资源动作有有效授权
+        op isAllowed(resourceCode : String, actionCode : String) : Boolean {
+            if (!isActive) {
+                return false
+            }
+            for (role : roles) {
+                val grants := #[from Grant as g where g.role = {role} and g.^action.resource.code = {resourceCode} and g.^action.code = {actionCode}].list
+                for (grant : grants) {
+                    if (grant.isActive) {
+                        return true
+                    }
+                }
+            }
+            false
+        }
+
+        private op isEmployeeUserBound(employee : Employee) : Boolean {
+            val existingUser := employee.asUser
+            if (existingUser === null) {
+                return false
+            }
+            val boundAccount := #[from Account as a where a.user = {existingUser}].uniqueResult
+            boundAccount !== null
+        }
+
+        domain-behavior Status {
+            state passwordChangeRequired "待首改"
+            state active "正常"
+            state inactive "停用"
+            state terminated "终止"
+
+            command changeOwnPassword
+            command resetToTemporaryPassword
+            command issueTemporaryPassword
+            command enableAccount
+            command disableAccount
+            command terminateAccount
+            command bindEmployeeUser
+            command tryBindEmployeeUser
+            command assignRole
+            command revokeRole
+
+            start() {
+                next state passwordChangeRequired
+            }
+
+            on passwordChangeRequired, active {
+                // 自助改密须验旧；新密码通过强度校验后只保存哈希（UC-12-02 流程 A）
+                input changeOwnPassword(oldPassword : String, newPassword : String) {
+                    Assert(PasswordPolicy.matches(oldPassword, passwordHash), 'Old password does not match')
+                    Assert(PasswordPolicy.isStrong(newPassword), 'Password must be 8-64 chars with letters and digits')
+                    passwordHash := PasswordPolicy.hash(newPassword)
+                    next state active
+                }
+
+                // 管理员重置临时密码；停用账号须先启用（UC-12-02 流程 B）
+                input resetToTemporaryPassword(temporaryPassword : String) {
+                    Assert(PasswordPolicy.isStrong(temporaryPassword), 'Password must be 8-64 chars with letters and digits')
+                    passwordHash := PasswordPolicy.hash(temporaryPassword)
+                    next state passwordChangeRequired
+                }
+
+                // 临时密码明文仅经返回值交付（UC-11-01 步骤 3、UC-12-02 流程 G）
+                input issueTemporaryPassword() : String {
+                    val temporaryPassword := PasswordPolicy.randomInitialPassword()
+                    passwordHash := PasswordPolicy.hash(temporaryPassword)
+                    next state passwordChangeRequired
+                    temporaryPassword
+                }
+
+                input disableAccount() {
+                    resumeState := if (isPasswordChangeRequired) AccountResumeState.passwordChangeRequired else AccountResumeState.active
+                    next state inactive
+                }
+
+            }
+
+            on inactive {
+                input enableAccount() {
+                    Assert(resumeState !== null, 'Account resume state is missing')
+                    if (resumeState == AccountResumeState.passwordChangeRequired) {
+                        next state passwordChangeRequired
+                    } else {
+                        next state active
+                    }
+                    resumeState := null
+                }
+            }
+
+            on passwordChangeRequired, active, inactive {
+                // 员工离职联动终止账号（UC-12-02 流程 F、REV-AC-09）
+                input terminateAccount() {
+                    resumeState := null
+                    next state terminated
+                }
+
+                // 手工绑定遇到任一侧已有绑定时拒绝（UC-12-02 流程 E、V8/V9）
+                input bindEmployeeUser(employee : Employee) {
+                    Assert(user === null, '账号已绑定流程身份')
+                    Assert(!isEmployeeUserBound(employee), '该员工的流程身份已绑定其他账号')
+                    user := employee.ensureUser
+                    next state -
+                }
+
+                // 建档联动遇到已有绑定时跳过，建档与开号照常成立（UC-12-02 流程 G、V12）
+                input tryBindEmployeeUser(employee : Employee) : Boolean {
+                    if (user !== null || isEmployeeUserBound(employee)) {
+                        return false
+                    }
+                    user := employee.ensureUser
+                    next state -
+                    true
+                }
+            }
+
+            on inactive, terminated {
+                input disableAccount() {
+                    next state -
+                }
+            }
+
+            on terminated {
+                input terminateAccount() {
+                    next state -
+                }
+            }
+
+            // 角色分配与账号状态分别管理。权限判定须经账号正常状态门禁（UC-12-01 §7）。
+            on passwordChangeRequired, active, inactive, terminated {
+                input assignRole(role : Role) : RoleAssignment {
+                    val existing := findAssignment(role)
+                    next state -
+                    if (existing !== null) existing else create RoleAssignment(role, this)
+                }
+
+                input revokeRole(role : Role) {
+                    val assignment := findAssignment(role)
+                    if (assignment !== null) delete assignment
+                    next state -
+                }
+            }
+        }
+    }
+
+    entity Role {
+        readonly required code : String
+        readonly required name : String
+        part grants : Grant[*] opposite role
+
+        // 角色已授予的动作（UC-12-01）
+        op capabilities() : Iterable<Grant> {
+            #[from Grant as g where g.role = {this}].list
+        }
+
+        private op findGrant(selectedAction : Action) : Grant {
+            #[from Grant as g where g.role = {this} and g.^action = {selectedAction}].uniqueResult
+        }
+
+        domain-behavior Status {
+            state active "启用"
+            state disabled "停用"
+
+            command enable
+            command disable
+            command grant
+            command disableGrant
+            command revokeGrant
+
+            start() {
+                next state active
+            }
+
+            on active {
+                input disable() {
+                    next state disabled
+                }
+            }
+
+            on disabled {
+                input enable() {
+                    next state active
+                }
+            }
+
+            on active, disabled {
+                // 重复授予幂等，重新授予会恢复停用的授权（UC-12-01 V1）
+                input grant(selectedAction : Action) : Grant {
+                    val existing := findGrant(selectedAction)
+                    next state -
+                    if (existing === null) {
+                        createAndAddtoGrants(selectedAction)
+                    } else {
+                        if (existing.isDisabled) {
+                            existing.enable
+                        }
+                        existing
+                    }
+                }
+
+                input disableGrant(selectedAction : Action) {
+                    val existing := findGrant(selectedAction)
+                    if (existing !== null && existing.isActive) {
+                        existing.disable
+                    }
+                    next state -
+                }
+
+                input revokeGrant(selectedAction : Action) {
+                    val existing := findGrant(selectedAction)
+                    if (existing !== null) {
+                        removeFromGrants(existing)
+                    }
+                    next state -
+                }
+            }
+        }
+    }
+
+    entity Resource {
+        readonly required code : String
+        readonly required name : String
+        part actions : Action[*] opposite resource
+
+        domain-behavior Status {
+            state registered "已登记"
+            command createAction
+
+            start() {
+                next state registered
+            }
+
+            on registered {
+                // 由发布时的权限点目录登记（UC-12-01、REV-AC-08）
+                input createAction(code : String, name : String) : Action {
+                    Assert(code !== null && code.trim.length > 0, 'Action code must not be blank')
+                    Assert(!actions.exists[it.code == code], 'Action code already exists in this resource')
+                    next state -
+                    createAndAddtoActions(code, name)
+                }
+            }
+        }
+    }
+
+    entity Action {
+        belongs to resource : Resource
+        readonly required code : String
+        readonly required name : String
+    }
+
+    entity RoleAssignment {
+        belongs to account : Account
+        readonly required role : Role
+    }
+
+    entity Grant {
+        belongs to role : Role
+        readonly required ^action : Action
+
+        domain-behavior Status {
+            state active "启用"
+            state disabled "停用"
+
+            command enable
+            command disable
+
+            start() {
+                next state active
+            }
+
+            on active {
+                input disable() {
+                    next state disabled
+                }
+            }
+
+            on disabled {
+                input enable() {
+                    next state active
+                }
+            }
+        }
+    }
+
+    criteria AccountCriteria for Account {
+        accountId : String
+        // 按流程身份绑定的工号筛选（UC-12-02 流程 E 回读、UC-11-02 离职联动）
+        employeeId : String
+        condition self.accountId = :accountId
+        condition self.user.employee.employeeId = :employeeId
+    }
+
+    // 角色列表（UC-12-01）：按码或名称包含筛选；停用角色仍可见，便于启用
+    criteria RoleCriteria for Role {
+        info : String
+        condition self.code like :info or self.name like :info
+    }
+
+    // 账号的解析与建档入口：账号标识全局唯一，开通即生成初始密码并进入待首改
+    entity-dao AccountDAO for Account {
+        op findByAccountId(accountId : String) : Account {
+            #[from Account as a where a.accountId = {accountId}].uniqueResult
+        }
+
+        op ^create(accountId : String) : Account {
+            Assert(accountId !== null && accountId.trim.length > 0, 'Account ID must not be blank')
+            Assert(findByAccountId(accountId) === null, 'Account ID already exists')
+            create Account(accountId, PasswordPolicy.hash(PasswordPolicy.randomInitialPassword()))
+        }
+
+        // 按账号标识解析后由账号自身认证（UC-12-03）
+        op authenticate(accountId : String, password : String) : Account {
+            val account := findByAccountId(accountId)
+            if (account === null) {
+                return null
+            }
+            account.authenticate(password)
+        }
+
+        // 按账号标识解析后由账号自身判定授权（权限拦截器入口 UC-12-01）
+        op isAllowed(accountId : String, resourceCode : String, actionCode : String) : Boolean {
+            val account := findByAccountId(accountId)
+            if (account === null) {
+                return false
+            }
+            account.isAllowed(resourceCode, actionCode)
+        }
+    }
+
+    // 角色的解析与建档入口：角色码全局唯一
+    entity-dao RoleDAO for Role {
+        op findByCode(code : String) : Role {
+            #[from Role as r where r.code = {code}].uniqueResult
+        }
+
+        op ^create(code : String, name : String) : Role {
+            Assert(code !== null && code.trim.length > 0, 'Role code must not be blank')
+            Assert(findByCode(code) === null, 'Role code already exists')
+            create Role(code, name)
+        }
+    }
+
+    // 资源的解析与建档入口：资源码全局唯一；目录对界面只读（UC-12-01）
+    entity-dao ResourceDAO for Resource {
+        op findByCode(code : String) : Resource {
+            #[from Resource as r where r.code = {code}].uniqueResult
+        }
+
+        op ^create(code : String, name : String) : Resource {
+            Assert(code !== null && code.trim.length > 0, 'Resource code must not be blank')
+            Assert(findByCode(code) === null, 'Resource code already exists')
+            create Resource(code, name)
+        }
+
+        op all() : Iterable<Resource> {
+            #[from Resource as r].list
+        }
+    }
+
+    // 动作的解析入口：动作归属资源，按资源码 + 动作码定位
+    entity-dao ActionDAO for Action {
+        op findAction(resourceCode : String, actionCode : String) : Action {
+            #[from Action as a where a.resource.code = {resourceCode} and a.code = {actionCode}].uniqueResult
+        }
+    }
+
+}

@@ -73,6 +73,17 @@ public class WriteGuard {
         return devDirectConfirm;
     }
 
+    // 当前会话的确认档位（直接读回，助手不再从 scopes 推断能不能落锤）：
+    //   direct  —— 开发直连确认，需 confirm 能力；
+    //   in-chat —— 先回待确认摘要、员工认可后重试，**不要求** confirm 能力；
+    //   page    —— 确认只能在员工页面完成，助手只提议。
+    public String confirmationMode() {
+        if (devDirectConfirm) {
+            return "direct";
+        }
+        return confirmInChat.enabled() ? "in-chat" : "page";
+    }
+
     private void requireConfirmScope(HttpServletRequest request) {
         AgentTokenService.AgentToken token = token(request);
         if (token == null || !token.scopes().contains(AgentScopes.CONFIRM)) {

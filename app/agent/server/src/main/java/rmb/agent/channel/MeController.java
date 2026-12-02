@@ -29,6 +29,9 @@ public class MeController {
     @Autowired
     private SessionSystemUserService systemUserService;
 
+    @Autowired
+    private WriteGuard guard;
+
     @GetMapping("/me")
     @RequiresAgentScope(AgentScopes.READ)
     @Transactional(readOnly = true)
@@ -44,6 +47,6 @@ public class MeController {
         }
         return new Facts.Me(token.accountId(), employeeId, employeeName,
                 List.copyOf(token.scopes()), token.agentSessionId(),
-                token.expiresAt().toString(), Instant.now().toString());
+                token.expiresAt().toString(), guard.confirmationMode(), Instant.now().toString());
     }
 }

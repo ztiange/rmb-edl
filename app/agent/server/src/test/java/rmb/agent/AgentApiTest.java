@@ -102,7 +102,9 @@ class AgentApiTest {
                 .andExpect(jsonPath("$.accountId").value("E1001"))
                 .andExpect(jsonPath("$.employeeId").value("E1001"))
                 .andExpect(jsonPath("$.agentSessionId").value("agent-sess-facts"))
-                .andExpect(jsonPath("$.scopes[0]").value("read"));
+                .andExpect(jsonPath("$.scopes[0]").value("read"))
+                // 两个确认开关都关：确认只能在员工页面完成
+                .andExpect(jsonPath("$.confirmation").value("page"));
 
         mockMvc.perform(get("/api/agent/applications/" + applicationId)
                         .header(BEARER, "Bearer " + issued.rawToken()))

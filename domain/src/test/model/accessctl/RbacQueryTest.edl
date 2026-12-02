@@ -131,8 +131,8 @@ package rmb.domain.accessctl {
             assertFalse(accountDAO.isAllowed(account.accountId, resource.code, selectedAction.code))
         }
 
-        // 动作改名保持动作码与既有授权有效；角色停用保留授权并即时拒绝（UC-12-01 V3、V5、V6）。
-        test-op renamesActionAndTogglesRoleWithoutRecreatingGrant() : void {
+        // 角色停用保留授权并即时拒绝；动作目录不提供运行期改名入口（UC-12-01 V3）。
+        test-op togglesRoleWithoutRecreatingGrant() : void {
             // 1. 创建资源、动作、角色和正常账号，并成立授权与角色分配
             val suffix := UUID.randomUUID.toString
             val resource := resourceDAO.^create('resource-' + suffix, 'Test resource')
@@ -145,9 +145,8 @@ package rmb.domain.accessctl {
             role.grant(selectedAction)
             account.assignRole(role)
 
-            // 2. 修改动作名称与说明 → 名称变化，动作码和授权关系不变
-            resource.updateAction(selectedAction, 'Renamed action')
-            assertEquals('Renamed action', selectedAction.name)
+            // 2. 动作名称与动作码保持目录登记值，既有授权继续有效
+            assertEquals('Original name', selectedAction.name)
             assertEquals(originalCode, selectedAction.code)
             assertEquals(selectedAction, actionDAO.findAction(resource.code, originalCode))
             assertTrue(accountDAO.isAllowed(account.accountId, resource.code, originalCode))

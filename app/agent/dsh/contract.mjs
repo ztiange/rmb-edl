@@ -6,7 +6,7 @@
  * 用法：node contract.mjs
  * 退出码 0 表示契约成立；非 0 时打印对不上的那一项。
  */
-import { apply } from './index.js'
+import { apply, resolveAction } from './index.js'
 
 const EXPECTED_TOOLS = [
   'rmb_me',
@@ -54,8 +54,19 @@ const EXPECTED_ACTIONS = [
   'removeAdvanceFilingEvidence',
   'submitAdvanceFiling',
   'abandonAdvanceFiling',
+  'initiateRefund',
   'importStatements',
+  'previewStatements',
 ]
+
+// 服务端 actions 对备用金申请与匹配组用短名；工具必须接受它们，并归一到上面的命令名。
+const EXPECTED_ACTION_ALIASES = {
+  update: 'updateApplication',
+  submit: 'submitApplication',
+  revise: 'reviseApplication',
+  abandon: 'abandonApplication',
+  release: 'releaseMatch',
+}
 
 const EXPECTED_READ_OBJECTS = [
   'approval',
@@ -117,10 +128,20 @@ for (const [name, tool] of tools) {
   assert(typeof tool.execute === 'function', `${name} 缺少 execute`)
 }
 
-// 3. rmb_act 的动作枚举必须与服务端实现的动作一一对应
+// 3. rmb_act 的动作枚举必须与服务端实现的动作一一对应（命令名在前，服务端短名在后）
 const actEnum = tools.get('rmb_act').parameters.properties.action.enum
-assert(JSON.stringify(actEnum) === JSON.stringify(EXPECTED_ACTIONS),
+const expectedEnum = [...EXPECTED_ACTIONS, ...Object.keys(EXPECTED_ACTION_ALIASES)]
+assert(JSON.stringify(actEnum) === JSON.stringify(expectedEnum),
   `rmb_act 的动作枚举不符：${actEnum.join(',')}`)
+
+// 3.1 每个别名都要归一到一条真实命令，且命令本身与未知值不被改写
+for (const [alias, target] of Object.entries(EXPECTED_ACTION_ALIASES)) {
+  assert(EXPECTED_ACTIONS.includes(target), `别名 ${alias} 指向了不存在的命令 ${target}`)
+  assert(resolveAction(alias) === target, `别名 ${alias} 未归一到 ${target}`)
+  assert(resolveAction(target) === target, `命令 ${target} 被错误改写`)
+}
+assert(resolveAction('approve') === 'approve', '已知命令 approve 被改写')
+assert(resolveAction('不存在的动作') === '不存在的动作', '未知动作不应被改写')
 
 // 4. rmb_read 的对象枚举
 const readEnum = tools.get('rmb_read').parameters.properties.objectType.enum

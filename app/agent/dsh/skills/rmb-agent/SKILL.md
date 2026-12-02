@@ -33,7 +33,7 @@ version: 2
 | 备用金填报：引用已放款申请、整单保存、提交、作废 | 流水批次（`statementBatches`） |
 | 审批人：批准备用金申请（`approve` / `reject`）、批准报销（`approveFiling` / `rejectFiling`） | 公司开票信息（`company`：抬头与税号） |
 | 出纳：执行确认（声明已办理）；资金执行：自动/人工核对、解除匹配 | |
-| 备用金退款结清：借款人声明退款已办理（`declareRefund`） | 退款安排金额与到账核对（只读） |
+| 备用金退款结清：借款人发起结清（`initiateRefund`）、声明退款已办理（`declareRefund`） | 退款安排金额与到账核对（只读） |
 | 流水导入：预览分类、整批导入 | |
 
 不在本通道的：组织与权限管理（管理端操作）。审批办理属审批人：令牌所代表的员工没有审批权限时，
@@ -59,7 +59,7 @@ version: 2
 | `pending` | 已提交，等审批 | 无（等结果） |
 | `rejected` | 已驳回，预算已释放 | `revise` `abandon` |
 | `awaitingFund` | 已生效，等出纳放款 | 无 |
-| `disbursed` | 已放款，欠款成立 | 无 |
+| `disbursed` | 已放款，欠款成立 | `initiateRefund`（仍欠公司且有可退余额时；已发起过退款安排则无动作） |
 | `settled` | 经济结清 | 无 |
 | `abandoned` | 已作废 | 无 |
 
@@ -98,6 +98,11 @@ version: 2
 6. **直报草稿不产生费用申请与往来账户**；提交时申请生效、开户与报销单提交同成败。
 7. **开票抬头与税号只有一份**：以公司登记为准（`company`），收票时购买方两项必须与它逐字一致；
    未登记（`configured=false`）时不能猜，也不能替员工编一个。
+8. **往来余额只读不推**：`rmb_application` 的 `balance` 是服务端算出的余额（未开户为空）。不要用
+   「申请金额 − 已报销」自己算；余额为正表示员工还欠公司（可发起结清退款），为零表示已经济结清。
+9. **落锤怎么确认看 `rmb_me.confirmation`，不看 scopes**：`in-chat` 表示先返回待确认摘要、员工认可后
+   带凭据重试，**不需要 `confirm` 能力**；`page` 表示确认只能在员工页面完成（这时才请他去页面）；
+   `direct` 仅开发测试。令牌里没有 `confirm` 不等于落锤动作办不了——照常调用，按返回结果办。
 
 ## 2. 怎么用 API
 
@@ -112,7 +117,7 @@ version: 2
 |---|---|
 | 我是谁、令牌何时过期 | `rmb_me` |
 | 我有哪些申请 | `rmb_applications` |
-| 某张申请 | `rmb_application {id}` |
+| 某张申请（含往来余额 `balance`、可办动作） | `rmb_application {id}` |
 | 申请前置事实（费用归属、额度、收款账号） | `rmb_options` |
 | 审批单（备用金申请审批；省略 id 取本人待办列表） | `rmb_read {objectType:'approval', id}` |
 | 报销审批单（含 `filingId`；省略 id 取本人待办列表） | `rmb_read {objectType:'filingApproval', id}` |
@@ -133,7 +138,9 @@ version: 2
 
 ### 2.3 办理
 
-统一用 `rmb_act`，`action` 只能取对象 `actions[].action` 里出现过的值：
+统一用 `rmb_act`。`action` 取对象 `actions[].action` 的**原值**（服务端算好的）；下表的长名是同一条命令，
+两种写法都接受，不要自创第三种。`createApplication` / `createFiling` 这类「从零发起」的动作不出现在 `actions` 里，
+按本表使用。落锤动作照常调用：`rmb_me.confirmation=in-chat` 时会先返回待确认摘要，按 §2.4 展示即可。
 
 | action | 需要的字段 | 性质 |
 |---|---|---|
@@ -145,6 +152,7 @@ version: 2
 | `approve` / `reject` | approvalId（备用金申请审批单 id）, comment | **确认** |
 | `approveFiling` / `rejectFiling` | approvalId（报销审批单 id，取自待办 `objectId`）, comment | **确认** |
 | `declare` | arrangementId | **确认** |
+| `initiateRefund` | applicationId（备用金申请 id；金额由服务端按往来余额生成，不要自己传金额） | **确认** |
 | `declareRefund` | applicationId（备用金申请 id，取自退款待办 `objectId`） | **确认** |
 | `matchAuto` / `matchManual` | arrangementId（人工另需 statementIds） | **确认** |
 | `releaseMatch` | matchId | **确认** |
@@ -177,7 +185,7 @@ version: 2
 收票用 `receiveInvoice`（invoiceNo、issuedAt、faceAmount、buyerName、buyerTaxpayerNo），
 被拒票据用 `recheckInvoice` 纠正后重验。
 备用金填报先 `createAdvanceFiling {applicationId}` 引用已放款申请，再按 `actions` 选入、配对并保存明细。
-流水导入先 `previewStatements` 试算分类，确认后 `importStatements`——两者都不解析文件，
+流水导入先 `previewStatements` 试算分类（只读，不落库），确认后 `importStatements`——两者都不解析文件，
 行数据由你从对话里的表格整理成 `statementRows`。
 
 直报与备用金填报的 `lines` 每条形如 `{ entryId, pairedInvoiceIds: [...], reimburseAmount? }`：
@@ -197,7 +205,8 @@ version: 2
 | 403 `AGENT_SCOPE_REQUIRED` | 令牌缺少 read / propose / confirm 能力 | 说明能力不足，不要重试 |
 | 428 `CONFIRM_IN_CHAT_REQUIRED` | 测试环境的会话内确认：动作还没执行 | 把 `confirmation.title` 与 `confirmation.items` **原样**列出，等员工明确同意后，用同样参数加 `confirm=confirmation.proposalId` 重试一次 |
 | 403 `CONFIRMATION_INVALID` / `CONFIRMATION_EXPIRED` / `CONFIRMATION_MISMATCH` | 确认已用过、过期或与本次动作不符 | 不带 confirm 再调一次拿到新摘要，重新请员工确认；不要猜凭据 |
-| 403 `CONFIRM_CHANNEL_REQUIRED` / `CONFIRM_SCOPE_REQUIRED` | 正式环境确认只能在页面完成 | 把要办的事说清楚，请员工到页面确认；**不要**换个说法再试 |
+| 403 `CONFIRM_CHANNEL_REQUIRED` | `confirmation=page`：确认只能在员工页面完成 | 把要办的事说清楚，请员工到页面确认；**不要**换个说法再试 |
+| 403 `CONFIRM_SCOPE_REQUIRED` | 仅 `confirmation=direct`（开发直连）时出现：令牌缺 `confirm` 能力 | 如实说能力不足；`in-chat` 档不会因此被拒 |
 | 403 `FORBIDDEN` | 这个员工本人没有该权限 | 如实转述，不推测原因 |
 | 404 `*_NOT_FOUND` | 不存在，或不属于本人 | 按不存在处理，不要猜「可能是别人的」 |
 | 400 `PURPOSE_REQUIRED` 等 | 材料不全 | 按提示补齐后重试一次 |

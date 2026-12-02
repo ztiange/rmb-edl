@@ -182,6 +182,9 @@ export function createAgentClient(options = {}) {
     // 写：出纳与资金执行
     declare: (id, confirmId, requestId) =>
       call('POST', `/api/agent/arrangements/${idOf(id)}/declare`, { requestId, confirmId }),
+    // 写：借款人发起备用金退款结清（金额由服务端按余额生成，客户端不传金额）
+    initiateRefund: (applicationId, confirmId, requestId) =>
+      call('POST', `/api/agent/advance-settlements/${idOf(applicationId)}/refund`, { requestId, confirmId }),
     // 写：借款人声明备用金退款已办理（发起与声明归本人，出纳不代声明）
     declareRefund: (applicationId, confirmId, requestId) =>
       call('POST', `/api/agent/advance-settlements/${idOf(applicationId)}/declare`, { requestId, confirmId }),

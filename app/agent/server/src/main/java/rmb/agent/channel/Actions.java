@@ -2,13 +2,17 @@ package rmb.agent.channel;
 
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import rmb.app.support.AdvanceApplicationStatus;
 import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
+import rmb.domain.expenseaccount.ExpenseCurrentAccount;
+import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.fundexecution.FundArrangement;
+import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.MatchGroup;
 import rmb.domain.reimbursement.ReimbursementApproval;
@@ -22,9 +26,23 @@ import rmb.domain.reimbursement.ReimbursementApproval;
 @Component
 public class Actions {
 
+    private static final String APPLICATION_SOURCE = ExpenseApplication.class.getName();
+
+    @Autowired
+    private ExpenseCurrentAccountDAO accountDAO;
+
+    @Autowired
+    private FundArrangementDAO arrangementDAO;
+
     // 备用金申请：本人可办的动作随形式生命周期变化
     public Facts.Actions forApplication(ExpenseApplication application) {
         String status = statusOf(application);
+        // 已放款且仍欠公司：本人可以发起结清退款（UC-01-03 步骤 1–3、REV-EXP-15）；
+        // 余额与退款安排的判定同源，助手不自行推导。已发起过退款安排时不再给这个动作。
+        if ("disbursed".equals(status) && refundable(application)) {
+            return new Facts.Actions(List.of(
+                    new Facts.Action("initiateRefund", "发起结清退款", true)), null);
+        }
         return switch (status) {
             case "draft" -> new Facts.Actions(List.of(
                     new Facts.Action("update", "修改草稿", false),
@@ -39,6 +57,16 @@ public class Actions {
             case "settled" -> Facts.Actions.none("已经济结清");
             default -> Facts.Actions.none("已作废，不可再操作");
         };
+    }
+
+    // 可发起退款结清 = 已开立往来账户且余额为正（员工欠公司）且尚未发起过退款安排。
+    // 与「发起退款」端点、领域规则同一口径：余额与安排状态只读一次事实，不让助手心算。
+    private boolean refundable(ExpenseApplication application) {
+        ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(), APPLICATION_SOURCE);
+        if (account == null || account.getBalance() == null || account.getBalance().getAmount().signum() <= 0) {
+            return false;
+        }
+        return arrangementDAO.findRefundBySource(application.getId(), APPLICATION_SOURCE) == null;
     }
 
     // 审批：只有本人名下在办任务可办，且必须写意见

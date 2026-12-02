@@ -43,6 +43,23 @@ function correlation(exec) {
   return `${session}:${call}`
 }
 
+/**
+ * 动作别名：服务端 actions[].action 是权威（D4/D9），但申请与匹配组用的是短名，
+ * 工具命令用长名。这里只做一次归一，两种写法都接受——不接受第三种。
+ */
+const ACTION_ALIASES = {
+  update: 'updateApplication',
+  submit: 'submitApplication',
+  revise: 'reviseApplication',
+  abandon: 'abandonApplication',
+  release: 'releaseMatch',
+}
+
+/** 把服务端给的 action 归一为命令名；未知动作原样返回，交给 default 分支如实拒绝。 */
+export function resolveAction(name) {
+  return ACTION_ALIASES[name] ?? name
+}
+
 function fail(error) {
   const status = error instanceof AgentApiError
     ? (error.status === 428 ? 'confirmation_required'
@@ -316,7 +333,15 @@ function actTool() {
             'removeAdvanceFilingEvidence',
             'submitAdvanceFiling',
             'abandonAdvanceFiling',
+            'initiateRefund',
             'importStatements',
+            'previewStatements',
+            // 服务端 actions 对申请与匹配组使用短名：同一枚举，归一见 ACTION_ALIASES
+            'update',
+            'submit',
+            'revise',
+            'abandon',
+            'release',
           ],
         },
         confirm: {
@@ -390,9 +415,10 @@ function actTool() {
     output: { schema: RESULT_SCHEMA, render },
     async execute(args, exec) {
       const requestId = correlation(exec)
+      const action = resolveAction(args?.action)
       const material = { purpose: args?.purpose, costCenter: args?.costCenter, amount: args?.amount }
       try {
-        switch (args?.action) {
+        switch (action) {
           case 'createApplication':
             return ok(await client().createApplication(material, requestId))
           case 'updateApplication':
@@ -472,10 +498,15 @@ function actTool() {
             return ok(await client().submitAdvanceFiling(args?.filingId, args?.confirm, requestId))
           case 'abandonAdvanceFiling':
             return ok(await client().abandonAdvanceFiling(args?.filingId, args?.reason, requestId))
+          case 'initiateRefund':
+            return ok(await client().initiateRefund(args?.applicationId, args?.confirm, requestId))
           case 'importStatements':
             return ok(await client().importStatements(
               { accountNo: args?.accountNo, fileName: args?.fileName, rows: args?.statementRows },
               args?.confirm, requestId))
+          case 'previewStatements':
+            return ok(await client().previewStatements(
+              { accountNo: args?.accountNo, rows: args?.statementRows }, requestId))
           default:
             return { status: 'error', message: `不支持的动作：${args?.action}` }
         }
@@ -500,7 +531,7 @@ function promptSection() {
         '### 可用工具',
         '- rmb_work：待办列表；每条带服务端算好的 actions 与卡点原因。**判断「接下来做什么」先看这里。**',
         '- rmb_read：按对象类型读审批单（备用金申请审批 approval、报销审批 filingApproval 及其整单 filingApprovalFiling）/ 资金安排 / 候选流水 / 有效匹配组。',
-        '- rmb_act：办理动作；action 只能取对象 actions[].action 里出现过的值。',
+        '- rmb_act：办理动作；action 取对象 actions[].action 的原值（短名与长名等价，工具已归一）。',
         '- rmb_me：确认你现在代表谁、令牌能用多久。',
         '- rmb_applications / rmb_application / rmb_options：备用金申请与申请前置事实。',
         '- rmb_read 的 filing / entries / invoices：直报填报与可引用的消费主张、票据。',
@@ -508,8 +539,9 @@ function promptSection() {
         '### 纪律',
         '- 事实只能来自工具读回；用户口述、会话记忆都不能当事实。读不到就直说读不到。',
         '- 不要自己从状态推断可办动作：以 actions 为准，没有动作就用 blockedReason 说明卡在哪一步。',
-        '- 提交、批准、驳回、声明、匹配、解除是确认动作。正式环境会返回 CONFIRM_CHANNEL_REQUIRED——',
-        '  这不是故障，是设计：把对象、金额与后果讲清楚，请员工自己在页面确认，不要换个说法重试。',
+        '- 提交、批准、驳回、声明、匹配、解除是确认动作。怎么确认看 rmb_me 的 confirmation：',
+        '  in-chat 先展示摘要、员工认可后带 confirm 重试（不需要 confirm 能力）；page 才请员工去页面。',
+        '  不要因为令牌里没有 confirm 能力就说这些动作办不了。',
         '- 金额用十进制字符串 + 币种；不要跨币种求和。',
         '- 状态是事实码（draft / pending / rejected / awaitingFund / disbursed / settled / abandoned），',
         '  转述时可以用中文，但不要改变含义。',

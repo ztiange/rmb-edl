@@ -12,6 +12,8 @@ import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
+import rmb.domain.expenseaccount.ExpenseCurrentAccount;
+import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.agent.channel.Actions;
 import rmb.agent.channel.Facts;
 
@@ -26,11 +28,16 @@ public class ApplicationFacts {
     @Autowired
     private Actions actions;
 
+    @Autowired
+    private ExpenseCurrentAccountDAO accountDAO;
+
     public Facts.Application of(ExpenseApplication application) {
         ApplicationProposal proposal = application.getCurrentProposal();
         AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
         ExpenseApplicationApproval approval = form == null ? null : approvalService.approvalOf(form);
         BigDecimal amount = form == null || form.getAmount() == null ? null : form.getAmount().getAmount();
+        ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(),
+                ExpenseApplication.class.getName());
         return new Facts.Application(
                 application.getId(),
                 proposal == null ? null : proposal.getPurpose(),
@@ -38,6 +45,8 @@ public class ApplicationFacts {
                 proposal == null ? null : proposal.getCostCenterName(),
                 amount == null ? null : amount.toPlainString(),
                 form == null || form.getAmount() == null ? null : form.getAmount().getCurrency(),
+                account == null || account.getBalance() == null ? null
+                        : account.getBalance().getAmount().toPlainString(),
                 AdvanceApplicationStatus.of(application, form),
                 form == null || form.getReceivingAccount() == null ? null
                         : form.getReceivingAccount().getAccountNo(),

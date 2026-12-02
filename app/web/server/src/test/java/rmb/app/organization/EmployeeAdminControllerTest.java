@@ -19,6 +19,7 @@ import org.springframework.mock.web.MockHttpSession;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
@@ -28,7 +29,6 @@ import rmb.app.web.auth.AuthInterceptor;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.accessctl.Account;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
 import rmb.domain.organization.Employee;
@@ -292,8 +292,10 @@ class EmployeeAdminControllerTest {
         // 构造存量错位绑定：自动绑定上线前可由流程 E 产生的「同工号账号绑定其他员工」状态，
         // 现流程已无法产生，只在存量 / 迁移数据中存在（REV-ORG-06 结论 2）
         Employee employeeT6002 = employeeDAO.findByEmployeeId("T6002");
-        ((Account) accountDAO.findByAccountId("T6001")).setUser(employeeT6002.asUser());
-        ((Account) accountDAO.findByAccountId("T6002")).setUser(null);
+        Account accountT6001 = accountDAO.findByAccountId("T6001");
+        Account accountT6002 = accountDAO.findByAccountId("T6002");
+        ReflectionTestUtils.setField(accountT6001, "user", employeeT6002.asUser());
+        ReflectionTestUtils.setField(accountT6002, "user", null);
 
         // 2. T6001 离职 → 同工号账号已绑定 T6002，归属对方，不随本次离职终止（REV-ORG-06 结论 2）
         mockMvc.perform(post("/api/organization/employees/T6001/resign")

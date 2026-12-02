@@ -14,7 +14,6 @@ import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.accessctl.PasswordPolicy;
 import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
@@ -25,12 +24,10 @@ import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeService;
 
-// 开发种子：仅非 prod 环境。admin 账号不存在时建档并重置随机初始密码，
-// 密码一次性打印到控制台（模拟线下发放），不落任何硬编码凭据。
-// 权限点目录与「权限管理员」角色由 SeedAccessControl upgrade 登记，
-// 本类只做账号与角色的绑定（data 初始化归 upgrade，见 Q1 裁决）。
-// 员工档案与收款账户是 Q4 裁决的开发桩；费用归属来自外部成本中心系统桩（REV-ORG-05）；
-// 额度、预算与流程职责是步骤 5 联调所需的开发桩（Q5 口径：单笔 1 万、部门预算 10 万）。
+// 开发种子：仅非 prod 环境，只播种「开发夹具」——员工档案、收款账户、职责指定与外部系统桩。
+// 管理员账号与「管理侧角色」不归这里：开发与生产走同一段受控首启引导（AdminBootstrap、REV-AC-10）。
+// 权限点目录与角色由 EDL upgrade 登记（Q1 裁决）；员工档案与收款账户是 Q4 裁决的开发桩；
+// 费用归属来自外部成本中心系统桩（REV-ORG-05）；额度与预算按 Q5 口径（单笔 1 万、部门预算 10 万）。
 // 需要独立数据的测试可用 app.dev.seed=false 关闭，避免种子职责/额度污染测试前提。
 @Component
 @Profile("!prod")
@@ -104,24 +101,11 @@ public class DevSeed implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        if (accountDAO.findByAccountId("admin") == null) {
-            Account provisioned = accountDAO.create("admin");
-            String initial = PasswordPolicy.randomInitialPassword();
-            provisioned.resetToTemporaryPassword(initial);
-            log.warn("dev 种子：admin 初始密码（仅本次打印，登录后须修改）：{}", initial);
-        } else {
-            log.info("dev 种子：admin 账号已存在，跳过建档");
-        }
-        // 幂等绑定：库中已有权限管理员角色时直接分配，不重复建角色与授权
-        if (Boolean.TRUE.equals(catalogService.bootstrapAdmin("admin"))) {
-            log.info("dev 种子：admin 已绑定权限管理员角色");
-        }
+        // 管理员账号与「管理侧角色」不在这里：那是开发与生产同一段的受控首启引导（AdminBootstrap、REV-AC-10）。
+        // 本类只播种开发夹具——员工档案与外部系统桩，prod 不执行（Q4：仅非 prod 播种员工夹具）。
         seedEmployees();
         seedEmployeeLogin(SEED_EMPLOYEE_ID, DEV_EMPLOYEE_PASSWORD);
         seedEmployeeLogin(SEED_APPROVER_ID, DEV_APPROVER_PASSWORD);
-        if (Boolean.TRUE.equals(catalogService.bootstrapOrganizationAdmin("admin"))) {
-            log.info("dev 种子：admin 已绑定组织管理员角色");
-        }
         if (Boolean.TRUE.equals(catalogService.bootstrapExpenseClaimant(SEED_EMPLOYEE_ID))) {
             log.info("dev 种子：员工 {} 已绑定报销经办角色", SEED_EMPLOYEE_ID);
         }
@@ -131,9 +115,6 @@ public class DevSeed implements CommandLineRunner {
         }
         if (Boolean.TRUE.equals(catalogService.bootstrapCashier(SEED_APPROVER_ID))) {
             log.info("dev 种子：员工 {} 已绑定出纳角色", SEED_APPROVER_ID);
-        }
-        if (Boolean.TRUE.equals(catalogService.bootstrapDutyAdmin("admin"))) {
-            log.info("dev 种子：admin 已绑定流程职责管理员角色");
         }
         seedDuties();
         seedFundFixtures();
@@ -167,8 +148,8 @@ public class DevSeed implements CommandLineRunner {
         }
     }
 
-    // 账号与流程身份分离（REV-AC-03/REV-AC-07）：员工流程身份已随建档自动绑定到同工号账号（REV-ORG-07），
-    // admin 保持纯管理账号，不再占用员工流程身份。此处只处理仍未首改的开发桩账号：重置为约定密码并补做首改，
+    // 账号与流程身份分离（REV-AC-03/REV-AC-07）：员工流程身份已随建档自动绑定到同工号账号（REV-ORG-07）。
+    // 此处只处理仍未首改的开发桩账号：重置为约定密码并补做首改（开发便利，生产账号必须首登改密），
     // 转为正常状态；权限判定要求账号正常（isAllowed），否则免密走查会被判无权限。
     // 档案不存在或尚未开通账号时跳过；已正常的账号不动，重启不重置联调状态。
     private void seedEmployeeLogin(String employeeId, String password) {
@@ -180,7 +161,7 @@ public class DevSeed implements CommandLineRunner {
             return;
         }
         account.resetToTemporaryPassword(password);
-        account.changePassword(PasswordPolicy.hash(password));
+        account.changeOwnPassword(password, password);
         log.warn("dev 种子：员工 {} 的登录密码已重置为 {}，并补做首改转为正常（走查免密登录直接可用）",
                 employeeId, password);
     }

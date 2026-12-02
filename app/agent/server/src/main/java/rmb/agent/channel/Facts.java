@@ -9,8 +9,9 @@ public final class Facts {
     private Facts() {
     }
 
+    // confirmation 是通道自己的事实（direct / in-chat / page）：落锤怎么确认看它，不看 scopes。
     public record Me(String accountId, String employeeId, String employeeName, List<String> scopes,
-            String agentSessionId, String tokenExpiresAt, String asOf) {
+            String agentSessionId, String tokenExpiresAt, String confirmation, String asOf) {
     }
 
     // 可办动作：由服务端按「状态机 ∧ 权限 ∧ 职责」算出，助手不自行推导（D4/D9）。
@@ -29,8 +30,10 @@ public final class Facts {
     public record CostCenter(String code, String name) {
     }
 
+    // balance 是往来余额的读回值（放款后为正=员工欠公司；未开户时为空）。派生事实只由服务端给，
+    // 助手不得用「申请金额 − 已报销」自行推算（D5/D10，UC-01-03 §7）。
     public record Application(Long id, String purpose, String costCenter, String costCenterName,
-            String amount, String currency, String status,
+            String amount, String currency, String balance, String status,
             String receivingAccountNo, String receivingAccountName,
             String draftedAt, String submittedAt, String effectiveAt,
             Long approvalId, String approvalOutcome, String approvalComment, String approvalDecidedAt,

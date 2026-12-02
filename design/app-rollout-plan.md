@@ -62,7 +62,7 @@
 
 | 编号 | 事项 | 阻断步骤 | 依据 |
 |---|---|---|---|
-| Q1 | 首个管理员的初始授权方式（种子配置一次性授予，或站外初始化），以及「账号名 admin 不代表特权」的落地方式 | 1、3 | UC-12-01 §7、现有 `DevSeed` 仅建档不改授权。**已裁决**：受控首启引导；目录与角色由 EDL `upgrade` 初始化，账号→角色绑定由应用层幂等执行，admin 无隐式特权 |
+| Q1 | 首个管理员的初始授权方式（种子配置一次性授予，或站外初始化），以及「账号名 admin 不代表特权」的落地方式 | 1、3 | UC-12-01 §7。**已裁决**：受控首启引导；目录与角色由 EDL `upgrade` 初始化，账号→角色绑定由应用层幂等执行，admin 无隐式特权。**已落地**（2026-12-02，[REV-AC-10](../domain/doc/decisions/2026-12-02-admin-management-only-bootstrap.md)）：`AdminBootstrap`／`AdminProvisioner` 在页面通道开发与生产同一段执行，生产缺 `RMB_ADMIN_INITIAL_PASSWORD` 拒绝启动；admin 定位为管理侧全权、无业务权限与员工流程身份 |
 | Q2 | 资源码 / 动作码命名规范（模块前缀、动作动词） | 1 | UC-12-01 §7 码唯一性。**已裁决**：模块包名作资源码 + 封闭动作动词表 |
 | Q3 | 流程责任人来源（RBAC 角色成员或额外配置）及唯一性保障 | 5、8–12 | [workflow-integration](../domain/spec/cross-cutting/workflow-integration.md) WF-R3/R4。**已裁决**：流程职责由 UC-11-05 配置（[REV-ORG-08](../domain/doc/decisions/2026-11-20-process-duty-configuration.md)），职责未指定时解析失败、提交阻断 |
 | Q4 | 收款账户快照的员工主数据 fixture 形态（户名 / 账号来源） | 4、5 | UC-01-01 §3 前置条件 2、UC-01-02 §3 前置条件。**已裁决**：仅非 prod 由开发种子幂等播种员工档案与收款账户，页面标注为开发桩。费用归属已按 [REV-ORG-05](../domain/doc/decisions/2026-11-19-cost-center-external-catalog.md) 改由外部成本中心系统提供，开发种子只播种外部系统桩的目录项与员工授权关系 |

@@ -117,6 +117,11 @@ class AgentConfirmInChatTest {
         seedFixtures(EMPLOYEE_ID);
         String claimant = token(EMPLOYEE_ID, Set.of(READ, PROPOSE, CONFIRM));
 
+        // 0. 通道自述：落锤走会话内确认，不需要额外能力（令牌里有没有 confirm 都不影响）
+        mockMvc.perform(get("/api/agent/me").header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.confirmation").value("in-chat"));
+
         // 1. 建草稿
         String created = mockMvc.perform(post("/api/agent/applications")
                         .header(BEARER, "Bearer " + claimant)

@@ -26,15 +26,12 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
 
-import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.common.audit.RestAuditFilter;
 import rmb.app.core.token.AgentTokenService;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.authorder.ExpenseApplication;
-import rmb.domain.authorder.integration.AdvanceSettlementService;
 import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
@@ -49,7 +46,6 @@ import rmb.domain.fundexecution.FundSourceRef;
 import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.EmployeeService;
-import rmb.domain.reimbursement.integration.ReimbursementService;
 
 /**
  * 助手通道的写侧与任务驱动入口（agent-driven）。
@@ -119,15 +115,6 @@ class AgentWriteApiTest {
 
     @Autowired
     private RestAuditFilter auditFilter;
-
-    @Autowired
-    private IObjectFactory objectFactory;
-
-    @Autowired
-    private AdvanceSettlementService settlementService;
-
-    @Autowired
-    private ReimbursementService reimbursementService;
 
     private MockMvc mockMvc;
 
@@ -295,11 +282,14 @@ class AgentWriteApiTest {
                 .andReturn().getResponse().getContentAsString();
         long matchId = JsonPathValue.id(matched);
 
-        // 5. 放款登记已在执行确认时成立：申请转为已放款，不依赖匹配
+        // 5. 放款登记已在执行确认时成立：申请转为已放款，不依赖匹配；
+        //    已放款且仍欠款时，申请侧唯一的动作是「发起结清退款」（UC-01-03 步骤 1、REV-EXP-15）
         mockMvc.perform(get("/api/agent/applications/" + applicationId).header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.application.status").value("disbursed"))
-                .andExpect(jsonPath("$.application.actions.actions").isEmpty());
+                .andExpect(jsonPath("$.application.balance").value("3500"))
+                .andExpect(jsonPath("$.application.actions.actions.length()").value(1))
+                .andExpect(jsonPath("$.application.actions.actions[0].action").value("initiateRefund"));
 
         // 6. 匹配组可列出；付款匹配不作为收付登记依据，可解除且放款事实不变（§7.3、REV-EXP-54）
         mockMvc.perform(get("/api/agent/matches/active").header(BEARER, "Bearer " + cashier))
@@ -490,6 +480,15 @@ class AgentWriteApiTest {
                 .andExpect(jsonPath("$.items[0].objectType").value("advanceApproval"));
     }
 
+    // 通道自述：开发直连确认档，落锤由 confirm 能力放行（D7 的测试例外）
+    @Test
+    void meReportsDirectConfirmationMode() throws Exception {
+        newEmployee("A9001", "钱七", "bootstrapClaimant");
+        mockMvc.perform(get("/api/agent/me").header(BEARER, "Bearer " + token("A9001")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.confirmation").value("direct"));
+    }
+
     // 借款人侧的备用金退款待办（UC-01-03 步骤 3–5、REV-EXP-56）：退款安排成立即在借款人待办里出现，
     // 出纳不收到退款「待办理」；借款人声明已办理后待办结束、退款转入出纳待匹配。
     @Test
@@ -544,11 +543,24 @@ class AgentWriteApiTest {
                 // 出纳侧没有退款待办理：待办理只覆盖付款方向（REV-EXP-56）
                 .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementPending')]").isEmpty());
 
-        // 3. 财务代借款人发起退款结清（页面通道入口）：借款人待办出现「备用金退款待办理」，出纳仍无待办
-        ExpenseApplication application = objectFactory.get(ExpenseApplication.class, applicationId);
-        // 发起结清时系统自动作废放款后预建的空白草稿（REV-EXP-55）；此处按同一口径清理，便于断言借款人只剩退款待办
-        reimbursementService.abandonEmptyDraftOf(application);
-        settlementService.initiateRefund(application);
+        // 3. 借款人本人在助手通道发起结清（步骤 1–3）：自动作废空白草稿（REV-EXP-55），
+        //    按实际往来余额形成退款安排，并建立「备用金退款待办理」待办（REV-EXP-56）
+        mockMvc.perform(post("/api/agent/advance-settlements/" + applicationId + "/refund")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.settlement.amount").value("3500"))
+                .andExpect(jsonPath("$.settlement.actions.actions[0].action").value("declareRefund"));
+        // 3.1 重复发起 → 拒绝，既有安排不变（按余额生成的金额不会被改写）
+        mockMvc.perform(post("/api/agent/advance-settlements/" + applicationId + "/refund")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("REFUND_ARRANGEMENT_EXISTS"));
+        // 3.2 他人发起 → 按不存在处理，不暴露他人借款
+        newEmployee("A1203", "赵六", "bootstrapClaimant");
+        mockMvc.perform(post("/api/agent/advance-settlements/" + applicationId + "/refund")
+                        .header(BEARER, "Bearer " + token("A1203")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("APPLICATION_NOT_FOUND"));
         mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))

@@ -22,6 +22,7 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
+import rmb.app.core.authorder.AdvanceSettlementCommands;
 import rmb.app.core.workflow.TaskCenter;
 import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.authorder.AdvanceApplicationForm;
@@ -36,7 +37,6 @@ import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeUser;
-import rmb.domain.reimbursement.integration.ReimbursementService;
 
 // 备用金结清（步骤 12，UC-01-03 主流程与 V1、V2、V3）：
 // 余额方向决定入口——员工欠公司由员工或财务发起退款，公司欠员工等待报销认账转入的补付，
@@ -77,7 +77,7 @@ public class AdvanceSettlementController {
     private AdvanceSettlementService settlementService;
 
     @Autowired
-    private ReimbursementService reimbursementService;
+    private AdvanceSettlementCommands settlementCommands;
 
     @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
@@ -173,22 +173,15 @@ public class AdvanceSettlementController {
     }
 
     // 步骤 1–3：按实际往来余额发起退款结清；金额由领域按余额生成，页面不传金额。
-    // 结清发起时先自动作废空白活动草稿（REV-EXP-55），有材料的草稿仍按待评审口径处理。
-    // 退款安排成立即为借款员工建立退款待办（REV-EXP-56）。
+    // 顺序与副作用（挡重复 → 作废空白草稿 → 形成退款安排与待办）归 core 的共享编排，助手通道同源。
     @PostMapping("/{applicationId}/refund")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.SETTLE_ADVANCE)
     @Transactional
     public AdvanceSettlementDto initiateRefund(@PathVariable long applicationId) {
         Employee employee = currentEmployee();
         ExpenseApplication application = requireApplication(applicationId, employee);
-        AdvanceApplicationForm form = formOf(application);
-        FundArrangement existing = arrangementDAO.findRefundBySource(application.getId(), sourceOf(application));
-        if (existing != null) {
-            throw ApiRejection.badRequest("REFUND_ARRANGEMENT_EXISTS", "该申请已有退款安排，请完成声明与匹配后再发起");
-        }
-        reimbursementService.abandonEmptyDraftOf(application);
-        settlementService.initiateRefund(application);
-        return toDto(application, form, employee);
+        settlementCommands.initiateRefund(application);
+        return toDto(application, formOf(application), employee);
     }
 
     // 步骤 5：退款办理由借款员工本人声明「已办理」；财务可代发起但不代声明。

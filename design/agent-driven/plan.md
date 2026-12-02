@@ -68,14 +68,15 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 - **令牌三档**：`read` / `propose` / `confirm`，由员工在页面通道签发，服务端只存哈希，撤销即时生效。
 - **只读**：`/api/agent/{me, applications, applications/{id}, applications/options}`。
 - **任务驱动**：`/api/agent/work` 返回待办，每个对象带服务端算好的 `actions` 与 `blockedReason`（D4/D9 落地）；待办来自任务表 `TSKTask`（[REV-EXP-53](../../domain/doc/decisions/2026-12-01-task-driven-task-entity.md)）。
-- **写侧**：备用金 `create / update / submit / revise / abandon`；审批 `approve / reject`；出纳 `declare`；资金执行 `matches/auto|manual|{id}/release`；直报 `createFiling|saveFiling|submitFiling|abandonFiling`；消费登记 `createEntry|editEntry|voidEntry`（登记须带 `filingId`，消费归属报销单）；收票 `receiveInvoice|recheckInvoice`；备用金填报 `createAdvanceFiling|saveAdvanceFiling|submitAdvanceFiling|abandonAdvanceFiling`；流水导入 `statements/preview|import|batches`。
+- **写侧**：备用金 `create / update / submit / revise / abandon`；审批 `approve / reject`；出纳 `declare`；资金执行 `matches/auto|manual|{id}/release`；直报 `createFiling|saveFiling|submitFiling|abandonFiling`；消费登记 `createEntry|editEntry|voidEntry`（登记须带 `filingId`，消费归属报销单）；收票 `receiveInvoice|recheckInvoice`；备用金填报 `createAdvanceFiling|saveAdvanceFiling|submitAdvanceFiling|abandonAdvanceFiling`；备用金结清 `initiateRefund`（按余额生成金额）`|declareRefund`；流水 `statements/preview|import|batches`。
+- **余额与可结清**：`rmb_application` 返回 `balance`（服务端算），已放款且仍欠公司时 `actions` 给出 `initiateRefund`（2026-12-02 补，见 [本轮剧本](rounds/2026-12-02-advance/剧本.md) §7）。
 - **管理类不在通道内**：module-11 组织与职责、module-12 访问控制仍只在页面通道——助手令牌是员工令牌，管理员 scope 未定（§9-2）。
 - **直报填报**（UC-02-03）：`/api/agent/filings` 整单建/改/提交/作废，命令与页面通道共用 `DirectFilingCommands`；消费主张与票据只读（`/entries`、`/invoices`），登记与收票仍归各自用例。
 - **确认门**：提交、批准、驳回、声明、匹配、解除都过 `rmb.agent.channel.WriteGuard`；默认拒绝（`CONFIRM_CHANNEL_REQUIRED`），开发测试用 `rmb.agent.dev-direct-confirm=true` + `confirm` 能力放行（见 §9-1）。
 - **共享编排**：`AdvanceApplicationCommands`、`DirectFilingCommands`、`FundMatchOrchestrator`、`ApprovalTaskQuery` 收在 `app/core`，页面通道与助手通道走同一份——匹配后的放款/退款/补付登记顺序只写了一次。
 - **客户端**：`app/agent/dsh` 7 个工具（`rmb_me/applications/application/options/work/read/act`）+ 含领域模型的 `rmb-agent` skill + 契约冒烟。
 
-未落地：网页接入页（令牌仍靠 curl 签发）、角色可见事实矩阵、结清与报销侧的读写。
+未落地：网页接入页（令牌仍靠 curl 签发）、角色可见事实矩阵。结清侧（发起 / 声明 / 余额）已于 2026-12-02 进入助手通道。
 
 
 ## 6. 必须先回 spec 的缺口

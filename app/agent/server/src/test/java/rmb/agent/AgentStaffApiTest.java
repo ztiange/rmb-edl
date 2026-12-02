@@ -418,6 +418,28 @@ class AgentStaffApiTest {
         throw new IllegalStateException("批准后应形成付款安排");
     }
 
+    // D5/D10：往来余额与「可发起结清」都由服务端读回，助手不得用「申请金额 − 已报销」自行推算
+    // （UC-01-03 §7、REV-EXP-15）。
+    @Test
+    void advanceApplicationExposesBalanceAndRefundAction() throws Exception {
+        newEmployee("S1101", "张三", false);
+        newEmployee("S2101", "李四", true);
+        dutyDAO.assign(DutyCode.financeApproval, "S2101");
+        dutyDAO.assign(DutyCode.cashier, "S2101");
+        seedCostCenters("S1101", "S2101");
+        long applicationId = disbursedAdvance("S1101", "3500");
+
+        // 1. 已放款：申请详情带往来余额
+        mockMvc.perform(get("/api/agent/applications/" + applicationId)
+                        .header(BEARER, "Bearer " + token("S1101")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.status").value("disbursed"))
+                .andExpect(jsonPath("$.application.balance").value("3500"))
+                // 2. 仍欠公司且未发起过退款：服务端给出「发起结清退款」，且属于需要确认的动作
+                .andExpect(jsonPath("$.application.actions.actions[0].action").value("initiateRefund"))
+                .andExpect(jsonPath("$.application.actions.actions[0].requiresConfirmation").value(true));
+    }
+
     private String token(String accountId) {
         return tokenService.issue(accountId, Set.of("read", "propose", "confirm"),
                 "agent-sess-" + accountId, Duration.ofMinutes(15)).rawToken();

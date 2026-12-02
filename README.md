@@ -143,9 +143,26 @@ cd app && java -Dhibernate.auto_quote_keyword=true -jar agent/server/target/rmb-
 
 单进程开发仍可只用页面通道（端口 8081，同一个 `rmb_edl` 库）。
 
-首次启动时开发种子会创建 `admin` 账号，随机初始密码只在控制台打印一次；登录后必须立即修改。开发库是
-`rmb-postgres` 容器里的 `rmb_edl` 数据库（Docker volume，不入版本库）。旧 HSQLDB 的 `app/data/devdb*`
-文件已不再使用，可自行删除。
+首次启动时**页面通道**执行受控首启引导（`AdminBootstrap` / `AdminProvisioner`，开发与生产同一段）：
+创建 `admin` 账号并绑定管理侧角色。非 prod 未提供密码时随机生成并只在控制台打印一次；生产必须提供
+`RMB_ADMIN_INITIAL_PASSWORD`，缺失则拒绝启动。两种情况登录后都必须立即修改密码。
+
+`admin` 只做管理侧的事——访问控制、员工档案、流程职责（`accessctl:*`、`organization:manageEmployee`、
+`duty:configureDuty`）；不持业务权限点、不绑员工流程身份，因此业务页面与助手通道对它返回
+`EMPLOYEE_IDENTITY_REQUIRED`，这是设计（[REV-AC-10](domain/doc/decisions/2026-12-02-admin-management-only-bootstrap.md)）。
+
+生产首次部署：
+
+```bash
+RMB_ADMIN_INITIAL_PASSWORD='<强密码>' java -jar rmb-web.jar   # 建 admin，按该密码首登后立即修改
+java -jar rmb-web.jar                                          # 之后正常启动，引导幂等跳过
+```
+
+口令强度与页面改密同一口径（8-64 位、字母+数字）；`app.admin.bootstrap=false` 可关闭引导，
+**生产不要关**——关掉就回到「全新库没有任何账号」的自举死锁。
+
+开发库是 `rmb-postgres` 容器里的 `rmb_edl` 数据库（Docker volume，不入版本库）。旧 HSQLDB 的
+`app/data/devdb*` 文件已不再使用，可自行删除。
 
 开发种子同时创建审批人与出纳员工（`E1001` 报销经办、`E1002` 财务审批兼出纳），并把「财务审批」与「出纳」职责指定到 `E1002`（`DevSeed.seedDuties`，幂等）。资金安排成立即按「出纳」职责建待办理待办，**出纳职责未指定时认账会整体失败**——新环境先起页面通道播种，或登录后在职责配置页指定出纳（UC-11-05）。
 

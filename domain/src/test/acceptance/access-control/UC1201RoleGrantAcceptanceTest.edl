@@ -34,7 +34,7 @@ package rmb.domain.accessctl {
             assertTrue(account.isAllowed(resource.code, selectedAction.code))
         }
 
-        // 授权停用、撤销、角色停用及动作改名均即时生效；动作码和既有授权不因改名改变（UC-12-01 V1、V2、V3、V5、V6）。
+        // 授权停用、撤销与角色停用均即时生效；目录随版本发布，不提供运行期改名入口（UC-12-01 V1、V2、V3）。
         test-op appliesConfirmedConfigurationVariantsImmediately() : void {
             // 1. 建立正常账号以及启用中的角色、资源和授权
             val suffix := UUID.randomUUID.toString
@@ -48,9 +48,8 @@ package rmb.domain.accessctl {
             role.grant(selectedAction)
             account.assignRole(role)
 
-            // 2. V5/V6：修改动作名称 → 名称生效，动作码及授权不变
-            resource.updateAction(selectedAction, '提交报销单')
-            assertEquals('提交报销单', selectedAction.name)
+            // 2. 动作名称与动作码保持目录登记值，既有授权继续有效
+            assertEquals('提交', selectedAction.name)
             assertEquals(originalCode, selectedAction.code)
             assertTrue(account.isAllowed(resource.code, originalCode))
 

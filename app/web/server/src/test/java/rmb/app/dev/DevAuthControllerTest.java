@@ -29,7 +29,9 @@ import rmb.domain.organization.EmployeeService;
         "db.url=jdbc:hsqldb:mem:rmb-app-dev-auth;DB_CLOSE_DELAY=-1",
         "db.ddl=create",
         "app.dev.seed=false",
-        "app.dev.quick-login=true"
+        "app.dev.quick-login=true",
+        // 本类断言的是「账号表里只有它自己造的账号」，关掉首启引导以免 admin 干扰
+        "app.admin.bootstrap=false"
 })
 @Transactional
 class DevAuthControllerTest {
