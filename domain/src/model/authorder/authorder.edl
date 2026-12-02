@@ -432,6 +432,9 @@ package rmb.domain.authorder {
         event approvalSubmitted(submittedAt : Date)
         event applicationRejected(rejectedAt : Date)
         event applicationAbandoned(abandonedAt : Date)
+        // UC-01-03：退款安排成立与借款人声明已办理，分别建立、结束「备用金退款待办理」（REV-EXP-56）。
+        event advanceRefundRequested(requestedAt : Date)
+        event advanceRefundDeclared(declaredAt : Date)
 
         // 建档完成即成立草稿待办（UC-01-01 步骤 1）；仅备用金申请进入待提交阶段，直报登记即生效。
         op openDraft() : void {
@@ -443,6 +446,21 @@ package rmb.domain.authorder {
         op markRejected(rejectedAt : Date) : void {
             Assert(rejectedAt !== null, '驳回时间不能为空')
             emit applicationRejected(rejectedAt)
+        }
+
+        // 退款安排成立（UC-01-03 步骤 3）：为借款员工建立退款待办，与发起人无关——
+        // 财务代借款人发起时本人也必须收到办理任务（REV-EXP-56）。
+        op markRefundRequested(requestedAt : Date) : void {
+            Assert(this.category == ExpenseApplicationCategory.advance, '只有备用金申请有退款待办')
+            Assert(requestedAt !== null, '退款安排成立时间不能为空')
+            emit advanceRefundRequested(requestedAt)
+        }
+
+        // 借款人声明退款已办理（UC-01-03 步骤 5）：同一条退款待办结束，随后转入出纳待匹配。
+        op markRefundDeclared(declaredAt : Date) : void {
+            Assert(this.category == ExpenseApplicationCategory.advance, '只有备用金申请有退款待办')
+            Assert(declaredAt !== null, '声明时间不能为空')
+            emit advanceRefundDeclared(declaredAt)
         }
 
         // UC2-T11：往来账户平账后完成备用金形式经济结清；非备用金或未放款时无动作。

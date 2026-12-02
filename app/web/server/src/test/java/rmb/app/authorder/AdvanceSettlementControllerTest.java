@@ -161,6 +161,19 @@ class AdvanceSettlementControllerTest {
                 .andExpect(jsonPath("$.code").value("REFUND_ARRANGEMENT_EXISTS"));
         assertNotNull(arrangementDAO.findRefundBySource(applicationId, APPLICATION_SOURCE));
 
+        // 3.a 退款待办：退款安排成立即出现在借款人待办取数里，金额与公司收款账号随条目给出（REV-EXP-56）
+        mockMvc.perform(get(SETTLEMENT_BASE + "/refund-tasks").session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].applicationId").value(applicationId))
+                .andExpect(jsonPath("$.items[0].applicantEmployeeId").value("S1001"))
+                .andExpect(jsonPath("$.items[0].amount").value(1000))
+                .andExpect(jsonPath("$.items[0].companyAccountNo").isNotEmpty());
+        // 出纳待办理只覆盖付款方向：退款不进出纳待办理列表
+        mockMvc.perform(get(ARRANGEMENT_BASE + "/pending").session(cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
         // 4. 步骤 5：本人声明「已办理」；重复声明拒绝
         mockMvc.perform(post(SETTLEMENT_BASE + "/" + applicationId + "/declare")
                         .session(applicant)
@@ -169,6 +182,10 @@ class AdvanceSettlementControllerTest {
                 .andExpect(jsonPath("$.refundStatus").value("declared"))
                 .andExpect(jsonPath("$.refundDeclaredBy").value("张三"))
                 .andExpect(jsonPath("$.canDeclareRefund").value(false));
+        // 声明后借款人退款待办结束，出纳出现待匹配
+        mockMvc.perform(get(SETTLEMENT_BASE + "/refund-tasks").session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
         mockMvc.perform(post(SETTLEMENT_BASE + "/" + applicationId + "/declare")
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE))
@@ -244,6 +261,15 @@ class AdvanceSettlementControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.refundStatus").value("pending"))
                 .andExpect(jsonPath("$.canDeclareRefund").value(false));
+        // 代发起也把退款待办交给借款员工本人：财务的待办里没有，借款人有一条（REV-EXP-56）
+        mockMvc.perform(get(SETTLEMENT_BASE + "/refund-tasks").session(borrower))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].applicationId").value(applicationId))
+                .andExpect(jsonPath("$.items[0].amount").value(800));
+        mockMvc.perform(get(SETTLEMENT_BASE + "/refund-tasks").session(approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(0));
 
         // 4. 财务不代声明；借款员工本人声明后进入待匹配
         mockMvc.perform(post(SETTLEMENT_BASE + "/" + applicationId + "/declare")
@@ -276,6 +302,10 @@ class AdvanceSettlementControllerTest {
         FundArrangement refund = arrangementDAO.findRefundBySource(applicationId, APPLICATION_SOURCE);
         assertNotNull(refund);
         assertTrue(Boolean.TRUE.equals(refund.isPending()));
+        // 发起后本人待办出现退款待办理
+        mockMvc.perform(get(SETTLEMENT_BASE + "/refund-tasks").session(borrower))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1));
 
         // 2. 出纳待办理清单不含退款安排（退款声明归本人，经结清页办理）
         mockMvc.perform(get(ARRANGEMENT_BASE + "/pending").session(cashier))

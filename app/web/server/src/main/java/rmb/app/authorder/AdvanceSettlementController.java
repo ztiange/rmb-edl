@@ -22,7 +22,7 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
-import rmb.app.core.fund.FundMatchOrchestrator;
+import rmb.app.core.workflow.TaskCenter;
 import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
@@ -64,6 +64,15 @@ public class AdvanceSettlementController {
     public record SettlementOptionsDto(String companyName, String companyAccountNo, String currency, String note) {
     }
 
+    // 借款人的退款待办（UC-01-03 步骤 4–5、REV-EXP-56）：金额与收付指引取该申请的退款安排，不另存一份。
+    public record AdvanceRefundTaskDto(Long taskId, Long applicationId,
+            String applicantEmployeeId, String applicantName,
+            String purpose, String costCenter, String costCenterName,
+            BigDecimal amount, String currency,
+            String companyName, String companyAccountNo,
+            Date requestedAt) {
+    }
+
     @Autowired
     private AdvanceSettlementService settlementService;
 
@@ -86,7 +95,7 @@ public class AdvanceSettlementController {
     private IObjectFactory objectFactory;
 
     @Autowired
-    private FundMatchOrchestrator fundOrchestrator;
+    private TaskCenter taskCenter;
 
     @Value("${app.evidence.company-name:}")
     private String companyName;
@@ -127,8 +136,45 @@ public class AdvanceSettlementController {
                 "CNY", "请在网银向公司账户转入欠款，附言注明姓名与备用金事由");
     }
 
+    // 本人名下的退款待办（统一待办页取数）：任务表为准，已结束的任务不出现（REV-EXP-53）。
+    // 退款安排金额与公司收款资料随条目给出，借款人不必先到结清页找金额。
+    @GetMapping("/refund-tasks")
+    @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.SETTLE_ADVANCE)
+    @Transactional(readOnly = true)
+    public Map<String, Object> refundTasks() {
+        currentEmployee();
+        List<AdvanceRefundTaskDto> items = new ArrayList<>();
+        for (TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myRefundSettlements()) {
+            ExpenseApplication application = task.target();
+            AdvanceApplicationForm form = formOf(application);
+            if (form == null || !isSettleable(form)) {
+                continue;
+            }
+            FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(), sourceOf(application));
+            if (refund == null || !Boolean.TRUE.equals(refund.isPending())) {
+                continue;
+            }
+            ApplicationProposal proposal = application.getEffectiveProposal();
+            items.add(new AdvanceRefundTaskDto(
+                    task.task().getId(),
+                    application.getId(),
+                    applicantEmployeeIdOf(application),
+                    application.getApplicant() == null ? null : application.getApplicant().getName(),
+                    proposal == null ? null : proposal.getPurpose(),
+                    proposal == null ? null : proposal.getCostCenter(),
+                    proposal == null ? null : proposal.getCostCenterName(),
+                    refund.getAmount() == null ? null : refund.getAmount().getAmount(),
+                    refund.getAmount() == null ? null : refund.getAmount().getCurrency(),
+                    blankToNull(companyName),
+                    firstCompanyAccount(),
+                    task.task().getGenDate()));
+        }
+        return Map.of("items", items, "total", items.size());
+    }
+
     // 步骤 1–3：按实际往来余额发起退款结清；金额由领域按余额生成，页面不传金额。
     // 结清发起时先自动作废空白活动草稿（REV-EXP-55），有材料的草稿仍按待评审口径处理。
+    // 退款安排成立即为借款员工建立退款待办（REV-EXP-56）。
     @PostMapping("/{applicationId}/refund")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.SETTLE_ADVANCE)
     @Transactional
@@ -145,7 +191,8 @@ public class AdvanceSettlementController {
         return toDto(application, form, employee);
     }
 
-    // 步骤 5：退款办理由借款员工本人声明「已办理」；财务可代发起但不代声明
+    // 步骤 5：退款办理由借款员工本人声明「已办理」；财务可代发起但不代声明。
+    // 声明经领域入口同时结束借款人的退款待办（REV-EXP-56），随后安排转入待匹配。
     @PostMapping("/{applicationId}/declare")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.SETTLE_ADVANCE)
     @Transactional
@@ -162,7 +209,7 @@ public class AdvanceSettlementController {
         if (!Boolean.TRUE.equals(arrangement.isPending())) {
             throw ApiRejection.badRequest("REFUND_ARRANGEMENT_DECLARED", "退款安排已声明或已匹配，不能重复声明");
         }
-        fundOrchestrator.declare(arrangement, employee.getName());
+        settlementService.declareRefund(application, employee.getName(), new Date());
         return toDto(application, formOf(application), employee);
     }
 

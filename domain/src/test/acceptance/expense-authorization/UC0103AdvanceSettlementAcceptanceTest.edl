@@ -1,13 +1,21 @@
 package rmb.domain.authorder {
 
     import java.math.BigDecimal
+    import java.util.Collection
     import java.util.Date
+    import edu.fudan.langlab.domain.task.TSKTask
+    import edu.fudan.langlab.domain.task.TSKTaskCriteria
+    import edu.fudan.langlab.domain.task.TSKTaskOwners
+    import edu.fudan.langlab.domain.task.TSKTaskStatus
+    import edu.fudan.langlab.domain.task.TSKUserOwner
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.organization.EmployeeUser
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.organization.ProcessActorDAO
     import rmb.domain.authorder.integration.AdvanceSettlementService
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
@@ -22,6 +30,7 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundArrangementTaskOps
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.fundexecution.FundDirection
     import rmb.domain.reimbursement.ExpenseEntryDAO
@@ -64,6 +73,10 @@ package rmb.domain.authorder {
         inject evidenceService : ReimbursementEvidenceService
         inject settlementService : ReimbursementSettlementService
         inject recognitionDAO : RecognitionTransactionDAO
+        inject taskOwners : TSKTaskOwners
+        inject actorDAO : ProcessActorDAO
+        inject refundTaskOps : AdvanceApplicationTaskOps
+        inject arrangementTaskOps : FundArrangementTaskOps
 
         // 已放款备用金全额退款：退款「已办理＋已匹配」后登记员工退款交易，余额归零并完成经济结清（UC-01-03 主流程）。
         test-op refundsOutstandingAdvanceAndSettles() : void {
@@ -101,7 +114,20 @@ package rmb.domain.authorder {
             val refundArrangement := settlementInitiateService.initiateRefund(application)
             assertEquals(0, refundArrangement.amount.amount.compareTo(new BigDecimal('1000')))
             assertEquals('6222-UC0103', refundArrangement.counterpartyAccount)
-            refundArrangement.declare('结清申请人', new Date())
+            // 4.a 退款安排成立即建借款人的退款待办；退款不再产生出纳的「资金安排待办理」（REV-EXP-56）
+            val refundTask := takeTask(applicant, 'AdvanceRefundTask')
+            assertEquals(TSKTaskStatus.processing, refundTask.status)
+            assertEquals(applicant.employeeId, ownerUserId(refundTask))
+            assertEquals(application.getId(), (refundTask.extension as AdvanceRefundTask).target.getId())
+            assertEquals('备用金退款待办理：出差调研', refundTask.description)
+            assertEquals(0, arrangementTaskOps.pendingTasksOf(refundArrangement).size)
+            assertTrue(myTasks(approver).isEmpty)
+
+            // 4.b 借款人声明「已办理」→ 退款待办结束，安排转入待匹配，出纳得到匹配待办
+            settlementInitiateService.declareRefund(application, applicant.name, new Date())
+            assertEquals(TSKTaskStatus.finished, refundTask.status)
+            assertTrue(myTasks(applicant).isEmpty)
+            assertEquals(1, arrangementTaskOps.matchingTasksOf(refundArrangement).size)
             matchRefund(refundArrangement, 'B-UC0103-REFUND')
             assertTrue(refundArrangement.isMatched)
 
@@ -135,6 +161,9 @@ package rmb.domain.authorder {
             }
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertEquals(1, refundDAO.listForApplication(application.getId()).size)
+            // 拒绝不产生第二条退款待办，已结束的待办保持不变
+            assertEquals(1, refundTaskOps.refundTasksOf(application).size)
+            assertEquals(TSKTaskStatus.finished, refundTaskOps.refundTasksOf(application).head.getTask().status)
         }
 
         // 备用金报销认账形成公司欠款，差额补付「已办理＋已匹配」后登记企业补付交易，报销单与备用金形式完成两层结清（UC-01-03 V2）。
@@ -237,7 +266,10 @@ package rmb.domain.authorder {
             // 3. 从原申请发起剩余欠款退款并办理、匹配 → 登记后退款余额归零、借款经济结清
             val refund := settlementInitiateService.initiateRefund(application)
             assertEquals(0, refund.amount.amount.compareTo(new BigDecimal('400')))
-            refund.declare('部分报销人', new Date())
+            assertEquals(TSKTaskStatus.processing, takeTask(applicant, 'AdvanceRefundTask').status)
+            val partialRefundTask := takeTask(applicant, 'AdvanceRefundTask')
+            settlementInitiateService.declareRefund(application, applicant.name, new Date())
+            assertEquals(TSKTaskStatus.finished, partialRefundTask.status)
             matchRefund(refund, 'B-UC0103P-REFUND')
             transactionService.registerRefund(application, String.valueOf(refund.matchGroup.getId()),
                 new Date(), refund.amount)
@@ -288,6 +320,33 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertNull(arrangementDAO.findRefundBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+        }
+
+        // ---- 任务驱动取数：与页面待办、助手 /api/agent/work 同读任务表（REV-EXP-53） ----
+
+        // 本人名下的在办待办（口径同 ApprovalTaskQuery.myProcessingTasks）
+        private op myTasks(employee : Employee) : Collection<TSKTask> {
+            val owner := taskOwners.asTaskOwner(actorDAO.actorOf(employee))
+            val query := (findby TSKTaskCriteria())=>[
+                it.owner := owner
+                it.status := TSKTaskStatus.processing
+            ]
+            query.addASC('genDate')
+            query.list
+        }
+
+        // 领取本人名下指定类型的唯一在办待办；没有或多于一条都说明待办投影失真
+        private op takeTask(employee : Employee, taskType : String) : TSKTask {
+            val matched := myTasks(employee).filter[it.taskType == taskType]
+            assertEquals(1, matched.size)
+            matched.head
+        }
+
+        // 待办归属的登录标识：任务壳的负责人（TSKUserOwner → 员工平台身份）
+        private op ownerUserId(task : TSKTask) : String {
+            val owner := task.extension.owners.head as TSKUserOwner
+            val user := owner.user as EmployeeUser
+            user.userid
         }
 
         private op matchPayment(arrangement : FundArrangement, bankRef : String) : void {

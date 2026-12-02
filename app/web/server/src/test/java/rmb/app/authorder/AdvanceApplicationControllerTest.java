@@ -498,6 +498,40 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.outcome").value("APPROVED"));
     }
 
+    // 统一待办页的员工侧取数（UC-01-01 步骤 1、REV-EXP-53）：草稿待提交出现在任务驱动的员工待办里，
+    // 提交后销办；卡片只需事由、金额与状态，材料仍在申请页维护。
+    @Test
+    void listsAdvanceDraftInEmployeeTodoUntilSubmitted() throws Exception {
+        // 1. 准备申请人并保存草稿
+        String costCenter = "CC-TODO-1";
+        MockHttpSession applicant = sessionOf(newClaimant("A1101", "张三", "6222-A1101"));
+        seedFixtures("A1101", costCenter, "100000");
+        long applicationId = createDraft(applicant, "出差调研", costCenter, "1000");
+
+        // 2. 员工待办出现「备用金申请」草稿
+        mockMvc.perform(get("/api/todo/employee").session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.employeeId").value("A1101"))
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].objectType").value("advanceApplication"))
+                .andExpect(jsonPath("$.items[0].objectId").value(applicationId))
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceDraft"))
+                .andExpect(jsonPath("$.items[0].status").value("draft"))
+                .andExpect(jsonPath("$.items[0].statusLabel").value("草稿"))
+                .andExpect(jsonPath("$.items[0].amount").value(1000));
+
+        // 3. 提交后草稿待办销办 → 员工待办为空（提交要求「财务审批」职责已指定）
+        newApprover("A2100", "李四", "6222-A2100");
+        dutyDAO.assign(DutyCode.financeApproval, "A2100");
+        mockMvc.perform(post(BASE + "/" + applicationId + "/submit")
+                        .session(applicant)
+                        .header(CSRF_HEADER, "XMLHttpRequest"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get("/api/todo/employee").session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
     // 员工建档（自动开通同工号账号并绑定流程身份）+ 报销经办角色 + 已完成首改
     private Account newClaimant(String employeeId, String name, String accountNo) {
         Account account = newEmployee(employeeId, name, accountNo);

@@ -556,6 +556,36 @@ class ReimbursementFilingControllerTest {
                 .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(2)));
     }
 
+    // 统一待办页的员工侧取数（UC-02-03 草稿、REV-EXP-53）：直报草稿待提交出现在员工待办里，作废后销办。
+    @Test
+    void listsDirectFilingDraftInEmployeeTodoUntilAbandoned() throws Exception {
+        // 1. 准备员工与归属，创建直报填报草稿
+        String costCenter = "CC-FILE-TODO";
+        MockHttpSession session = sessionOf(newClaimant("F1101", "张三", "6222-F1101", costCenter));
+        long filingId = createFiling(session, "直报住宿", costCenter);
+
+        // 2. 员工待办出现「直报填报」草稿
+        mockMvc.perform(get("/api/todo/employee").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].objectType").value("directFiling"))
+                .andExpect(jsonPath("$.items[0].objectId").value(filingId))
+                .andExpect(jsonPath("$.items[0].taskType").value("filingDraft"))
+                .andExpect(jsonPath("$.items[0].status").value("draft"));
+
+        // 3. 作废草稿 → 待办销办，员工待办为空
+        mockMvc.perform(post(BASE + "/" + filingId + "/abandon")
+                        .session(session)
+                        .header(CSRF_HEADER, "XMLHttpRequest")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"不再报销\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("abandoned"));
+        mockMvc.perform(get("/api/todo/employee").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
     private long createFiling(MockHttpSession session, String purpose, String costCenter) throws Exception {
         MvcResult created = mockMvc.perform(post(BASE)
                         .session(session)

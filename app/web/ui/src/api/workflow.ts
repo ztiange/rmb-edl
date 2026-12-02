@@ -1,3 +1,4 @@
+import { api } from './client';
 import { advanceApprovalsApi, type PendingApprovalItem, type TaskAction } from './authorder';
 import { reimbursementApprovalsApi, type PendingFilingApproval } from './reimbursement';
 
@@ -101,3 +102,30 @@ export function decideApprovalTask(
     ? reimbursementApprovalsApi.approve(id, comment)
     : reimbursementApprovalsApi.reject(id, comment);
 }
+
+// 员工侧待办（UC-01-01 步骤 1、V2、V3；UC-02-02/UC-02-03 草稿与驳回）：
+// 与审批、资金、退款同一待办页展示，取数以任务表为准（REV-EXP-53）。
+export type EmployeeTodoObject = 'advanceApplication' | 'directFiling' | 'advanceFiling';
+
+export interface EmployeeTodoItem {
+  taskId: number;
+  taskType: string;
+  objectType: EmployeeTodoObject;
+  objectId: number;
+  title: string | null;
+  status: string;
+  statusLabel: string;
+  amount: number | null;
+  currency: string | null;
+  since: string | null;
+}
+
+export interface EmployeeTodoPage {
+  items: EmployeeTodoItem[];
+  total: number;
+  employeeId: string;
+}
+
+export const employeeTodosApi = {
+  list: () => api.get<EmployeeTodoPage>('/api/todo/employee'),
+};

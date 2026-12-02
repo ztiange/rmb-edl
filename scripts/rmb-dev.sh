@@ -211,6 +211,19 @@ start_channel() {
 
 cmd_start() {
   mkdir -p "$RUN_DIR"
+  # 助手通道的落锤确认（D7）由 rmb-agent-dev.sh 记录在 $RUN_DIR/agent.confirm。
+  # 直接用本脚本 start / restart 时按记录恢复：否则一次普通重启会静默把 dev-direct-confirm
+  # 关回 false，助手侧的提交、批准、声明、匹配全部变成 403 CONFIRM_CHANNEL_REQUIRED。
+  # 显式传入的 RMB_AGENT_DEV_CONFIRM 优先，本脚本不改变默认值（仓库默认仍是 false）。
+  if [ -z "${RMB_AGENT_DEV_CONFIRM:-}" ] && [ -f "$RUN_DIR/agent.confirm" ]; then
+    RMB_AGENT_DEV_CONFIRM="$(cat "$RUN_DIR/agent.confirm")"
+    export RMB_AGENT_DEV_CONFIRM
+  fi
+  # 同理恢复会话内确认（A 档）：记录为 true 时按「先亮摘要、员工认可后再落锤」启动。
+  if [ -z "${RMB_AGENT_CONFIRM_IN_CHAT:-}" ] && [ -f "$RUN_DIR/agent.confirm-in-chat" ]; then
+    RMB_AGENT_CONFIRM_IN_CHAT="$(cat "$RUN_DIR/agent.confirm-in-chat")"
+    export RMB_AGENT_CONFIRM_IN_CHAT
+  fi
   start_db
   stage_jar web "$WEB_JAR"
   stage_jar agent "$AGENT_JAR"

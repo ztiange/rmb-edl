@@ -52,7 +52,7 @@
 
 - 待匹配资金安排列表是「已执行确认且未匹配」条件下的集合视图，不建独立实体；进入、移出、重试与解除恢复规则以 [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md) 为权威；其待办由 `task-driven.edl` 的 `ArrangementMatchingTask` 承载（[REV-EXP-53](../../../doc/decisions/2026-12-01-task-driven-task-entity.md)）；
 - 流水金额按正数存储、方向单列，原始行内容完整保留；不以金额正负号表达方向（[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)）；
-- 待办理安排列表是「尚未登记办理声明」条件下的集合视图（[UC-01-01 步骤 7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)），同样不建独立实体；其待办由 `task-driven.edl` 的 `ArrangementPendingTask` 承载，归属按「出纳」职责取唯一员工——职责未指定时形成安排失败（[REV-EXP-53](../../../doc/decisions/2026-12-01-task-driven-task-entity.md)）；
+- 待办理安排列表是「尚未登记办理声明」条件下的集合视图（[UC-01-01 步骤 7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)），同样不建独立实体；其待办由 `task-driven.edl` 的 `ArrangementPendingTask` 承载，归属按「出纳」职责取唯一员工——职责未指定时形成安排失败（[REV-EXP-53](../../../doc/decisions/2026-12-01-task-driven-task-entity.md)）。该列表与待办只覆盖付款方向（放款、补付）：退款由借款员工办理，待办挂费用申请单的 `AdvanceRefundTask`，本模块不建退款待办理（[REV-EXP-56](../../../doc/decisions/2026-12-01-advance-refund-task.md)）；
 - 匹配组不设「已使用」状态：退款匹配是否已用于退款登记是消费方的登记事实，付款匹配的关账冻结由 UC3 提供，本模块不持有使用标记，解除边界以守卫表达（图 06a）；
 - 匹配明细不建独立对象：匹配组—流水关联承载全额分配，匹配净额为派生属性；
 - 未匹配流水不定性：只入库留档，不设认领池、不判定归属（UC-13-01 §7）。
@@ -87,7 +87,7 @@
 | --- | --- | --- | --- | --- |
 | 批量导入流水 | 出纳 | 已解析的流水行（账户、流水号、方向、金额、日期、原始行），文件解析在应用层（[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)） | 整批入库或整批拒绝，批次留痕 | [UC-13-01 步骤 1–4](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-01-批量导入流水.md)、V1/V3/V4/V5 |
 | 形成资金安排 | 来源业务（经编排） | `FundSourceRef` 绑定、收付方向、金额、对方账号、匹配基准日期 | 安排成立并定格来源，待办理 | [REV-EXP-37](../../../doc/decisions/2026-11-17-fund-arrangement-source.md) |
-| 查询待办理安排 | 出纳、应用编排 | — | 尚未登记办理声明的安排（含来源与方向） | [UC-01-01 步骤 7–8](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md) |
+| 查询待办理安排 | 出纳、应用编排 | — | 尚未登记办理声明的付款安排（含来源与方向） | [UC-01-01 步骤 7–8](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md) |
 | 登记执行确认 | 所属业务用例（经编排） | 安排标识、声明人、时间 | 已办理，进入待匹配列表；付款安排同时成立放款或补付 | [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md) |
 | 发起核对 | 出纳 | 从待匹配列表发起（自动优先） | 匹配组成立、安排已匹配并销办；未成立保留重试 | [UC-13-02 步骤 1–4](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md)、V5 |
 | 人工匹配 | 出纳 | 安排及选定流水 | 全部匹配规则校验，通过后同自动匹配结果 | UC-13-02 V1 |
@@ -113,7 +113,7 @@
 | --- | --- | --- |
 | 访问控制 | 受保护动作权限判定 | 导入、匹配、解除动作门禁；解除权限按应用动作判定（[00-architecture §3](../00-architecture/00-architecture.md)、REV-EXP-30） |
 | 流程引擎 | 审批待办与匹配待办建立、销办、责任人查询 | 流程待办与资金执行任务同表承载（[流程引擎公共衔接](../../../spec/cross-cutting/workflow-integration.md)、[REV-EXP-53](../../../doc/decisions/2026-12-01-task-driven-task-entity.md)） |
-| 组织与员工（流程职责） | 按「出纳」职责读取唯一员工并适配为待办负责人 | 待办理与待匹配待办的归属；职责未指定则形成安排失败（[UC-11-05](../../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)、[REV-EXP-53](../../../doc/decisions/2026-12-01-task-driven-task-entity.md)） |
+| 组织与员工（流程职责） | 按「出纳」职责读取唯一员工并适配为待办负责人 | 付款方向的待办理与待匹配待办的归属；职责未指定则形成安排失败；退款待办归借款员工，不经本职责（[UC-11-05](../../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)、[REV-EXP-53](../../../doc/decisions/2026-12-01-task-driven-task-entity.md)、[REV-EXP-56](../../../doc/decisions/2026-12-01-advance-refund-task.md)） |
 | 公司账户登记（前置配置） | 流水所属公司账户已登记，且与文件抬头账号一致 | 导入前置条件（UC-13-01 §3、[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)） |
 
 ### 3.5 消息接口

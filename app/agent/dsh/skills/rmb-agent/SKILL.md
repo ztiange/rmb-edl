@@ -33,6 +33,7 @@ version: 2
 | 备用金填报：引用已放款申请、整单保存、提交、作废 | 流水批次（`statementBatches`） |
 | 审批人：批准备用金申请（`approve` / `reject`）、批准报销（`approveFiling` / `rejectFiling`） | 公司开票信息（`company`：抬头与税号） |
 | 出纳：执行确认（声明已办理）；资金执行：自动/人工核对、解除匹配 | |
+| 备用金退款结清：借款人声明退款已办理（`declareRefund`） | 退款安排金额与到账核对（只读） |
 | 流水导入：预览分类、整批导入 | |
 
 不在本通道的：组织与权限管理（管理端操作）。审批办理属审批人：令牌所代表的员工没有审批权限时，
@@ -82,12 +83,17 @@ version: 2
 资金安排（`arrangement.status`）：`pending` → `declare`；`declared` → `matchAuto` / `matchManual`；`matched` → 无。
 匹配组（`match.actions`）：`active` → `release`。
 
+备用金退款待办（`taskType = advanceRefund`，`objectType = advanceSettlement`）：退款安排成立即为借款员工建立，
+金额与公司收款账号随条目给出；借款人办理网银退款后声明已办理（`declareRefund`），待办结束、安排转入出纳待匹配。
+
 ### 1.3 不能弄错的业务口径
 
 1. **放款 ≠ 到账**。付款在出纳执行确认时即登记放款/补付，不等流水匹配；系统只登记「已放款」与往来余额，从不判定银行到账；不要说「钱已到账」。
 2. **金额是十进制字符串 + 币种**（`"3500.00"` + `CNY`），不要转浮点、不要跨币种求和。
 3. **审批只接受原样全额批准**，没有「核准金额」这回事。
 4. **退款安排的执行确认归借款员工本人**，出纳不能代声明；退款仍须流水匹配确认到账后才登记。
+   退款安排成立后，借款人会在待办里收到「备用金退款待办理」（`advanceRefund`），声明后即结束；
+   财务可以代发起结清，但待办与声明始终归借款人。
 5. **凭证先选入报销单并由本单独占，再与消费明细配对**；草稿允许已选未配对，提交时每行消费都要有已配对票据，且本单已选票据必须全部恰好配对一次。
 6. **直报草稿不产生费用申请与往来账户**；提交时申请生效、开户与报销单提交同成败。
 7. **开票抬头与税号只有一份**：以公司登记为准（`company`），收票时购买方两项必须与它逐字一致；
@@ -97,7 +103,7 @@ version: 2
 
 ### 2.1 先看待办
 
-`rmb_work` 返回当前人的待办列表，每条有 `taskId`、`taskType`、`objectType`、`objectId`、`status`、`actions`。流程任务（审批）与实体任务（填报/出纳/匹配）在同一个任务表里，`taskType` 说明是哪种待办（`advanceApproval`、`reimbursementApproval`、`filingDraft`、`arrangementPending` 等），`objectType`/`objectId` 说明这条待办该对哪个对象办理；审批类待办的 `objectId` 就是审批单 id，直接作为 `approvalId` 传给对应的 approve / reject 动作。
+`rmb_work` 返回当前人的待办列表，每条有 `taskId`、`taskType`、`objectType`、`objectId`、`status`、`actions`。流程任务（审批）与实体任务（填报/出纳/匹配/退款）在同一个任务表里，`taskType` 说明是哪种待办（`advanceApproval`、`reimbursementApproval`、`filingDraft`、`arrangementPending`、`advanceRefund` 等），`objectType`/`objectId` 说明这条待办该对哪个对象办理；审批类待办的 `objectId` 就是审批单 id，直接作为 `approvalId` 传给对应的 approve / reject 动作。
 **actions 由服务端算好**（状态机 ∧ 权限 ∧ 职责），不要自己从状态推断下一步；`blockedReason` 说明为什么现在没得办。
 
 ### 2.2 读事实
@@ -118,6 +124,8 @@ version: 2
 | 某张直报填报（含明细与票据） | `rmb_read {objectType:'filing', id}` |
 | 我的备用金填报 | `rmb_read {objectType:'advanceFiling'}` |
 | 某张备用金填报 | `rmb_read {objectType:'advanceFiling', id}` |
+| 我的备用金退款待办 | `rmb_read {objectType:'advanceSettlement'}`（含应退金额与公司收款账号） |
+| 某笔备用金退款待办 | `rmb_read {objectType:'advanceSettlement', id: 费用申请id}` |
 | 本单消费明细 | `rmb_read {objectType:'entries'}`（含 `filingId`、`used`） |
 | 可引用的票据 | `rmb_read {objectType:'invoices'}` |
 | 流水导入批次 | `rmb_read {objectType:'statementBatches'}` |
@@ -137,6 +145,7 @@ version: 2
 | `approve` / `reject` | approvalId（备用金申请审批单 id）, comment | **确认** |
 | `approveFiling` / `rejectFiling` | approvalId（报销审批单 id，取自待办 `objectId`）, comment | **确认** |
 | `declare` | arrangementId | **确认** |
+| `declareRefund` | applicationId（备用金申请 id，取自退款待办 `objectId`） | **确认** |
 | `matchAuto` / `matchManual` | arrangementId（人工另需 statementIds） | **确认** |
 | `releaseMatch` | matchId | **确认** |
 | `createFiling` | purpose, costCenter | 提议 |

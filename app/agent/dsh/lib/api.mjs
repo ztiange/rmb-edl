@@ -81,6 +81,10 @@ export function createAgentClient(options = {}) {
       call('GET', `/api/agent/filing-approvals/${idOf(id)}/filing`, { requestId }),
     arrangements: (requestId) => call('GET', '/api/agent/arrangements', { requestId }),
     arrangement: (id, requestId) => call('GET', `/api/agent/arrangements/${idOf(id)}`, { requestId }),
+    // 读：借款人的备用金退款待办（UC-01-03 步骤 4–5、REV-EXP-56）
+    advanceSettlements: (requestId) => call('GET', '/api/agent/advance-settlements', { requestId }),
+    advanceSettlement: (id, requestId) =>
+      call('GET', `/api/agent/advance-settlements/${idOf(id)}`, { requestId }),
     candidates: (arrangementId, requestId) =>
       call('GET', `/api/agent/arrangements/${idOf(arrangementId)}/candidates`, { requestId }),
     activeMatches: (requestId) => call('GET', '/api/agent/matches/active', { requestId }),
@@ -178,6 +182,9 @@ export function createAgentClient(options = {}) {
     // 写：出纳与资金执行
     declare: (id, confirmId, requestId) =>
       call('POST', `/api/agent/arrangements/${idOf(id)}/declare`, { requestId, confirmId }),
+    // 写：借款人声明备用金退款已办理（发起与声明归本人，出纳不代声明）
+    declareRefund: (applicationId, confirmId, requestId) =>
+      call('POST', `/api/agent/advance-settlements/${idOf(applicationId)}/declare`, { requestId, confirmId }),
     matchAuto: (arrangementId, confirmId, requestId) =>
       call('POST', '/api/agent/matches/auto', { body: { arrangementId }, requestId, confirmId }),
     matchManual: (arrangementId, statementIds, confirmId, requestId) =>

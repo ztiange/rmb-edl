@@ -88,6 +88,19 @@ public final class Facts {
     public record MatchList(String asOf, List<Match> items) {
     }
 
+    // 备用金退款待办（UC-01-03 步骤 4–5、REV-EXP-56）：金额与公司收款资料取该申请的退款安排；
+    // 声明「已办理」后待办结束、安排转入出纳核对到账。
+    public record RefundSettlement(Long applicationId, String applicantName, String applicantEmployeeId,
+            String purpose, String costCenter, String costCenterName, String amount, String currency,
+            String companyName, String companyAccountNo, String requestedAt, Actions actions) {
+    }
+
+    public record RefundSettlementList(String asOf, List<RefundSettlement> items) {
+    }
+
+    public record RefundSettlementDetail(String asOf, RefundSettlement settlement) {
+    }
+
     // 统一待办：任务驱动的入口——助手先看有哪些事要办，再看每件事能办什么。
     // taskId/taskType 指向任务表的任务壳（流程任务与实体任务同一张表）；objectType/objectId 是办理对象。
     public record WorkItem(Long taskId, String taskType, String objectType, Long objectId, String title,

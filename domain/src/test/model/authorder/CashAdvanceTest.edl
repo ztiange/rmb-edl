@@ -6,13 +6,17 @@ package rmb.domain.authorder {
     import rmb.domain.organization.Employee
     import rmb.domain.organization.EmployeeDAO
     import edu.fudan.langlab.domain.workflow.ProcessManager
+    import edu.fudan.langlab.domain.task.TSKTask
+    import edu.fudan.langlab.domain.task.TSKTaskStatus
     import edu.fudan.langlab.domain.task.TSKUserOwner
     import rmb.domain.organization.EmployeeUser
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.organization.ProcessActorDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
+    import rmb.domain.authorder.integration.AdvanceSettlementService
     import rmb.domain.authorder.AdvanceApplicationForm
+    import rmb.domain.authorder.AdvanceApplicationTaskOps
     import rmb.domain.authorder.DisbursementTransactionDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
@@ -22,6 +26,7 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundArrangementTaskOps
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
@@ -46,6 +51,9 @@ package rmb.domain.authorder {
         inject actorDAO : ProcessActorDAO
         inject approvalService : ExpenseApplicationApprovalService
         inject processManager : ProcessManager
+        inject settlementService : AdvanceSettlementService
+        inject refundTaskOps : AdvanceApplicationTaskOps
+        inject arrangementTaskOps : FundArrangementTaskOps
 
         // UC-01-01 主流程 1–4 + §7 提交即冻结：收款账户是外部主数据快照，方案提交后不可改。
         test-op submitsAndFreezesProposal() : void {
@@ -529,6 +537,51 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-010', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
         }
 
+        // UC-01-03 步骤 3–5 + REV-EXP-56：退款安排成立即为借款员工建立「备用金退款待办理」，
+        // 借款人声明「已办理」即结束；付款安排的待办理仍归出纳，借款人不会提前收到退款待办。
+        test-op refundTaskFollowsRefundArrangement() : void {
+            // 1. 准备员工并完成 1000 元备用金审批：付款安排成立，待办理待办归出纳
+            val employee := employeeDAO.^create('E011', '退款甲')
+            seedFixtures('E011', 'CC-011', '6222-0011', '退款甲', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
+            val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-011', money(new BigDecimal('1000')))
+            application.submit(employee, new Date())
+            advanceForm(application).approveAndActivate(new Date())
+            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertEquals(1, arrangementTaskOps.pendingTasksOf(payment).size)
+            // 付款安排不是退款，不建立借款人退款待办
+            assertEquals(0, refundTaskOps.refundTasksOf(application).size)
+
+            // 2. 出纳执行确认并登记放款 → 待办理销办；借款人仍无退款待办
+            payment.declare('出纳A', new Date())
+            applicationService.registerDisbursement(application, new Date())
+            assertEquals(TSKTaskStatus.finished, arrangementTaskOps.pendingTasksOf(payment).head.getTask().status)
+            assertEquals(0, refundTaskOps.refundTasksOf(application).size)
+
+            // 3. 发起退款结清 → 借款人出现退款待办（归属本人、尚在办理），退款安排不再产生出纳待办理
+            val refund := settlementService.initiateRefund(application)
+            assertEquals(1, refundTaskOps.refundTasksOf(application).size)
+            val refundTask := refundTaskOps.refundTasksOf(application).head
+            assertEquals(TSKTaskStatus.processing, refundTask.getTask().status)
+            assertEquals(employee.employeeId, ownerUserId(refundTask.getTask()))
+            assertEquals('备用金退款待办理：出差调研', refundTask.getTask().description)
+            assertEquals(0, arrangementTaskOps.pendingTasksOf(refund).size)
+
+            // 4. 借款人声明「已办理」 → 退款待办结束、安排转入待匹配（出纳的匹配待办另建）
+            settlementService.declareRefund(application, employee.name, new Date())
+            assertEquals(TSKTaskStatus.finished, refundTask.getTask().status)
+            assertTrue(refund.isDeclared)
+            assertEquals(1, arrangementTaskOps.matchingTasksOf(refund).size)
+
+            // 5. 重复声明 → 应被拒绝，待办与安排状态保持不变
+            try {
+                settlementService.declareRefund(application, employee.name, new Date())
+                fail('duplicate refund declaration should be rejected')
+            } catch (e : Exception) {
+            }
+            assertEquals(TSKTaskStatus.finished, refundTask.getTask().status)
+            assertTrue(refund.isDeclared)
+        }
+
         // UC-01-02 主流程：直报提交即生效，不开审批、不占预算，并开立零余额往来账户。
         test-op directApplicationBecomesEffectiveAndOpensAccount() : void {
             // 1. 准备员工并创建直报申请 → 草稿，方案形式为直报
@@ -623,6 +676,13 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.cashier, 'E-CASHIER')
         }
 
+
+        // 待办归属的登录标识：任务壳的负责人（TSKUserOwner → 员工平台身份）
+        private op ownerUserId(task : TSKTask) : String {
+            val owner := task.extension.owners.head as TSKUserOwner
+            val user := owner.user as EmployeeUser
+            user.userid
+        }
 
         private op money(amount : BigDecimal) : Money {
             val result := new Money

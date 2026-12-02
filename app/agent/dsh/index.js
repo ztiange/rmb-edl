@@ -164,6 +164,7 @@ function readTool() {
       '按对象类型读取事实：approval（备用金申请审批单，省略 id 取本人待办列表）、filingApproval（报销审批单，省略 id 取本人待办列表）、' +
       'filingApprovalFiling（报销审批单所审的整单，含明细与票据，需审批单 id）、arrangement（资金安排，省略 id 取列表）、' +
       'candidates（某安排的候选流水，需 arrangementId）、matches（有效匹配组）、filing / advanceFiling（两种填报）、' +
+      'advanceSettlement（备用金退款待办，省略 id 取本人待办列表）、' +
       'entries（消费主张）、invoices（票据）、statementBatches（流水批次）、company（公司开票抬头与税号）。' +
       '只读；不属本人的对象返回 not_found。',
     parameters: {
@@ -181,6 +182,7 @@ function readTool() {
             'matches',
             'filing',
             'advanceFiling',
+            'advanceSettlement',
             'entries',
             'invoices',
             'statementBatches',
@@ -216,6 +218,9 @@ function readTool() {
           case 'advanceFiling':
             return ok(id ? await client().advanceFiling(id, requestId)
               : await client().advanceFilings({}, requestId))
+          case 'advanceSettlement':
+            return ok(id ? await client().advanceSettlement(id, requestId)
+              : await client().advanceSettlements(requestId))
           case 'statementBatches':
             return ok(await client().statementBatches(requestId))
           case 'company':
@@ -286,6 +291,7 @@ function actTool() {
             'approveFiling',
             'rejectFiling',
             'declare',
+            'declareRefund',
             'matchAuto',
             'matchManual',
             'releaseMatch',
@@ -407,6 +413,8 @@ function actTool() {
             return ok(await client().rejectFiling(args?.approvalId, args?.comment, args?.confirm, requestId))
           case 'declare':
             return ok(await client().declare(args?.arrangementId, args?.confirm, requestId))
+          case 'declareRefund':
+            return ok(await client().declareRefund(args?.applicationId, args?.confirm, requestId))
           case 'matchAuto':
             return ok(await client().matchAuto(args?.arrangementId, args?.confirm, requestId))
           case 'matchManual':

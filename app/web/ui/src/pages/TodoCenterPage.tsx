@@ -20,6 +20,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
+  advanceSettlementsApi,
+  type AdvanceRefundTaskItem,
+} from '../api/authorder';
+import {
   fundConfirmationApi,
   pendingArrangementsApi,
   type PendingArrangementItem,
@@ -27,9 +31,11 @@ import {
 } from '../api/fundexecution';
 import {
   decideApprovalTask,
+  employeeTodosApi,
   fetchApprovalTasks,
   type ApprovalKind,
   type ApprovalTask,
+  type EmployeeTodoItem,
   type TaskAction,
 } from '../api/workflow';
 import { useAuth } from '../auth/AuthContext';
@@ -37,12 +43,14 @@ import { PERM } from '../auth/permissions';
 import FilingDetailDrawer from '../components/FilingDetailDrawer';
 import { errorText, formatDate, formatElapsed, formatMoney } from '../utils/format';
 
-type Category = 'approval' | 'arrangement' | 'match';
+type Category = 'approval' | 'arrangement' | 'match' | 'refund' | 'employee';
 
 const CATEGORY_LABEL: Record<Category, string> = {
   approval: '审批',
   arrangement: '资金办理',
   match: '资金匹配',
+  refund: '备用金退款',
+  employee: '员工办理',
 };
 
 const SUBJECT: Record<ApprovalKind, string> = {
@@ -67,12 +75,25 @@ const OK_TEXT: Record<ApprovalKind, Record<string, string>> = {
   reimbursement: { approve: '批准并认账', reject: '驳回' },
 };
 
-// 统一待办条目：三类待办同一入口，卡片按办理类型表达不同的关键信息（审批看事由与金额，
-// 资金办理看收款账户与金额，资金匹配看流水口径与声明人），动作区各自承载该类型的办理动作。
+// 统一待办条目：五类待办同一入口，卡片按办理类型表达不同的关键信息（审批看事由与金额，
+// 资金办理看收款账户与金额，资金匹配看流水口径与声明人，备用金退款看应退金额与公司收款账户，
+// 员工待办看草稿/驳回状态与金额），动作区各自承载该类型的办理动作。
 type TodoEntry =
   | { key: string; category: 'approval'; since: string | null; record: ApprovalTask }
   | { key: string; category: 'arrangement'; since: string | null; record: PendingArrangementItem }
-  | { key: string; category: 'match'; since: string | null; record: PendingMatchArrangementItem };
+  | { key: string; category: 'match'; since: string | null; record: PendingMatchArrangementItem }
+  | { key: string; category: 'refund'; since: string | null; record: AdvanceRefundTaskItem }
+  | { key: string; category: 'employee'; since: string | null; record: EmployeeTodoItem };
+
+// 员工待办的业务页：统一待办只给出入口，材料维护与提交仍在各自业务页办理
+const EMPLOYEE_TODO: Record<
+  EmployeeTodoItem['objectType'],
+  { subject: string; route: string }
+> = {
+  advanceApplication: { subject: '备用金申请', route: '/authorder/advance-applications' },
+  directFiling: { subject: '直报填报', route: '/reimbursement/direct-filings' },
+  advanceFiling: { subject: '备用金填报', route: '/reimbursement/advance-filings' },
+};
 
 // 资金类待办的明细抽屉：卡片只列关键字段，抽屉补全来源、方向、账户与形成/声明时间；
 // 声明、匹配与解除仍在资金办理页执行，抽屉只提供跳转入口（办理受该页端点门禁）。
@@ -183,8 +204,9 @@ function TodoCard(props: {
   );
 }
 
-// 统一待办入口：本人名下在办的审批任务（流程任务表归属）、出纳待办理与待匹配安排。
-// 三类待办分开加载、分开报错——某一类失败不影响其余待办可见，避免统一入口整页变空；
+// 统一待办入口：本人名下在办的审批任务（流程任务表归属）、出纳待办理与待匹配安排、
+// 借款人的备用金退款待办理（UC-01-03 步骤 4–5、REV-EXP-56），以及员工侧的申请/填报草稿与驳回待办。
+// 五类待办分开加载、分开报错——某一类失败不影响其余待办可见，避免统一入口整页变空；
 // 审批动作由任务类型声明（actions），办理仍受各端点业务权限门禁（REV-ORG-08：职责指定不赋权）。
 export default function TodoCenterPage() {
   const { can } = useAuth();
@@ -194,6 +216,10 @@ export default function TodoCenterPage() {
   const filingEnabled = can(PERM.approveFiling);
   const approvalEnabled = advanceEnabled || filingEnabled;
   const fundEnabled = can(PERM.handleArrangement);
+  // 备用金退款待办归借款员工本人：持有结清权限的员工才可能有这类待办
+  const refundEnabled = can(PERM.settleAdvance);
+  // 员工侧待办：申请、直报填报与备用金填报三类办理权限任一即可
+  const employeeEnabled = can(PERM.applyAdvance) || can(PERM.fileDirect) || can(PERM.fileAdvance);
 
   const [filter, setFilter] = useState<'all' | Category>('all');
   const [decision, setDecision] = useState<{ action: TaskAction; record: ApprovalTask } | null>(null);
@@ -216,6 +242,16 @@ export default function TodoCenterPage() {
     queryKey: ['todo', 'matches'],
     queryFn: () => fundConfirmationApi.pendingMatch(),
     enabled: fundEnabled,
+  });
+  const refundQuery = useQuery({
+    queryKey: ['todo', 'refunds'],
+    queryFn: () => advanceSettlementsApi.refundTasks(),
+    enabled: refundEnabled,
+  });
+  const employeeQuery = useQuery({
+    queryKey: ['todo', 'employee'],
+    queryFn: () => employeeTodosApi.list(),
+    enabled: employeeEnabled,
   });
 
   const refreshTodo = async () => {
@@ -241,6 +277,16 @@ export default function TodoCenterPage() {
       // 声明后该安排转入待匹配，抽屉里的原件快照已过期，先关闭再刷新
       setFundDetail(null);
       message.success('已登记办理声明，该安排转入资金匹配待办');
+      await refreshTodo();
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  // 借款人声明退款已办理：任务随之结束、安排转入出纳待匹配（UC-01-03 步骤 5、REV-EXP-56）
+  const refundDeclareMutation = useMutation({
+    mutationFn: (applicationId: number) => advanceSettlementsApi.declare(applicationId),
+    onSuccess: async () => {
+      message.success('已声明退款已办理，等待出纳核对到账');
       await refreshTodo();
     },
     onError: (error) => message.error(errorText(error)),
@@ -279,6 +325,12 @@ export default function TodoCenterPage() {
     ...(matchQuery.data?.items ?? []).map(
       (record): TodoEntry => ({ key: `match:${record.id}`, category: 'match', since: record.declaredAt, record }),
     ),
+    ...(refundQuery.data?.items ?? []).map(
+      (record): TodoEntry => ({ key: `refund:${record.taskId}`, category: 'refund', since: record.requestedAt, record }),
+    ),
+    ...(employeeQuery.data?.items ?? []).map(
+      (record): TodoEntry => ({ key: `employee:${record.taskId}`, category: 'employee', since: record.since, record }),
+    ),
   ];
   const sorted = sortByWaiting(entries);
   const visible = filter === 'all' ? sorted : sorted.filter((entry) => entry.category === filter);
@@ -294,12 +346,19 @@ export default function TodoCenterPage() {
   if (fundEnabled && matchQuery.isError) {
     failures.push({ label: '待匹配安排', error: matchQuery.error, retry: () => void matchQuery.refetch() });
   }
+  if (refundEnabled && refundQuery.isError) {
+    failures.push({ label: '备用金退款待办', error: refundQuery.error, retry: () => void refundQuery.refetch() });
+  }
+  if (employeeEnabled && employeeQuery.isError) {
+    failures.push({ label: '员工待办', error: employeeQuery.error, retry: () => void employeeQuery.refetch() });
+  }
 
   const loading =
-    (approvalEnabled && approvalsQuery.isLoading) || (fundEnabled && (pendingQuery.isLoading || matchQuery.isLoading));
+    (approvalEnabled && approvalsQuery.isLoading) || (fundEnabled && (pendingQuery.isLoading || matchQuery.isLoading))
+    || (refundEnabled && refundQuery.isLoading) || (employeeEnabled && employeeQuery.isLoading);
   const filterOptions = [
     { label: `全部 ${entries.length}`, value: 'all' },
-    ...(['approval', 'arrangement', 'match'] as Category[])
+    ...(['approval', 'arrangement', 'match', 'refund', 'employee'] as Category[])
       .filter((category) => countOf(category) > 0)
       .map((category) => ({ label: `${CATEGORY_LABEL[category]} ${countOf(category)}`, value: category })),
   ];
@@ -385,6 +444,80 @@ export default function TodoCenterPage() {
         />
       );
     }
+    if (entry.category === 'refund') {
+      const record = entry.record;
+      return (
+        <TodoCard
+          key={entry.key}
+          subject="备用金结清"
+          subjectColor="gold"
+          badge="待我退款"
+          title={record.purpose ?? '备用金退款'}
+          meta={[
+            { label: '应退金额', value: formatMoney(record.amount, record.currency) },
+            { label: '公司收款账号', value: record.companyAccountNo ?? '未配置' },
+            { label: '费用归属', value: record.costCenterName ?? '-' },
+          ]}
+          sinceLabel="退款安排形成于"
+          since={record.requestedAt}
+          actions={[
+            <Popconfirm
+              key="declareRefund"
+              title="确认已完成网银退款？"
+              description="登记后该笔退款转入出纳核对到账，等待流水匹配"
+              okText="确认已办理"
+              cancelText="取消"
+              onConfirm={() => refundDeclareMutation.mutate(record.applicationId)}
+            >
+              <Button
+                size="small"
+                type="primary"
+                loading={
+                  refundDeclareMutation.isPending
+                  && refundDeclareMutation.variables === record.applicationId
+                }
+              >
+                登记已办理
+              </Button>
+            </Popconfirm>,
+            <Button
+              key="settlement"
+              size="small"
+              onClick={() => navigate('/authorder/advance-settlements')}
+            >
+              到结清页处理
+            </Button>,
+          ]}
+        />
+      );
+    }
+    if (entry.category === 'employee') {
+      const record = entry.record;
+      const todo = EMPLOYEE_TODO[record.objectType] ?? { subject: '员工待办', route: '/' };
+      return (
+        <TodoCard
+          key={entry.key}
+          subject={todo.subject}
+          subjectColor="geekblue"
+          badge={record.status === 'rejected' ? '被驳回待修改' : '待我办理'}
+          title={record.title ?? '未填写公务事由'}
+          meta={[
+            { label: '状态', value: record.statusLabel },
+            {
+              label: '金额',
+              value: record.amount === null ? '-' : formatMoney(record.amount, record.currency),
+            },
+          ]}
+          sinceLabel="待办生成于"
+          since={record.since}
+          actions={[
+            <Button key="open" size="small" type="primary" onClick={() => navigate(todo.route)}>
+              去办理
+            </Button>,
+          ]}
+        />
+      );
+    }
     const record = entry.record;
     return (
       <TodoCard
@@ -430,13 +563,13 @@ export default function TodoCenterPage() {
     <PageContainer
       header={{
         title: '待办',
-        subTitle: '需要我处理的事项：审批、资金办理与资金匹配；按等待时长倒序，等待最久的最先处理',
+        subTitle: '需要我处理的事项：审批、资金办理、资金匹配、备用金退款与员工填报；按等待时长倒序，等待最久的最先处理',
       }}
     >
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
-        {!approvalEnabled && !fundEnabled && (
+        {!approvalEnabled && !fundEnabled && !refundEnabled && !employeeEnabled && (
           <Card size="small">
-            <Empty description="当前账号没有审批或资金办理权限，不会产生待办" />
+            <Empty description="当前账号没有审批、资金办理、备用金结清或员工办理权限，不会产生待办" />
           </Card>
         )}
         {failures.map((failure) => (
@@ -456,7 +589,8 @@ export default function TodoCenterPage() {
           <Segmented value={filter} onChange={(value) => setFilter(value as 'all' | Category)} options={filterOptions} />
         )}
         {loading && entries.length === 0 && <Card size="small" loading />}
-        {!loading && entries.length === 0 && failures.length === 0 && (approvalEnabled || fundEnabled) && (
+        {!loading && entries.length === 0 && failures.length === 0
+          && (approvalEnabled || fundEnabled || refundEnabled || employeeEnabled) && (
           <Card size="small">
             <Empty description="当前没有需要我处理的待办" />
           </Card>

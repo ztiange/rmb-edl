@@ -137,6 +137,7 @@ package rmb.domain.authorder.integration {
     service AdvanceSettlementService {
         inject accountDAO : ExpenseCurrentAccountDAO
         inject refundFundService : CashAdvanceFundService
+        inject arrangementDAO : FundArrangementDAO
 
         op initiateRefund(application : ExpenseApplication) : FundArrangement {
             Assert(application !== null && application.category == ExpenseApplicationCategory.advance,
@@ -147,7 +148,28 @@ package rmb.domain.authorder.integration {
             val account := accountDAO.findByApplication(application.getId(), typeof(ExpenseApplication).getName())
             Assert(account !== null, '费用申请尚未开立往来账户')
             Assert(account.balance.amount.signum() > 0, '只有员工欠公司时才能发起退款结清')
-            refundFundService.arrangeRefund(application, copy(account.balance))
+            val arrangement := refundFundService.arrangeRefund(application, copy(account.balance))
+            // UC-01-03 步骤 3、REV-EXP-56：退款待办归借款员工本人；财务代发起也建立，本人不会漏收任务。
+            application.markRefundRequested(new Date())
+            arrangement
+        }
+
+        // UC-01-03 步骤 4–5：退款只能由借款员工本人声明「已办理」（身份校验在应用入口）；
+        // 声明后安排转入待匹配，借款人的退款待办随之结束（REV-EXP-56）。
+        op declareRefund(application : ExpenseApplication, declaredBy : String, declaredAt : Date) : FundArrangement {
+            Assert(application !== null && application.category == ExpenseApplicationCategory.advance,
+                '只有备用金申请可以声明退款已办理')
+            Assert(declaredBy !== null && declaredBy.trim.length > 0, '声明人不能为空')
+            Assert(declaredAt !== null, '声明时间不能为空')
+            val proposal := application.effectiveProposal
+            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
+                '备用金尚未放款，不能声明退款已办理')
+            val arrangement := arrangementDAO.findRefundBySource(application.getId(), typeof(ExpenseApplication).getName())
+            Assert(arrangement !== null, '尚未发起退款结清，不能声明已办理')
+            Assert(arrangement.isPending, '退款安排已声明或已匹配，不能重复声明')
+            arrangement.declare(declaredBy, declaredAt)
+            application.markRefundDeclared(declaredAt)
+            arrangement
         }
 
         // 安排各自持有嵌入金额，避免余额值对象被安排实体共享。

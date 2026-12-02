@@ -227,12 +227,17 @@ cmd_build() {
 }
 
 cmd_up() {
-  local build=false confirm=true account=E1001
+  local build=false confirm=true in_chat=false account=E1001
+  # 上次记录的模式优先：会话内确认（A 档）与直连确认互斥，显式参数可覆盖
+  if [ "$(cat "$RUN_DIR/agent.confirm-in-chat" 2>/dev/null || true)" = "true" ]; then
+    in_chat=true; confirm=false
+  fi
   while [ $# -gt 0 ]; do
     case "$1" in
       --build) build=true ;;
-      --confirm) confirm=true ;;
-      --no-confirm) confirm=false ;;
+      --confirm) confirm=false; in_chat=false ;;
+      --no-confirm) confirm=false; in_chat=false ;;
+      --confirm-in-chat) in_chat=true; confirm=false ;;
       --account) shift; account=${1:-} ;;
       -h|--help) usage; exit 0 ;;
       *) die "up 未知参数：$1" ;;
@@ -264,13 +269,14 @@ cmd_up() {
   "$DEV_SCRIPT" status >/dev/null 2>&1 || stale=$?
   if $any_running && { [ "$stale" -ne 0 ] || $force_restart; }; then
     info "==> 检测到构建产物变化，重启两个通道以加载最新代码（dev-confirm=${confirm}）"
-    RMB_AGENT_DEV_CONFIRM="$confirm" "$DEV_SCRIPT" stop
-    RMB_AGENT_DEV_CONFIRM="$confirm" "$DEV_SCRIPT" start
+    RMB_AGENT_DEV_CONFIRM="$confirm" RMB_AGENT_CONFIRM_IN_CHAT="$in_chat" "$DEV_SCRIPT" stop
+    RMB_AGENT_DEV_CONFIRM="$confirm" RMB_AGENT_CONFIRM_IN_CHAT="$in_chat" "$DEV_SCRIPT" start
   else
     info "==> 启动共享库 / 页面通道 / 助手通道（dev-confirm=${confirm}）"
-    RMB_AGENT_DEV_CONFIRM="$confirm" "$DEV_SCRIPT" start
+    RMB_AGENT_DEV_CONFIRM="$confirm" RMB_AGENT_CONFIRM_IN_CHAT="$in_chat" "$DEV_SCRIPT" start
   fi
   printf '%s' "$confirm" > "$RUN_DIR/agent.confirm"
+  printf '%s' "$in_chat" > "$RUN_DIR/agent.confirm-in-chat"
 
   save_token "$account" "$(default_scopes "$confirm")" "$TOKEN_TTL" \
     "${RMB_AGENT_PASSWORD:-}"
@@ -289,12 +295,16 @@ cmd_down() {
 }
 
 cmd_restart() {
-  local build=false confirm=true
+  local build=false confirm=true in_chat=false
+  if [ "$(cat "$RUN_DIR/agent.confirm-in-chat" 2>/dev/null || true)" = "true" ]; then
+    in_chat=true; confirm=false
+  fi
   while [ $# -gt 0 ]; do
     case "$1" in
       --build) build=true ;;
-      --confirm) confirm=true ;;
-      --no-confirm) confirm=false ;;
+      --confirm) confirm=false; in_chat=false ;;
+      --no-confirm) confirm=false; in_chat=false ;;
+      --confirm-in-chat) in_chat=true; confirm=false ;;
       -h|--help) usage; exit 0 ;;
       *) die "restart 未知参数：$1" ;;
     esac
@@ -309,9 +319,10 @@ cmd_restart() {
   if port_listening "$AGENT_PORT" && [ "$current" != "$confirm" ]; then
     stop_agent_only
   fi
-  RMB_AGENT_DEV_CONFIRM="$confirm" "$DEV_SCRIPT" stop || true
-  RMB_AGENT_DEV_CONFIRM="$confirm" "$DEV_SCRIPT" start
+  RMB_AGENT_DEV_CONFIRM="$confirm" RMB_AGENT_CONFIRM_IN_CHAT="$in_chat" "$DEV_SCRIPT" stop || true
+  RMB_AGENT_DEV_CONFIRM="$confirm" RMB_AGENT_CONFIRM_IN_CHAT="$in_chat" "$DEV_SCRIPT" start
   printf '%s' "$confirm" > "$RUN_DIR/agent.confirm"
+  printf '%s' "$in_chat" > "$RUN_DIR/agent.confirm-in-chat"
   info "已重启（dev-confirm=${confirm}）；令牌 env 未变，换 token 请运行 token 命令"
   cmd_status || true
 }
@@ -319,10 +330,12 @@ cmd_restart() {
 cmd_status() {
   local rc=0
   "$DEV_SCRIPT" status || rc=$?
-  if [ -f "$RUN_DIR/agent.confirm" ]; then
-    info "dev-confirm：$(cat "$RUN_DIR/agent.confirm")（true 时助手可直接确认，仅限本地调试）"
+  if [ "$(cat "$RUN_DIR/agent.confirm-in-chat" 2>/dev/null || true)" = "true" ]; then
+    info "确认模式：会话内确认（首次返回摘要，员工认可后带 X-RMB-Confirm 重试；仅限本地联调）"
+  elif [ -f "$RUN_DIR/agent.confirm" ]; then
+    info "确认模式：直连确认（dev-direct-confirm=$(cat "$RUN_DIR/agent.confirm")，仅限本地调试）"
   else
-    info "dev-confirm：未记录（下次 up 会按当前参数设置）"
+    info "确认模式：未记录（默认按页面确认；下次 up 会按当前参数设置）"
   fi
   local account meta expires scopes
   for account in E1001 E1002; do

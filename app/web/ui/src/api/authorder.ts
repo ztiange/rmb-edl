@@ -184,10 +184,33 @@ const settlementBase = '/api/authorder/advance-settlements';
 
 const settlementItemPath = (id: number) => `${settlementBase}/${id}`;
 
+// 借款人的退款待办（UC-01-03 步骤 4–5、REV-EXP-56）：由任务表取数，金额与收款指引取该申请的退款安排。
+export interface AdvanceRefundTaskItem {
+  taskId: number;
+  applicationId: number;
+  applicantEmployeeId: string | null;
+  applicantName: string | null;
+  purpose: string | null;
+  costCenter: string | null;
+  costCenterName: string | null;
+  amount: number | null;
+  currency: string | null;
+  companyName: string | null;
+  companyAccountNo: string | null;
+  requestedAt: string | null;
+}
+
+export interface AdvanceRefundTaskPage {
+  items: AdvanceRefundTaskItem[];
+  total: number;
+}
+
 export const advanceSettlementsApi = {
   // 持有代发起权限时后端返回全部借款，否则仅本人
   list: () => api.get<AdvanceSettlementPage>(settlementBase),
   options: () => api.get<SettlementOptions>(`${settlementBase}/options`),
+  // 本人名下在办的退款待办：统一待办页据此展示「备用金退款待办理」
+  refundTasks: () => api.get<AdvanceRefundTaskPage>(`${settlementBase}/refund-tasks`),
   initiateRefund: (id: number) => api.post<AdvanceSettlementItem>(`${settlementItemPath(id)}/refund`),
   // 退款办理声明须由借款员工本人发起
   declare: (id: number) =>

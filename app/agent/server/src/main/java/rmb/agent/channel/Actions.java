@@ -86,7 +86,14 @@ public class Actions {
         return Facts.Actions.none("匹配已解除");
     }
 
-
+    // 备用金退款待办：只有借款员工本人可声明已办理；已声明或已匹配时没有可办动作（REV-EXP-56）
+    public Facts.Actions forRefundSettlement(FundArrangement refund) {
+        if (refund != null && Boolean.TRUE.equals(refund.isPending())) {
+            return new Facts.Actions(List.of(
+                    new Facts.Action("declareRefund", "声明退款已办理", true)), null);
+        }
+        return Facts.Actions.none("退款安排已声明或已匹配");
+    }
 
     // 消费明细：已在本单成行时先删行才能改；单据不可写由领域拒绝
     public Facts.Actions forEntry(boolean used) {

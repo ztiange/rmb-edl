@@ -64,6 +64,37 @@ package rmb.domain.authorder {
         inject actorDAO : ProcessActorDAO
     }
 
+    // 备用金退款待办理（UC-01-03 步骤 4–5、REV-EXP-56）：退款安排成立即建，借款人声明「已办理」即结束。
+    // 与出纳的 ArrangementPendingTask 分开：退款只能由借款员工本人办理，发起人可能是财务；
+    // 同一申请至多存在一条未结束的退款待办——重复发起仍按 UC-01-03 §8 待裁决，应用侧先按「已有退款安排」拒绝。
+    task-entity AdvanceRefundTask for ExpenseApplication {
+
+        task-start on advanceRefundRequested(requestedAt : Date) {}
+
+        task-name '备用金退款待办理'
+
+        task-finish on advanceRefundDeclared(declaredAt : Date) {}
+
+        task-description {
+            if (target.currentProposal === null || target.currentProposal.purpose === null) {
+                '备用金退款待办理：请在网银向公司转回欠款后声明已办理'
+            } else {
+                '备用金退款待办理：' + target.currentProposal.purpose
+            }
+        }
+
+        task-owner {
+            taskOwners.asTaskOwner(actorDAO.actorOf(ref-resolve target.applicant as Employee))
+        }
+
+        task-due-date {
+            null
+        }
+
+        inject taskOwners : TSKTaskOwners
+        inject actorDAO : ProcessActorDAO
+    }
+
     // 待办收口：只结束该申请仍在办理的草稿与驳回待办；目标字段不在 criteria 属性作用域，先取候选再按目标过滤。
     service AdvanceApplicationTaskOps {
 
@@ -75,6 +106,11 @@ package rmb.domain.authorder {
         // 本申请的驳回待办（每轮驳回一条）
         op revisionTasksOf(application : ExpenseApplication) : Iterable<AdvanceRevisionTask> {
             #[from AdvanceRevisionTask as t].list.filter[it.getTarget() !== null && it.getTarget().getId() == application.getId()]
+        }
+
+        // 本申请的退款待办（发起退款安排至借款人声明已办理，至多一条在办）
+        op refundTasksOf(application : ExpenseApplication) : Iterable<AdvanceRefundTask> {
+            #[from AdvanceRefundTask as t].list.filter[it.getTarget() !== null && it.getTarget().getId() == application.getId()]
         }
 
         op closeOpenTasks(application : ExpenseApplication) : void {
@@ -96,7 +132,7 @@ package rmb.domain.authorder {
         }
     }
 
-    // 提交或作废都结束本申请的两类员工待办；草稿待办不靠 task-finish on（重提会再次触发 submitted）。
+    // 提交或作废都结束本申请的草稿与驳回待办（退款待办另有自己的结束事件）；草稿待办不靠 task-finish on（重提会再次触发 submitted）。
     entity-events-listener AdvanceApplicationTaskEvents for ExpenseApplication {
         inject ops : AdvanceApplicationTaskOps
 

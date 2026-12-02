@@ -15,6 +15,7 @@ import edu.fudan.langlab.domain.task.TSKTaskExtension;
 import edu.fudan.langlab.domain.workflow.BusinessProcess;
 import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.AdvanceDraftTask;
+import rmb.domain.authorder.AdvanceRefundTask;
 import rmb.domain.authorder.AdvanceRevisionTask;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ApplicationForm;
@@ -91,6 +92,9 @@ public class TaskCenter {
         if (extension instanceof AdvanceRevisionTask) {
             return "advanceRevision";
         }
+        if (extension instanceof AdvanceRefundTask) {
+            return "advanceRefund";
+        }
         if (extension instanceof ArrangementPendingTask) {
             return "arrangementPending";
         }
@@ -119,6 +123,9 @@ public class TaskCenter {
         if (extension instanceof AdvanceRevisionTask advanceRevision) {
             return idOf(advanceRevision.getExpenseApplication());
         }
+        if (extension instanceof AdvanceRefundTask advanceRefund) {
+            return idOf(advanceRefund.getExpenseApplication());
+        }
         if (extension instanceof ArrangementPendingTask pending) {
             return idOf(pending.getFundArrangement());
         }
@@ -142,7 +149,7 @@ public class TaskCenter {
         return result;
     }
 
-    // 出纳待办理：付款方向安排（退款由借款员工本人声明，不进现金出纳的待办）
+    // 出纳待办理：付款方向安排；退款待办挂费用申请单（AdvanceRefundTask），不进本列表（REV-EXP-56）
     @Transactional(readOnly = true)
     public List<EntityTask<FundArrangement>> myPendingArrangements() {
         Map<Long, EntityTask<FundArrangement>> unique = new LinkedHashMap<>();
@@ -180,6 +187,22 @@ public class TaskCenter {
             ExpenseApplication application = applicationOf(task.getExtension());
             if (application != null && isApplicationActionable(application)) {
                 unique.putIfAbsent(application.getId(), new EntityTask<>(task, application));
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    // 备用金退款待办理（UC-01-03 步骤 4–5、REV-EXP-56）：退款安排成立即建，借款人声明「已办理」即结束。
+    // 归属是借款员工本人，与发起人无关——财务代发起时本人也在自己的待办里看到。
+    @Transactional(readOnly = true)
+    public List<EntityTask<ExpenseApplication>> myRefundSettlements() {
+        Map<Long, EntityTask<ExpenseApplication>> unique = new LinkedHashMap<>();
+        for (TSKTask task : myProcessingTasks()) {
+            if (task.getExtension() instanceof AdvanceRefundTask refund) {
+                ExpenseApplication application = refund.getExpenseApplication();
+                if (application != null) {
+                    unique.putIfAbsent(application.getId(), new EntityTask<>(task, application));
+                }
             }
         }
         return new ArrayList<>(unique.values());

@@ -30,6 +30,7 @@ import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.organization.Employee;
 import rmb.agent.channel.Actions;
 import rmb.agent.authorder.ApplicationFacts;
+import rmb.agent.authorder.RefundSettlementFacts;
 import rmb.agent.channel.Facts;
 import rmb.agent.reimbursement.FilingFacts;
 import rmb.agent.fundexecution.FundFacts;
@@ -76,6 +77,9 @@ public class WorkController {
     private ApplicationFacts applicationFacts;
 
     @Autowired
+    private RefundSettlementFacts refundSettlementFacts;
+
+    @Autowired
     private FilingFacts filingFacts;
 
     @Autowired
@@ -99,6 +103,7 @@ public class WorkController {
         items.addAll(advanceFilingWork(accountId, employee));
         items.addAll(approvalWork(accountId));
         items.addAll(arrangementWork(accountId));
+        items.addAll(refundWork(accountId));
         return new Facts.Work(java.time.Instant.now().toString(), items);
     }
 
@@ -226,6 +231,28 @@ public class WorkController {
         return new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
                 "fundArrangement", arrangement.getId(), fact.sourceDescription(),
                 status, fact.amount(), fact.currency(), fact.actions());
+    }
+
+    // 员工侧备用金退款待办：退款安排成立即建，借款人声明「已办理」即结束（UC-01-03、REV-EXP-56）。
+    // 声明入口在 /api/agent/advance-settlements/{id}/declare；出纳的付款待办理在 arrangementWork。
+    private List<Facts.WorkItem> refundWork(String accountId) {
+        List<Facts.WorkItem> items = new ArrayList<>();
+        if (!allowed(accountId, Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE)) {
+            return items;
+        }
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myRefundSettlements()) {
+            ExpenseApplication application = task.target();
+            FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(),
+                    ExpenseApplication.class.getName());
+            if (refund == null || !Boolean.TRUE.equals(refund.isPending())) {
+                continue;
+            }
+            Facts.RefundSettlement fact = refundSettlementFacts.of(application, refund, task.task().getGenDate());
+            items.add(new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                    "advanceSettlement", application.getId(), fact.purpose(), "pending",
+                    fact.amount(), fact.currency(), fact.actions()));
+        }
+        return items;
     }
 
     private boolean allowed(String accountId, String resource, String action) {
