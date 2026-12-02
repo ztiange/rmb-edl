@@ -84,7 +84,7 @@ domain  ←  app/core
 - **Controller**：HTTP 参数 ↔ DTO 转换、会话身份取用、调用前鉴权；不含业务判断；
 - **AppService**：一个用例方法对应一段编排，`@Transactional` 边界在此；跨模块一致性（交易创建、记账、资金事实）由调用方 AppService 协调——落实 [00-architecture §3](../domain/design/modules/00-architecture/00-architecture.md)「跨模块编排归应用层，事务边界与失败恢复归调用方」；
 - **生成的 DAO / 服务 bean**：领域规则与状态机的唯一执行者，直接注入使用。
-- **流程引擎身份**：运行时 `ProcessManagerImpl` 需要 `ISystemUserService` bean（domain 测试用 EDL 桩满足）；app 层 `SessionSystemUserService` 已实现会话身份桥（REV-AC-11）：会话 accountId → `Account.employee` → `Employee`，`getCurrentParticipant` 经组织模块 ref-binding 投影为 `WorkflowParticipantRef`；未绑定账号的员工与参与者身份为空。平台 `ISystemUserService.getCurrentUser` 只为活动日志提供账号标识，不再承担流程参与者身份。平台唯一活消费点是 `ProcessManager.createActivity` 的 executer 留痕（`ActivityLogService` 无调用方；状态机日志走另一接口 `ICurrentLoginUserService`，当前 NULLIMPL，是否接会话待裁决）。
+- **流程引擎身份**：`SessionSystemUserService` 从会话账号的 `Account.accountability` 解析当前员工，经组织模块的绑定提供 `CurrentWorkflowParticipant`。工作流把该员工的身份和显示名保存到 `Activity.executerRef`。平台操作日志 `ActivityLogService` 仍注入 `ISystemUserService` 读取账号标识。状态机日志走 `ICurrentLoginUserService`，当前为 NULLIMPL。
 
 ## 4. API 与鉴权契约
 
@@ -147,7 +147,7 @@ spike 暴露的四个坑（app 骨架必须沿用对策）：
 | 运行时 BOM 把 `spring-boot-starter-web` / `starter` / `starter-security` 锁在 2.7.18 | 与 4.0.9 autoconfigure 混搭，DispatcherServlet 不装配，所有端点 404 | BOM 顺序保持运行时在前（保 Spring 7.0.10 / Hibernate 7.4.14），用到的 Boot starter 显式钉住 4.0.9 |
 | `pf` 带入 commons-logging 1.2 + log4j 1.2.17 | Spring 日志被劫持到无 appender 的 log4j，启动异常被吞、进程静默退出 | 从 rmb / starter 依赖排除两者 |
 | Spring 7 移除 spring-jcl | `pf` 报 `NoClassDefFoundError: LogFactory` | 加 `org.slf4j:jcl-over-slf4j` 桥接 |
-| 流程引擎需 `ISystemUserService` | `ProcessManagerImpl` 注入失败，启动报错 | app 层提供实现（§3.1） |
+| 流程执行人需 `CurrentWorkflowParticipant` | 未提供当前员工时，流程活动的执行人字段为空 | 会话身份服务提供员工引用（§3.1） |
 
 另确认：`AccountService.authenticate` 失败返回 null 而非抛异常（§4 已入契约）。
 

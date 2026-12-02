@@ -18,11 +18,12 @@ import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef;
 import rmb.app.web.auth.AuthInterceptor;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.accessctl.integration.AccountabilityFromEmployee;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.integration.WorkflowParticipantFromEmployee;
 
-// 会话身份桥（REV-AC-11，UC-12-03 §7 投影）：会话 accountId → Account.employee → Employee；
+// 会话身份桥（REV-AC-11，UC-12-03 §7 投影）：会话 accountId → Account.accountability → Employee；
 // 流程参与者经组织模块 ref-binding 投影（REV-ORG-08）。未绑定 / 无会话 → 员工与参与者身份为空。
 @SpringBootTest(properties = {
         "db.url=jdbc:hsqldb:mem:bridge-test",
@@ -51,6 +52,7 @@ class SessionSystemUserServiceTest {
         TransactionTemplate tx = new TransactionTemplate(transactionManager);
         Employee employee = tx.execute(s -> employeeDAO.create("E-BRIDGE-1", "桥接员工"));
         Account account = tx.execute(s -> accountDAO.findByAccountId("E-BRIDGE-1"));
+        assertEquals(AccountabilityFromEmployee.toRef(employee), account.getAccountability());
         loginAs(account.getAccountId());
 
         // 2. 检查当前员工：账号绑定员工，员工即工号对应档案
@@ -59,8 +61,16 @@ class SessionSystemUserServiceTest {
         // 3. 检查流程参与者：由员工引用投影，标识与展示名一致
         WorkflowParticipantRef participant = systemUserService.getCurrentParticipant();
         assertEquals(WorkflowParticipantFromEmployee.toRef(employee), participant);
+        assertEquals("桥接员工", participant.getDisplayName());
 
-        // 4. 检查平台登录标识：活动日志仍按账号标识留痕
+        // 4. 员工改名后，参与者取执行时的姓名，账号保留绑定时的快照。
+        tx.executeWithoutResult(s -> employeeDAO.findByEmployeeId("E-BRIDGE-1")
+                .changeProfile("桥接员工新名", null, null));
+        assertEquals("桥接员工新名", systemUserService.getCurrentParticipant().getDisplayName());
+        assertEquals("桥接员工", accountDAO.findByAccountId("E-BRIDGE-1")
+                .getAccountability().getDisplayName());
+
+        // 5. 检查平台操作日志所用的账号标识
         User user = systemUserService.getCurrentUser();
         assertEquals("E-BRIDGE-1", user.getUserid());
     }

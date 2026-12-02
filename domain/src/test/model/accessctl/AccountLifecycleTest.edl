@@ -1,5 +1,7 @@
 package rmb.domain.accessctl {
     import rmb.domain.accessctl.AccountDAO
+    import rmb.domain.accessctl.AccountabilityRef
+    import rmb.domain.accessctl.integration.AccountabilityFromEmployee
     import rmb.domain.accessctl.RoleDAO
     import rmb.domain.accessctl.ResourceDAO
 
@@ -45,8 +47,8 @@ package rmb.domain.accessctl {
             assertTrue(account.isPasswordChangeRequired)
             assertTrue(account.passwordHash.startsWith('pbkdf2:'))
             assertEquals(0, account.roles().size)
-            assertEquals(employee, account.employee)
-            assertEquals(employeeId, account.employee.employeeId)
+            assertEquals(AccountabilityFromEmployee::toRef(employee), account.accountability)
+            assertEquals(employee.name, account.accountability.displayName)
 
             // 3. 生成一次性临时密码 → 强口令生效，账号仍待首改
             val temporaryPassword := account.issueTemporaryPassword()
@@ -237,14 +239,30 @@ package rmb.domain.accessctl {
             val account := accountDAO.findByAccountId(employee.employeeId)
             assertNotNull(account)
 
-            // 2. 检查绑定事实：账号直接引用员工，账号标识取工号
-            assertNotNull(account.employee)
-            assertEquals(employee.employeeId, account.employee.employeeId)
-            assertEquals(employee, account.employee)
+            // 2. 检查绑定事实：账号持有员工主体引用，账号标识取工号
+            assertNotNull(account.accountability)
+            assertEquals(account, accountDAO.findByAccountability(account.accountability))
+            assertEquals(AccountabilityFromEmployee::toRef(employee), account.accountability)
 
             // 3. 绑定不改变凭证状态与授权配置：仍待首改、无角色
             assertTrue(account.isPasswordChangeRequired)
             assertEquals(0, account.roles().size)
+        }
+
+        // 主体查重按来源与标识匹配（UC-12-02 流程 E、V8）。
+        test-op distinguishesSameIdFromDifferentSources() : void {
+            // 1. 准备已绑定的员工主体与另一来源的同标识引用
+            val employee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '主体员工')
+            val employeeAccount := accountDAO.findByAccountId(employee.employeeId)
+            val external := AccountabilityRef::^of(employee.getId(), 'test.ExternalPrincipal')
+            val externalAccount := accountDAO.^create('local-' + UUID.randomUUID.toString)
+
+            // 2. 给另一个账号绑定另一来源的主体
+            externalAccount.bindAccountability(external)
+
+            // 3. 分别按身份查询，两个主体各自归原账号
+            assertEquals(employeeAccount, accountDAO.findByAccountability(AccountabilityFromEmployee::toRef(employee)))
+            assertEquals(externalAccount, accountDAO.findByAccountability(external))
         }
 
         // 同一员工已由建档自动账号代表 → 拒绝其他账号抢绑，既有绑定不变（UC-12-02 V8，REV-AC-11、REV-ORG-07）。
@@ -252,19 +270,19 @@ package rmb.domain.accessctl {
             // 1. 员工建档，其同工号账号已在建档时绑定该员工的流程身份（即为「账号甲」）
             val employee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '唯一绑定员工')
             val accountA := accountDAO.findByAccountId(employee.employeeId)
-            assertEquals(employee, accountA.employee)
+            assertEquals(AccountabilityFromEmployee::toRef(employee), accountA.accountability)
 
             // 2. 手工开通账号乙，尝试绑定同一员工 → 应被拒绝
             val accountB := accountDAO.^create('local-' + UUID.randomUUID.toString)
             try {
-                accountB.bindEmployee(employee)
+                accountB.bindAccountability(AccountabilityFromEmployee::toRef(employee))
                 fail('binding an already-bound employee should be rejected')
             } catch (e : Exception) {
             }
 
             // 3. 拒绝后检查：乙仍未绑定、仍可独立使用；甲的代表关系不变
-            assertEquals(null, accountB.employee)
-            assertEquals(employee, accountA.employee)
+            assertEquals(null, accountB.accountability)
+            assertEquals(AccountabilityFromEmployee::toRef(employee), accountA.accountability)
         }
 
         // 账号已在建档时绑定员工 → 拒绝改绑其他员工，原绑定不变（UC-12-02 V9，REV-AC-11、REV-ORG-07）。
@@ -273,18 +291,18 @@ package rmb.domain.accessctl {
             val employeeA := employeeDAO.^create('E-' + UUID.randomUUID.toString, '员工甲')
             val employeeB := employeeDAO.^create('E-' + UUID.randomUUID.toString, '员工乙')
             val account := accountDAO.findByAccountId(employeeA.employeeId)
-            assertEquals(employeeA, account.employee)
+            assertEquals(AccountabilityFromEmployee::toRef(employeeA), account.accountability)
 
             // 2. 尝试把该账号改绑到员工乙 → 应被拒绝
             try {
-                account.bindEmployee(employeeB)
+                account.bindAccountability(AccountabilityFromEmployee::toRef(employeeB))
                 fail('rebinding a bound account should be rejected')
             } catch (e : Exception) {
             }
 
             // 3. 拒绝后检查：原绑定不变，员工乙仍由自己的同工号账号代表
-            assertEquals(employeeA, account.employee)
-            assertEquals(employeeB, accountDAO.findByAccountId(employeeB.employeeId).employee)
+            assertEquals(AccountabilityFromEmployee::toRef(employeeA), account.accountability)
+            assertEquals(AccountabilityFromEmployee::toRef(employeeB), accountDAO.findByAccountId(employeeB.employeeId).accountability)
         }
 
         // 离职联动终止账号：进入不可恢复的终态，启用 / 重置 / 绑定 / 登录 / 业务判定一律拒绝（UC-12-02 流程 F、V6、V10，REV-AC-09）。
@@ -323,11 +341,11 @@ package rmb.domain.accessctl {
             // 5. 尝试绑定流程身份 → 应被拒绝，账号仍无流程身份
             val employee := employeeDAO.^create('E-' + UUID.randomUUID.toString, '离职员工')
             try {
-                account.bindEmployee(employee)
+                account.bindAccountability(AccountabilityFromEmployee::toRef(employee))
                 fail('terminated account must not bind employee user')
             } catch (e : Exception) {
             }
-            assertEquals(null, account.employee)
+            assertEquals(null, account.accountability)
 
             // 6. 登录与业务动作判定即时拒绝
             assertEquals(null, accountDAO.authenticate(account.accountId, 'new-pass-1'))

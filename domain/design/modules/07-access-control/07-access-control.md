@@ -51,7 +51,7 @@
 - 凭证是账号的值对象分区（密码校验材料），不建独立凭证实体；哈希算法与参数属实现层安全基线，不在需求层固定（密码策略 §2）；
 - 访问权限判定是协作职责而非生命周期实体，依赖账号、角色、授权与动作四类事实；
 - 会话 / 令牌归装配层，本模块不建模（UC-12-03 §7）；
-- 员工档案不建主数据视图：本模块只在两处引用员工事实——监听员工创建完成自动开号、按离职动作终止其登录账号（绑定账号与同工号未绑定账号）（[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)、[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)）；账号可选绑定员工（`Account.employee`，每员工至多一个代表账号），流程参与者由组织模块的 `WorkflowParticipantFromEmployee` 投影为 `WorkflowParticipantRef`（[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)）；员工建档自动开号的同一事务内完成绑定，手工开通与存量账号仍由账号管理显式绑定（[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）。
+- 员工档案不建主数据视图：本模块只在两处引用员工事实——监听员工创建完成自动开号、按离职动作终止其登录账号（绑定账号与同工号未绑定账号）（[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)、[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)）；账号持有可选的 `AccountabilityRef`，集成包可将员工绑定为账号主体，每员工至多一个代表账号（[REV-AC-12](../../../doc/decisions/2026-12-02-accountability-ref.md)），流程参与者由组织模块的 `WorkflowParticipantFromEmployee` 投影为 `WorkflowParticipantRef`（[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)）；员工建档自动开号的同一事务内完成绑定，手工开通与存量账号仍由账号管理显式绑定（[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md)）。
 
 ### 2.2 不变式
 
@@ -149,7 +149,7 @@
 | 认证口径、待首改门禁与停用 / 终止即时失效 | [UC-12-03 §7](../../../spec/modules/module-12-access-control/use-cases/UC-12-03-登录与身份认证.md) |
 | 动作维护边界（删除延期、改名不改码） | [REV-AC-05](../../../doc/decisions/2026-11-15-delete-action-scope.md)、[REV-AC-06](../../../doc/decisions/2026-11-15-action-name-and-code.md) |
 | 授权角色与流程职责分离 | [UC-12-01 §1](../../../spec/modules/module-12-access-control/use-cases/UC-12-01-角色与权限配置.md)、[REV-ORG-01D](../../../doc/decisions/2026-11-15-workflow-owned-assignee-query.md) |
-| 账号—员工绑定（Account.employee、绑定查重、建档自动绑定） | [UC-12-02 流程 E/G、V8/V9/V12](../../../spec/modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)、[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md) |
+| 账号—员工绑定（Account.accountability、绑定查重、建档自动绑定） | [UC-12-02 流程 E/G、V8/V9/V12](../../../spec/modules/module-12-access-control/use-cases/UC-12-02-账号凭证与生命周期.md)、[REV-AC-11](../../../doc/decisions/2026-12-02-workflow-participant-ref.md)、[REV-ORG-07](../../../doc/decisions/2026-11-19-onboarding-auto-bind-workflow-identity.md) |
 
 ## 6. 待裁决
 

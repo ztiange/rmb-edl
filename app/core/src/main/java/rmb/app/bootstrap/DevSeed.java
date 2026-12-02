@@ -154,7 +154,7 @@ public class DevSeed implements CommandLineRunner {
     // 档案不存在或尚未开通账号时跳过；已正常的账号不动，重启不重置联调状态。
     private void seedEmployeeLogin(String employeeId, String password) {
         Account account = accountDAO.findByAccountId(employeeId);
-        if (account == null || account.getEmployee() == null) {
+        if (account == null || account.getAccountability() == null) {
             return;
         }
         if (!Boolean.TRUE.equals(account.isPasswordChangeRequired())) {

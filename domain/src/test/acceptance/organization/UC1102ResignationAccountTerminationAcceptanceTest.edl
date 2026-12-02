@@ -1,5 +1,6 @@
 package rmb.domain.organization {
     import rmb.domain.accessctl.AccountDAO
+    import rmb.domain.accessctl.integration.AccountabilityFromEmployee
     // 离职联动验收：验证「管理员登记离职 → 绑定账号终止」的可观察结果。
     // 联动编排归应用层（organization 不反向依赖 accessctl），本测试按同一顺序组合两侧服务。
     test-case UC1102ResignationAccountTerminationAcceptanceTest {
@@ -13,7 +14,7 @@ package rmb.domain.organization {
             val account := accountDAO.findByAccountId(employee.employeeId)
             account.resetToTemporaryPassword('temp-pass-1')
             account.changeOwnPassword('temp-pass-1', 'new-pass-1')
-            assertEquals(employee, account.employee)
+            assertEquals(AccountabilityFromEmployee::toRef(employee), account.accountability)
             assertTrue(account.isActive)
 
             // 2. 管理员登记离职，系统终止其绑定账号
@@ -36,7 +37,7 @@ package rmb.domain.organization {
 
             // 5. 原密码登录即时拒绝，绑定关系保留可查
             assertEquals(null, accountDAO.authenticate(account.accountId, 'new-pass-1'))
-            assertEquals(employee, account.employee)
+            assertEquals(AccountabilityFromEmployee::toRef(employee), account.accountability)
         }
 
         // 离职时账号已被管理员先行停用：一并转为终止并清空停用前状态（UC-11-02 V2、REV-AC-09）。
@@ -44,7 +45,7 @@ package rmb.domain.organization {
             // 1. 建立在职档案：同工号自动账号已绑定该员工，管理员将其停用
             val employee := employeeService.createEmployee('UC1102-ACC2', '孙十一', null, null)
             val account := accountDAO.findByAccountId(employee.employeeId)
-            assertEquals(employee, account.employee)
+            assertEquals(AccountabilityFromEmployee::toRef(employee), account.accountability)
             account.disableAccount()
             assertTrue(account.isInactive)
 

@@ -23,6 +23,7 @@ import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountCriteria;
 import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.accessctl.integration.EmployeeAccounts;
 import rmb.domain.organization.Employee;
 
 // 开发环境免密快捷登录：走查需反复切换角色，口令仍受 UC-11/UC-12 强度与首改规则约束；
@@ -44,6 +45,9 @@ public class DevAuthController {
     private AccountDAO accountDAO;
 
     @Autowired
+    private EmployeeAccounts employeeAccounts;
+
+    @Autowired
     private IObjectFactory objectFactory;
 
     // 登录页据此决定是否展示快捷登录区；生产端点不存在，前端区域随之隐藏。
@@ -58,7 +62,7 @@ public class DevAuthController {
             if (Boolean.TRUE.equals(account.isInactive()) || Boolean.TRUE.equals(account.isTerminated())) {
                 continue;
             }
-            Employee employee = account.getEmployee();
+            Employee employee = employeeAccounts.employeeOf(account);
             items.add(new DevAccountDto(account.getAccountId(), employee == null ? null : employee.getName()));
         }
         return Map.of("items", items);

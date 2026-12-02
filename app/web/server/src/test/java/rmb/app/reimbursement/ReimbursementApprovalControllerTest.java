@@ -2,6 +2,7 @@ package rmb.app.reimbursement;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -27,6 +28,9 @@ import org.springframework.web.context.WebApplicationContext;
 
 import com.jayway.jsonpath.JsonPath;
 
+import edu.fudan.langlab.domain.workflow.Activity;
+import edu.fudan.mylang.pf.IObjectFactory;
+
 import rmb.app.web.auth.AuthInterceptor;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
@@ -47,6 +51,7 @@ import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.EmployeeService;
+import rmb.domain.reimbursement.ReimbursementApproval;
 import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.reimbursement.ReimbursementOrderDAO;
 
@@ -108,6 +113,9 @@ class ReimbursementApprovalControllerTest {
 
     @Autowired
     private ReimbursementOrderDAO orderDAO;
+
+    @Autowired
+    private IObjectFactory objectFactory;
 
     @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
@@ -275,6 +283,19 @@ class ReimbursementApprovalControllerTest {
                         .content("{\"comment\":\"原责任人批准\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("APPROVED"));
+
+        // 5. 重新加载审批活动，确认留下的是执行请求中登录的员工快照。
+        Long executorId = accessAccountDAO.findByAccountId("R4022").getAccountability().getId();
+        objectFactory.getHibernateSession().flush();
+        objectFactory.getHibernateSession().clear();
+        Activity activity = objectFactory.get(ReimbursementApproval.class, approvalId).getActivities().stream()
+                .filter(entry -> "原责任人批准".equals(entry.getComment()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(executorId, activity.getExecuterRef().getId());
+        assertEquals("rmb.domain.organization.Employee", activity.getExecuterRef().getSource());
+        assertEquals("原审批人", activity.getExecuterRef().getDisplayName());
+        assertNull(activity.getExecuter());
     }
 
     private long createAndSubmitFiling(MockHttpSession claimant, String amount) throws Exception {

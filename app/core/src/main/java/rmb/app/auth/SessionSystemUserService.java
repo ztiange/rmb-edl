@@ -16,6 +16,7 @@ import jakarta.servlet.http.HttpSession;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.accessctl.integration.EmployeeAccounts;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.integration.WorkflowParticipantFromEmployee;
 
@@ -26,6 +27,9 @@ public class SessionSystemUserService implements CurrentWorkflowParticipant, ISy
     @Autowired
     private AccountDAO accountDAO;
 
+    @Autowired
+    private EmployeeAccounts employeeAccounts;
+
     @Transactional(readOnly = true)
     public Employee currentEmployee() {
         String accountId = currentAccountId();
@@ -33,7 +37,7 @@ public class SessionSystemUserService implements CurrentWorkflowParticipant, ISy
             return null;
         }
         Account account = accountDAO.findByAccountId(accountId);
-        return account == null ? null : account.getEmployee();
+        return employeeAccounts.employeeOf(account);
     }
 
     @Override

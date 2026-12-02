@@ -21,6 +21,8 @@ import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountCriteria;
 import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.accessctl.integration.AccountabilityFromEmployee;
+import rmb.domain.accessctl.integration.EmployeeAccounts;
 import rmb.domain.accessctl.PasswordPolicy;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
@@ -49,6 +51,9 @@ public class AccountAdminController {
 
     @Autowired
     private AccountDAO accountDAO;
+
+    @Autowired
+    private EmployeeAccounts employeeAccounts;
 
     @Autowired
     private EmployeeDAO employeeDAO;
@@ -115,7 +120,7 @@ public class AccountAdminController {
         if (Boolean.TRUE.equals(employee.isResigned())) {
             throw ApiRejection.badRequest("EMPLOYEE_RESIGNED", "离职员工的流程身份不可再绑定");
         }
-        account.bindEmployee(employee);
+        account.bindAccountability(AccountabilityFromEmployee.toRef(employee));
         return Map.of("ok", true, "employeeId", employeeId);
     }
 
@@ -177,7 +182,8 @@ public class AccountAdminController {
     }
 
     private AccountDto toDto(Account account) {
-        String employeeId = account.getEmployee() == null ? null : account.getEmployee().getEmployeeId();
+        Employee employee = employeeAccounts.employeeOf(account);
+        String employeeId = employee == null ? null : employee.getEmployeeId();
         return new AccountDto(account.getAccountId(), account.getStatus().name(), employeeId);
     }
 }

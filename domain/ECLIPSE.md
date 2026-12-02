@@ -7,7 +7,7 @@
 
 - 模型仍放在 `src/model`、`src/test/model` 和 `src/test/acceptance`。
 - Eclipse 将主模型和测试模型分别生成到 `src-gen/eclipse-main` 和 `src-gen/eclipse-test`，两套 Java 类也分别输出到 `src-gen/` 下。
-- `runtime-models/` 仍供编辑器解析模型继承。JDT 排除生成目录里的 `edu/**`，运行时类由依赖 JAR 提供。
+- 运行时模型直接从依赖 JAR 的 `.edl` 资源索引，不再维护 `runtime-models/` 副本。JDT 排除生成目录里的 `edu/**`，运行时类由依赖 JAR 提供。
 - Maven 和 `build.sh` 继续使用 `target/` 下的产物。Eclipse 的 Java Build Path 不包含 Maven 的生成目录。
 
 隔离工作区验证了未保存的编辑校验、保存后的增量生成及主代码与测试代码编译。刷新原项目后，Eclipse 完成构建，Problems 面板显示 0 errors。
@@ -61,24 +61,16 @@ Java 自动构建开启时会重新编译；仍有旧 Java 诊断时，执行 **
 ## 关键约束：运行时模型在 jar 里
 
 `edl.common` / `edldomain` 把模型 `.edl` 一起打进 jar（jar 根目录下的 `*.edl`）。
-CLI 编译器会索引 classpath 里的模型，**Eclipse 插件不会**。所以 `extends UserActor` /
-`extends BaseUser` 在 IDE 里解析不到（`UserActor` 在 `edldomain` 的 `process/User.edl`）。
-
-绕过办法：把运行时模型复制进工程（已做，`runtime-models/` 已 gitignore）：
-
-```bash
-rsync -a --delete ../lang-edl-v5/edl-runtime/edl.common/src/model/   runtime-models/edl-common/
-rsync -a --delete ../lang-edl-v5/edl-runtime/edldomain/src/main/model/ runtime-models/edldomain/
-```
-
-这样 Xtext builder 能看到它们，父类型解析正常（`super type not resolved` 归零）。
+当前 Eclipse 插件会索引 classpath 里的这些模型，`extends UserActor` / `extends BaseUser`
+直接由依赖 JAR 解析。不要恢复 `runtime-models/` 副本或把它加回 `.classpath`：源码副本与
+JAR 内模型会被索引成两份，导致“同一个 ref-binding”以及新旧模型混用。
 
 ## 两套输出，谁编译谁
 
 | 谁 | 输入 | 输出 | 是否进 Eclipse build path |
 |---|---|---|---|
 | `build.sh` / Maven | `src/model` + 测试模型 | `target/edl-gen`、`target/test-edl-gen` | ✅ 是（`target/edl-gen` 是 source folder） |
-| Eclipse Xtext builder | 工程里所有 `.edl`（含 `runtime-models/`） | `src-gen/` | ❌ 否 |
+| Eclipse Xtext builder | 工程内 `.edl` + 依赖 JAR 内 `.edl` | `src-gen/` | ❌ 否 |
 
 也就是说：**Java 编译以 Maven 产物为准，Eclipse 的 Xtext builder 只负责 EDL 的编辑/校验/索引**。
 `src-gen` 不进 build path，所以它生成到一半、或者某个模型生成失败，都不会让 Problems 出现成片红叉。
@@ -90,14 +82,14 @@ rsync -a --delete ../lang-edl-v5/edl-runtime/edldomain/src/main/model/ runtime-m
 | 文件 | 作用 |
 |---|---|
 | `.project` | 工程名 `rmb-domain`；Java nature + Xtext nature |
-| `.classpath` | `src/main/java`、`src/test/resources`、`target/edl-gen` + EDL 目录（`src/model`、`src/test/model`、`src/test/acceptance`、`runtime-models`）作为 source folder + 65 个 jar（含 javax.persistence-api，见下） |
+| `.classpath` | `src/main/java`、`src/test/resources`、`target/edl-gen` + EDL 目录（`src/model`、`src/test/model`、`src/test/acceptance`）作为 source folder + 65 个 jar（含 javax.persistence-api，见下） |
 | `.settings/*` | UTF-8、compliance 21 |
-| `runtime-models/` | 从 `edl-runtime` 复制的运行时模型（gitignore） |
+| `runtime-models/` | 历史遗留的模型副本；当前不使用，也不要加入 build path |
 | `src-gen/` | Xtext builder 输出（gitignore，不参与编译） |
 
 ### 为什么 EDL 目录也要是 source folder
 
-`.classpath` 里 `src/model`、`src/test/model`、`src/test/acceptance`、`runtime-models` 必须登记为
+`.classpath` 里 `src/model`、`src/test/model`、`src/test/acceptance` 必须登记为
 **Java source folder**（虽然里面只有 `.edl`，没有 `.java`）。否则每个模型类都会报
 
 ```

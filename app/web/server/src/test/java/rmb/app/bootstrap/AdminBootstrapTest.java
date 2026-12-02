@@ -54,7 +54,7 @@ class AdminBootstrapTest {
         }
 
         // 4. 不绑员工流程身份：业务端点因此返回 EMPLOYEE_IDENTITY_REQUIRED，是设计而非缺陷
-        assertNull(admin.getEmployee(), "管理员不应绑定员工流程身份");
+        assertNull(admin.getAccountability(), "管理员不应绑定员工流程身份");
     }
 
     // 幂等：重复执行不重置密码、不重复建账号

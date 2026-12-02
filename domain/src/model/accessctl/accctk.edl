@@ -1,7 +1,10 @@
 package rmb.domain.accessctl {
 
     import rmb.domain.accessctl.PasswordPolicy
-    import rmb.domain.organization.Employee
+
+    ref-contract AccountabilityRef {
+        displayName : String
+    }
 
     enum AccountResumeState {
         passwordChangeRequired : "待首改"
@@ -12,8 +15,10 @@ package rmb.domain.accessctl {
         readonly required accountId : String
         readonly required passwordHash : String
         readonly resumeState : AccountResumeState
-        // UC-12-02 流程 E/G：同一员工至多绑定一个账号，授权判定只读账号与角色
-        readonly employee : Employee
+        // UC-12-02 流程 E/G：一个账号可选绑定一个主体
+        readonly accountability : AccountabilityRef
+
+        inject accountDAO : AccountDAO
 
         // 认证只核验账号状态与凭证，会话由应用层建立（UC-12-03）
         op authenticate(password : String) : Account {
@@ -49,8 +54,9 @@ package rmb.domain.accessctl {
             false
         }
 
-        private op isEmployeeBound(candidate : Employee) : Boolean {
-            #[from Account as a where a.employee = {candidate}].uniqueResult !== null
+        private op checkAccountability(candidate : AccountabilityRef) : void {
+            Assert(candidate !== null && candidate.getId() !== null && !candidate.source.nullOrEmpty,
+                '账号主体引用必须有来源和标识')
         }
 
         domain-behavior Status {
@@ -65,8 +71,8 @@ package rmb.domain.accessctl {
             command enableAccount
             command disableAccount
             command terminateAccount
-            command bindEmployee
-            command tryBindEmployee
+            command bindAccountability
+            command tryBindAccountability
             command assignRole
             command revokeRole
 
@@ -125,21 +131,21 @@ package rmb.domain.accessctl {
                 }
 
                 // 手工绑定遇到任一侧已有绑定时拒绝（UC-12-02 流程 E、V8/V9）
-                input bindEmployee(candidate : Employee) {
-                    Assert(candidate !== null, '员工档案不能为空')
-                    Assert(employee === null, '账号已绑定员工')
-                    Assert(!isEmployeeBound(candidate), '该员工已绑定其他账号')
-                    employee := candidate
+                input bindAccountability(candidate : AccountabilityRef) {
+                    checkAccountability(candidate)
+                    Assert(accountability === null, '账号已绑定主体')
+                    Assert(accountDAO.findByAccountability(candidate) === null, '该主体已绑定其他账号')
+                    accountability := candidate
                     next state -
                 }
 
                 // 建档联动遇到已有绑定时跳过，建档与开号照常成立（UC-12-02 流程 G、V12）
-                input tryBindEmployee(candidate : Employee) : Boolean {
-                    Assert(candidate !== null, '员工档案不能为空')
-                    if (employee !== null || isEmployeeBound(candidate)) {
+                input tryBindAccountability(candidate : AccountabilityRef) : Boolean {
+                    checkAccountability(candidate)
+                    if (accountability !== null || accountDAO.findByAccountability(candidate) !== null) {
                         return false
                     }
-                    employee := candidate
+                    accountability := candidate
                     next state -
                     true
                 }
@@ -315,10 +321,7 @@ package rmb.domain.accessctl {
 
     criteria AccountCriteria for Account {
         accountId : String
-        // 按所绑定员工的工号筛选（UC-12-02 流程 E 回读、UC-11-02 离职联动）
-        employeeId : String
         condition self.accountId = :accountId
-        condition self.employee.employeeId = :employeeId
     }
 
     // 角色列表（UC-12-01）：按码或名称包含筛选；停用角色仍可见，便于启用
@@ -331,6 +334,16 @@ package rmb.domain.accessctl {
     entity-dao AccountDAO for Account {
         op findByAccountId(accountId : String) : Account {
             #[from Account as a where a.accountId = {accountId}].uniqueResult
+        }
+
+        op findByAccountability(subject : AccountabilityRef) : Account {
+            if (subject === null) return null
+            getObjectFactory().createGenericQuery(Account,
+                "from rmb.domain.accessctl.Account a where a.active = 1 "
+                    + "and a.accountability.id = :id and a.accountability.source = :source")
+                .setParameter("id", subject.getId())
+                .setParameter("source", subject.source)
+                .uniqueResult
         }
 
         op ^create(accountId : String) : Account {

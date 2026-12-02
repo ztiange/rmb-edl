@@ -31,6 +31,16 @@
 
 2026-12-01 按 [REV-EXP-55](../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)，备用金放款成立后由系统自动预建首张报销草稿，后续张由员工新建；同一费用申请至多一张活动报销单，直报由「一份申请至多一张报销单」（[REV-EXP-26](../doc/decisions/2026-11-15-direct-reimbursement-cardinality.md)）放宽为串行多张。旧库「系统预建报销单草稿」在放款时点部分恢复，区别于旧库在申请流程中预建的做法。存量已放款申请不回溯补建，员工沿用现有新建入口。
 
+## 员工与工作流身份升级
+
+切换 [REV-AC-12](../doc/decisions/2026-12-02-accountability-ref.md) 前，已有数据的环境需单独迁移。新列应按运行库的 JPA 映射和部署环境的命名策略建立。
+
+- 当前直接绑定版本从 `account.employee_id` 读取员工主键。更早的版本从 `Account.user → EmployeeUser.employee` 取得同一主键。
+- 账号回填 `accountability_id` 为该主键，`accountability_source` 为 `rmb.domain.organization.Employee`，`accountability_displayName` 为迁移时的员工姓名。原来未绑定的账号保留空列。核对每名员工至多由一个账号代表，再切换应用读取。
+- 在办待办从旧负责人记录取员工，改为关联 `TSKParticipantOwner`。新引用用员工持久化主键和来源 `rmb.domain.organization.Employee`。保留任务、扩展、令牌及状态，避免重新指派或补发待办。
+- 历史活动应保留原执行人关联或单独归档。只有留存了执行当时的显示名才可据此回填快照。移除旧实体类型前应确认历史读取方式。
+- 上述存量迁移需在目标库副本验证。当前仓库构建与本机 Maven 安装不会执行这些操作。
+
 ## 迁移待办入口
 
 2026-11-15 module-11 暂退出本期，[旧用例入口](modules/module-11-organization/README.md)保留 UC-11-01/02/04 的追溯；UC-11-03 为 R4 中已移除的注销编号，不复用。各流程现自行提供责任人查询接口，原 UC-11-04 的规则迁入[流程引擎公共衔接说明](cross-cutting/workflow-integration.md)，[流程与责任人索引](cross-cutting/process-responsibilities.md)保留。依据见 [REV-ORG-01D](../doc/decisions/2026-11-15-workflow-owned-assignee-query.md)，原文见[历史快照](../doc/history/2026-11-15-module-11-before-exit.md)。

@@ -38,12 +38,13 @@ package "外部成本中心系统" as ExternalCostCenter {
 class "登录账号" as Account <<引用>> {
   账号标识 : 文本 {员工建档路径等于工号}
   状态 : 待首改 / 正常 / 停用 / 终止
+  主体引用 : AccountabilityRef [0..1]
 }
 
 CostCenterCatalog ..> CostCenter : 返回
 Employee ..> CostCenterCatalog : 查询可选范围
 
-Account "0..1" -- "1" Employee : 绑定员工\n{每员工至多一个代表账号}
+Account ..> Employee : 经主体引用绑定
 DutyCode "1" -- "0..1" DutyAssignment : 当前指定\n{一个职责至多一名员工}
 Employee "1" -- "0..*" DutyAssignment : 担任\n{同一员工可兼任多个职责}
 

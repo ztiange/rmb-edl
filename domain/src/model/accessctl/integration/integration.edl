@@ -1,7 +1,28 @@
 package rmb.domain.accessctl.integration {
 
+    import rmb.domain.accessctl.Account
+    import rmb.domain.accessctl.AccountabilityRef
     import rmb.domain.accessctl.AccountDAO
     import rmb.domain.organization.Employee
+
+    ref-binding AccountabilityFromEmployee for AccountabilityRef {
+        from Employee {
+            displayName : name
+        }
+    }
+
+    service EmployeeAccounts {
+        inject accountDAO : AccountDAO
+
+        op employeeOf(account : Account) : Employee {
+            if (account === null) return null
+            ref-resolve account.accountability as Employee
+        }
+
+        op accountOf(employee : Employee) : Account {
+            accountDAO.findByAccountability(ref-build AccountabilityRef(employee))
+        }
+    }
 
     // 员工建档联动开通账号（UC-11-01 步骤 3、UC-12-02 流程 G；REV-ORG-04）。
     // 监听员工创建完成事件，在触发方同一事务内以工号为标识开通待首改账号；
@@ -16,7 +37,7 @@ package rmb.domain.accessctl.integration {
         on entityStarted() {
             val employee := ^entity
             val account := accountDAO.^create(employee.employeeId)
-            account.tryBindEmployee(employee)
+            account.tryBindAccountability(ref-build AccountabilityRef(employee))
         }
     }
 }

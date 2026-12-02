@@ -98,6 +98,7 @@
 | [REV-EXP-56：备用金退款待办归借款员工本人](2026-12-01-advance-refund-task.md) | 余额大于零的退款安排成立即建 `AdvanceRefundTask`（挂申请单），归借款员工本人、声明「已办理」即结束；待办理待办只覆盖付款方向；补充 REV-EXP-53 四类待办为五类 |
 | [REV-AC-10：管理员是管理侧全权账号，生产同样首启引导](2026-12-02-admin-management-only-bootstrap.md) | 管理员持管理侧全部 5 个权限点、不持业务权限、不绑员工流程身份；账号与角色绑定改由 `AdminBootstrap` 在开发与生产同一段幂等引导，生产缺初始密码则拒绝启动 |
 | [REV-AC-11：账号直接绑定员工，流程参与者统一为引用](2026-12-02-workflow-participant-ref.md) | `Account.employee` 直接绑定员工；组织模块把员工投影为 `WorkflowParticipantRef`，待办落 `TSKParticipantOwner`；替代 REV-AC-07 的技术形态，业务绑定约束不变 |
+| [REV-AC-12：账号以可选引用绑定责任主体](2026-12-02-accountability-ref.md) | 账号保存 `AccountabilityRef`；员工是当前绑定来源，首启管理员可以无主体 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 

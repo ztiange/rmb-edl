@@ -1,6 +1,6 @@
 @startuml
 !include style.puml
-title 02i · 引用集成 — 申请人引用与流程参与者
+title 02i · 引用集成 — 账号主体、申请人与流程参与者
 allowmixing
 
 package "费用申请" as Application {
@@ -15,12 +15,24 @@ package "流程引擎" as Workflow {
   }
 }
 
+package "访问控制" as AccessControl {
+  class "责任主体引用" as AccountabilityRef <<ref-contract>> {
+    展示名 : 文本（快照）
+  }
+}
+
+package "账号与员工集成" as AccountIntegration {
+  class "员工→账号主体绑定" as AccountabilityFromEmployee <<ref-binding>>
+}
+
 package "组织与员工" as Organization {
   class "员工" as Employee
   class "员工→申请人绑定" as ApplicantFromEmployee <<ref-binding>>
   class "员工→流程参与者绑定" as WorkflowParticipantFromEmployee <<ref-binding>>
 }
 
+AccountabilityFromEmployee --> Employee : 来源
+AccountabilityFromEmployee ..> AccountabilityRef : 绑定
 ApplicantFromEmployee --> Employee : 来源
 ApplicantFromEmployee ..> ApplicantRef : 以身份与姓名快照适配
 WorkflowParticipantFromEmployee --> Employee : 来源

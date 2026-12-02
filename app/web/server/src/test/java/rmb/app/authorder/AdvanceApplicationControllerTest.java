@@ -555,7 +555,7 @@ class AdvanceApplicationControllerTest {
         employeeService.createEmployee(employeeId, name, accountNo, accountNo == null ? null : name);
         Account account = accountDAO.findByAccountId(employeeId);
         assertNotNull(account);
-        assertTrue(account.getEmployee() != null);
+        assertTrue(account.getAccountability() != null);
         account.resetToTemporaryPassword(TEMP_PASSWORD);
         account.changeOwnPassword(TEMP_PASSWORD, FINAL_PASSWORD);
         return account;

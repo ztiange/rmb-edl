@@ -20,8 +20,8 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountCriteria;
 import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.accessctl.integration.EmployeeAccounts;
 import rmb.domain.organization.CostCenter;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeCriteria;
@@ -65,6 +65,9 @@ public class EmployeeAdminController {
 
     @Autowired
     private AccountDAO accountDAO;
+
+    @Autowired
+    private EmployeeAccounts employeeAccounts;
 
     @Autowired
     private ICostCenterCatalog costCenterCatalog;
@@ -134,7 +137,7 @@ public class EmployeeAdminController {
         // 此处补发一次性临时密码交付给建档人，并按账号是否已代表该员工回报绑定结果
         Account account = accountDAO.findByAccountId(employeeId);
         String temporaryPassword = account.issueTemporaryPassword();
-        boolean workflowIdentityBound = account.getEmployee() != null;
+        boolean workflowIdentityBound = account.getAccountability() != null;
         return new CreatedEmployeeDto(toDto(employee), temporaryPassword, workflowIdentityBound);
     }
 
@@ -152,9 +155,9 @@ public class EmployeeAdminController {
     @RequiresPermission(resource = Permissions.ORGANIZATION, action = Permissions.MANAGE_EMPLOYEE)
     @Transactional
     public Map<String, Object> resign(@PathVariable String employeeId) {
-        requireEmployee(employeeId);
+        Employee employee = requireEmployee(employeeId);
         // 跨模块编排归应用层：先终止已绑定的账号，再登记离职（organization 不反向依赖 accessctl）
-        int terminated = terminateBoundAccounts(employeeId);
+        int terminated = terminateBoundAccounts(employee);
         employeeDAO.resign(employeeId);
         return Map.of("ok", true, "terminatedAccounts", terminated);
     }
@@ -162,17 +165,11 @@ public class EmployeeAdminController {
     // 离职联动（UC-11-02 步骤 2）：绑定本员工的账号一律终止；按工号自动开通、尚未绑定其他员工的
     // 账号同样终止（REV-ORG-06）。同工号账号已绑定其他员工时归属对方，不随本次离职终止；
     // 已终止的幂等跳过（终态，不可启用）
-    private int terminateBoundAccounts(String employeeId) {
-        AccountCriteria criteria = objectFactory.createQueryCriteria(AccountCriteria.class);
-        criteria.setEmployeeId(employeeId);
-        int terminated = 0;
-        for (Account account : criteria.list()) {
-            if (terminateIfActive(account)) {
-                terminated++;
-            }
-        }
-        Account autoProvisioned = accountDAO.findByAccountId(employeeId);
-        if (autoProvisioned != null && autoProvisioned.getEmployee() == null && terminateIfActive(autoProvisioned)) {
+    private int terminateBoundAccounts(Employee employee) {
+        Account bound = employeeAccounts.accountOf(employee);
+        int terminated = bound != null && terminateIfActive(bound) ? 1 : 0;
+        Account autoProvisioned = accountDAO.findByAccountId(employee.getEmployeeId());
+        if (autoProvisioned != null && autoProvisioned.getAccountability() == null && terminateIfActive(autoProvisioned)) {
             terminated++;
         }
         return terminated;
@@ -218,14 +215,12 @@ public class EmployeeAdminController {
         }
         return new EmployeeDto(employee.getEmployeeId(), employee.getName(), employee.getAccountNo(),
                 employee.getAccountName(), costCenters, employee.isResigned() ? "resigned" : "onjob",
-                findBoundAccountId(employee.getEmployeeId()));
+                findBoundAccountId(employee));
     }
 
     // 流程身份绑定由访问控制维护（UC-12-02 流程 E），此处只读回显
-    private String findBoundAccountId(String employeeId) {
-        AccountCriteria criteria = objectFactory.createQueryCriteria(AccountCriteria.class);
-        criteria.setEmployeeId(employeeId);
-        List<Account> bound = new ArrayList<>(criteria.list());
-        return bound.isEmpty() ? null : bound.get(0).getAccountId();
+    private String findBoundAccountId(Employee employee) {
+        Account bound = employeeAccounts.accountOf(employee);
+        return bound == null ? null : bound.getAccountId();
     }
 }
