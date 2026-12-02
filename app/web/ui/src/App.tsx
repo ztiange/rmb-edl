@@ -9,6 +9,7 @@ import AdvanceFilingEditorPage from './pages/AdvanceFilingEditorPage';
 import AdvanceFilingsPage from './pages/AdvanceFilingsPage';
 import AdvanceSettlementsPage from './pages/AdvanceSettlementsPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
+import CompanyInfoPage from './pages/CompanyInfoPage';
 import DirectFilingEditorPage from './pages/DirectFilingEditorPage';
 import DirectFilingsPage from './pages/DirectFilingsPage';
 import DutiesPage from './pages/DutiesPage';
@@ -31,6 +32,7 @@ const PAGES: Record<string, ReactNode> = {
   "/fundexecution/statement-import": <StatementImportPage />,
   "/organization/employees": <EmployeesPage />,
   "/organization/duties": <DutiesPage />,
+  "/organization/company": <CompanyInfoPage />,
   "/accessctl/roles": <RolesPage />,
   "/accessctl/accounts": <AccountsPage />,
 };

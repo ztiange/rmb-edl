@@ -67,6 +67,18 @@ export RMB_AGENT_BASE=http://127.0.0.1:8082
 export RMB_AGENT_TOKEN=agt_...             # 页面通道签发的那张
 ```
 
+Web 端另认两个可选变量，只影响**浏览器标签页标题**，不影响任何业务行为：
+
+```bash
+export RMB_AGENT_ACCOUNT=E1001              # 缺省则不注入，标题保持 DSH 默认
+export RMB_AGENT_NAME=张三
+```
+
+两个员工的页面并排调试时，标签页显示「张三 E1001 · DSH」——身份只来自这两个变量，
+不查网络，助手通道（8082）没起也不影响。实现见 `index.js` 的 `identityInjections`：
+走 webserver 的结构化 index 注入（`webserver/index-inject`），把 `document.title`
+钉成固定值，DSH 切会话/切面板时重新赋值也会被改回来。
+
 ## 4. 冒烟（不调模型）
 
 ```bash

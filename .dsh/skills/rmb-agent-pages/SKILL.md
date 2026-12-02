@@ -17,6 +17,11 @@ whenToUse: 用户说「打开张三李四的 agent 页面」「刷新两个 agen
 
 页面地址是 `dsh web` 启动时打印的**带登录 token 的启动 URL**；进程重启后 URL 里的登录 token 会变。脚本从日志读最新 URL，交给浏览器，不打印 URL。
 
+浏览器标签页标题会显示「张三 E1001 · DSH」/「李四 E1002 · DSH」：`start` 时脚本把
+`RMB_AGENT_ACCOUNT` / `RMB_AGENT_NAME` 传给 DSH 进程，插件 `dsh-rmb-agent` 用它们钉住
+`document.title`（见 `app/agent/dsh/README.md`）。只改了 profile/插件后要 `restart` 才生效；
+标题显示 `DeepSeek Harness` 说明进程还没带上这两个变量。
+
 ## 三层凭据不要混
 
 | 层 | 形态 | 作用 | 何时变 |
@@ -84,4 +89,5 @@ scripts/rmb-agent-pages.sh reissue
 - **日志没有启动 URL**：进程没起来，或 `dsh` 启动失败；`logs e1001` 看尾部。EPERM 按上节在终端重跑。
 - **助手调用失败**：先 `scripts/rmb-agent-dev.sh status` 确认 8082 在跑、令牌未过期。
 - **打开的是旧标签**：`open` 每次都开新标签；旧标签可关掉，或直接用浏览器刷新（仅在没有换 token/重启时有效）。
+- **标签标题还是 `DeepSeek Harness`**：进程启动时没带 `RMB_AGENT_ACCOUNT`/`RMB_AGENT_NAME`（或插件没起），用 `restart` 重新起进程；`open`/`refresh` 不会补这两个变量。
 - **不要复制完整启动 URL 到聊天/工单**：URL 里的 `?token=` 是进程凭据。

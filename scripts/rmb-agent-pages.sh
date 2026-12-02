@@ -228,6 +228,10 @@ start_one() {
     # shellcheck disable=SC1090
     . "$envfile"
     set +a
+    # 身份标注：DSH 插件把这两个值钉进浏览器标题（「张三 E1001 · DSH」），
+    # 并排调试时靠标题就能分出是哪个员工的页面。见 app/agent/dsh/index.js。
+    export RMB_AGENT_ACCOUNT="$account"
+    export RMB_AGENT_NAME="$name"
     cd "$ROOT"
     nohup dsh "$DSH_PROFILE" --port "$port" --no-open >> "$dshlog" 2>&1 &
     echo $! > "$pidfile"

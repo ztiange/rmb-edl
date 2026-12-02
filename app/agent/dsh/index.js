@@ -553,7 +553,69 @@ function promptSection() {
   }
 }
 
+/**
+ * 浏览器标题上的身份标注。
+ *
+ * DSH 的标签页标题由「当前会话标题 + 产品名」拼成（ui-layout 的 DocumentTitle），
+ * 产品名在 bundle 里硬编码为 DeepSeek Harness，所以张三（E1001）和李四（E1002）
+ * 两个实例并排调试时标题一模一样，分不出是谁的页面。
+ *
+ * 这里不改 DSH：身份只来自启动脚本传的 RMB_AGENT_ACCOUNT / RMB_AGENT_NAME
+ * （与 RMB_AGENT_TOKEN 同源，不查网络、不依赖助手通道是否在跑），由 webserver 的
+ * 结构化 index 注入带进页面，再把 document.title 钉成「张三 E1001 · DSH」。
+ * 没有这两个环境变量时不注入，页面保持 DSH 默认标题。
+ */
+const IDENTITY_GLOBAL = '__RMB_AGENT_IDENTITY__'
+const TITLE_SUFFIX = ' · DSH'
+
+/** 从进程环境读出这个页面代表谁；只认账号，姓名缺失时退回账号。 */
+function pageIdentity() {
+  const accountNo = (process.env.RMB_AGENT_ACCOUNT ?? '').trim()
+  if (accountNo === '') return undefined
+  const name = (process.env.RMB_AGENT_NAME ?? '').trim()
+  return name === ''
+    ? { accountNo, label: accountNo }
+    : { accountNo, name, label: `${name} ${accountNo}` }
+}
+
+/**
+ * 钉住标题的内联脚本：DSH 在会话切换、面板切换时反复给 document.title 赋值，
+ * 所以在 Document.prototype 上换成固定值，而不是事后补一次（会被覆盖）。
+ */
+const TITLE_SCRIPT = `(function () {
+  var identity = globalThis[${JSON.stringify(IDENTITY_GLOBAL)}]
+  if (!identity || typeof identity.label !== 'string' || identity.label === '') return
+  var fixed = identity.label + ${JSON.stringify(TITLE_SUFFIX)}
+  var descriptor = Object.getOwnPropertyDescriptor(Document.prototype, 'title')
+  if (!descriptor || typeof descriptor.get !== 'function' || typeof descriptor.set !== 'function') {
+    document.title = fixed
+    return
+  }
+  Object.defineProperty(Document.prototype, 'title', {
+    configurable: true,
+    enumerable: descriptor.enumerable,
+    get: function () { return descriptor.get.call(document) },
+    set: function () { descriptor.set.call(document, fixed) },
+  })
+  document.title = fixed
+})()`
+
+/** index 注入行：先放身份全局，再放钉标题的脚本；无身份时一行都不加。 */
+function identityInjections() {
+  const identity = pageIdentity()
+  if (identity === undefined) return []
+  return [
+    { kind: 'global', name: IDENTITY_GLOBAL, value: identity },
+    { kind: 'script', placement: 'head', text: TITLE_SCRIPT },
+  ]
+}
+
 export function apply(ctx) {
+  // 标签页标题带上员工身份（只有 web 端会触发这个事件，headless 无副作用）
+  ctx.on('webserver/index-inject', (table) => {
+    table.push(...identityInjections())
+  })
+
   ctx.effect(() => ctx.tools.register(meTool()), 'rmb-agent.tool.me')
   ctx.effect(() => ctx.tools.register(applicationsTool()), 'rmb-agent.tool.applications')
   ctx.effect(() => ctx.tools.register(applicationTool()), 'rmb-agent.tool.application')

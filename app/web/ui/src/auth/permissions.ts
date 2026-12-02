@@ -81,6 +81,8 @@ export const NAV_ROUTES: readonly NavNode[] = [
     path: '/organization',
     name: '组织与员工',
     children: [
+      // 公司开票信息是登录用户都需要的只读事实（开票填写与收票核对），不挂管理权限
+      { path: '/organization/company', name: '公司开票信息', permission: null },
       { path: '/organization/employees', name: '员工管理', permission: PERM.manageEmployee },
       { path: '/organization/duties', name: '流程职责配置', permission: PERM.configureDuty },
     ],
