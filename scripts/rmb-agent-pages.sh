@@ -43,7 +43,9 @@ warn() { printf '警告: %s\n' "$*" >&2; }
 die() { printf '错误: %s\n' "$*" >&2; exit 1; }
 
 port_listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
-pid_on_port() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1; }
+# 端口没人听时 lsof 退出 1；pipefail 下会连带整个赋值失败，让 set -e 静默退出脚本。
+# 所以这里显式吞掉失败状态：查不到就返回空 PID，由调用方按「未运行」处理。
+pid_on_port() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 
 log_mtime() {
