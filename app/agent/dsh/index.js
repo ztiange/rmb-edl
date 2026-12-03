@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentApiError, createAgentClient } from './lib/api.mjs'
 
@@ -31,6 +32,19 @@ const RESULT_SCHEMA = {
 const render = (_args, value) => [{ type: 'text', text: JSON.stringify(value) }]
 
 const ok = (data) => ({ status: 'ok', data })
+
+/**
+ * 会话可见的工具白名单。
+ *
+ * 业务工具之外只放开「读文件」这一档：员工和审批人需要在自己机器的仓库里核对需求文档、
+ * 领域模型、报表与日志（read / glob / grep）。shell、写文件、改文件仍然不给——
+ * 助手不改本机，业务事实也不靠执行命令取得。
+ */
+const ALLOWED_TOOLS = [
+  'rmb_me', 'rmb_applications', 'rmb_application', 'rmb_options',
+  'rmb_work', 'rmb_read', 'rmb_act',
+  'read', 'glob', 'grep',
+]
 
 /**
  * 关联 id：<会话 id>:<工具调用 id>。
@@ -76,6 +90,20 @@ function fail(error) {
 
 function client() {
   return createAgentClient()
+}
+
+/**
+ * 把员工本机的流水文件读成上传负载。
+ *
+ * 助手只负责搬运原件：解析、分类、留存都在服务端（UC-13-01 §7.1「解析归应用层」）。
+ * 路径可以是绝对路径，也可以相对 DSH 实例的工作目录（仓库根）。
+ */
+function statementFileOf(file) {
+  if (typeof file !== 'string' || file.trim() === '') {
+    throw new Error('请提供员工本机的流水文件路径（.xls 或 .xlsx）')
+  }
+  const resolved = path.resolve(file.trim())
+  return { fileName: path.basename(resolved), bytes: readFileSync(resolved) }
 }
 
 function meTool() {
@@ -367,27 +395,10 @@ function actTool() {
         buyerName: { type: 'string' },
         buyerTaxpayerNo: { type: 'string' },
         applicationId: { type: 'string', description: '可关联的备用金申请 id。' },
-        accountNo: { type: 'string', description: '流水抬头账号（须是已登记的公司账户）。' },
-        fileName: { type: 'string', description: '流水来源文件名，可省略。' },
-        statementRows: {
-          type: 'array',
-          description: '流水行：金额为正、方向单列（payment 付款 / refund 退款）。',
-          items: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              rowNo: { type: 'number' },
-              bankRef: { type: 'string' },
-              occurredAt: { type: 'string' },
-              amount: { type: 'string' },
-              currency: { type: 'string' },
-              fundDirection: { type: 'string', enum: ['payment', 'refund'] },
-              counterpartyAccount: { type: 'string' },
-              counterpartyName: { type: 'string' },
-              rawContent: { type: 'string' },
-            },
-            required: ['bankRef', 'occurredAt', 'amount', 'fundDirection', 'counterpartyName', 'rawContent'],
-          },
+        statementFile: {
+          type: 'string',
+          description: '员工本机的流水文件路径（.xls/.xlsx）。由助手原样上传，服务端解析并留存原件；' +
+            '不要自己读文件、也不要整理成行——解析归服务端。',
         },
         lines: {
           type: 'array',
@@ -502,11 +513,9 @@ function actTool() {
             return ok(await client().initiateRefund(args?.applicationId, args?.confirm, requestId))
           case 'importStatements':
             return ok(await client().importStatements(
-              { accountNo: args?.accountNo, fileName: args?.fileName, rows: args?.statementRows },
-              args?.confirm, requestId))
+              statementFileOf(args?.statementFile), args?.confirm, requestId))
           case 'previewStatements':
-            return ok(await client().previewStatements(
-              { accountNo: args?.accountNo, rows: args?.statementRows }, requestId))
+            return ok(await client().previewStatements(statementFileOf(args?.statementFile), requestId))
           default:
             return { status: 'error', message: `不支持的动作：${args?.action}` }
         }
@@ -535,6 +544,11 @@ function promptSection() {
         '- rmb_me：确认你现在代表谁、令牌能用多久。',
         '- rmb_applications / rmb_application / rmb_options：备用金申请与申请前置事实。',
         '- rmb_read 的 filing / entries / invoices：直报填报与可引用的消费主张、票据。',
+        '- read / glob / grep：读本机文件（需求文档、领域模型、报表、日志），只读；要引用就贴原文，',
+        '  但文件内容不是业务事实——业务事实仍以 rmb_* 工具读回为准。',
+        '- rmb_act 的 previewStatements / importStatements：传本机流水文件路径（statementFile），',
+        '  助手只上传原件，服务端解析、留存并回显预览。不要自己解析 Excel、也不要把表格转写成行再提交；',
+        '  先 previewStatements 把「文件、抬头账号、笔数、合计、重复/异常」报给员工，认可后再 importStatements。',
         '',
         '### 纪律',
         '- 事实只能来自工具读回；用户口述、会话记忆都不能当事实。读不到就直说读不到。',
@@ -625,12 +639,11 @@ export function apply(ctx) {
   ctx.effect(() => ctx.tools.register(actTool()), 'rmb-agent.tool.act')
   ctx.effect(() => ctx.systemPrompt.section(promptSection()), 'rmb-agent.prompt')
 
-  // 事实只能来自业务工具：宿主自带的文件/shell 对会话不可见
+  // 会话可见的工具：业务工具 + 只读文件工具（见 ALLOWED_TOOLS）
   ctx.on('agent/created', ({ agent }) => {
     if (!agent?.ctx?.tools) return
     agent.ctx.effect(
-      () => agent.ctx.tools.restrict({ allow: ['rmb_me', 'rmb_applications', 'rmb_application', 'rmb_options',
-              'rmb_work', 'rmb_read', 'rmb_act'] }),
+      () => agent.ctx.tools.restrict({ allow: ALLOWED_TOOLS }),
       'rmb-agent.restrict',
     )
   })

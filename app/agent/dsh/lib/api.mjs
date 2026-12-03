@@ -20,7 +20,7 @@ export function createAgentClient(options = {}) {
   const base = (options.base ?? process.env.RMB_AGENT_BASE ?? DEFAULT_BASE).replace(/\/$/, '')
   const token = options.token ?? process.env.RMB_AGENT_TOKEN
 
-  async function call(method, path, { body, requestId, confirmId } = {}) {
+  async function call(method, path, { body, form, requestId, confirmId } = {}) {
     if (!token) {
       throw new AgentApiError(401, 'AGENT_TOKEN_REQUIRED', '未配置 RMB_AGENT_TOKEN：请在系统「助手接入」页签发令牌')
     }
@@ -36,13 +36,14 @@ export function createAgentClient(options = {}) {
       // 会话内确认：把员工看过的待确认凭据带回来，服务端据此放行这一次落锤
       headers['x-rmb-confirm'] = confirmId
     }
+    // multipart 由 fetch 自己带 boundary，不能手写 content-type
     if (body !== undefined) {
       headers['content-type'] = 'application/json'
     }
     const response = await fetch(`${base}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: form ?? (body === undefined ? undefined : JSON.stringify(body)),
     })
     const text = await response.text()
     let data = null
@@ -55,6 +56,13 @@ export function createAgentClient(options = {}) {
       throw new AgentApiError(response.status, data?.code ?? 'UNKNOWN', data?.message, data)
     }
     return data
+  }
+
+  /** 上传文件：multipart，文件名保留员工上传时的原名；解析、分类、留存都由服务端做。 */
+  function upload(path, { fileName, bytes }, { requestId, confirmId } = {}) {
+    const form = new FormData()
+    form.append('file', new Blob([bytes]), fileName)
+    return call('POST', path, { form, requestId, confirmId })
   }
 
   const idOf = (id) => encodeURIComponent(id)
@@ -153,9 +161,11 @@ export function createAgentClient(options = {}) {
       call('POST', `/api/agent/advance-filings/${idOf(id)}/abandon`, { body: { reason }, requestId }),
 
     // 写/读：银行流水导入（UC-13-01）
-    previewStatements: (body, requestId) => call('POST', '/api/agent/statements/preview', { body, requestId }),
-    importStatements: (body, confirmId, requestId) =>
-      call('POST', '/api/agent/statements/import', { body, requestId, confirmId }),
+    // 流水文件：助手把员工本机的原件原样上传，解析与留存都在服务端（UC-13-01 §7.1）
+    previewStatements: (file, requestId) =>
+      upload('/api/agent/statements/preview', file, { requestId }),
+    importStatements: (file, confirmId, requestId) =>
+      upload('/api/agent/statements/import', file, { requestId, confirmId }),
     statementBatches: (requestId) => call('GET', '/api/agent/statements/batches', { requestId }),
 
     // 写：员工侧（建草稿、改稿属于提议；提交属于确认）

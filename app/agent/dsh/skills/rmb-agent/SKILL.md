@@ -185,8 +185,9 @@ version: 2
 收票用 `receiveInvoice`（invoiceNo、issuedAt、faceAmount、buyerName、buyerTaxpayerNo），
 被拒票据用 `recheckInvoice` 纠正后重验。
 备用金填报先 `createAdvanceFiling {applicationId}` 引用已放款申请，再按 `actions` 选入、配对并保存明细。
-流水导入先 `previewStatements` 试算分类（只读，不落库），确认后 `importStatements`——两者都不解析文件，
-行数据由你从对话里的表格整理成 `statementRows`。
+流水导入先 `previewStatements` 试算分类（只读，不落库），确认后 `importStatements`——两者都收员工的
+**本机文件路径**（`statementFile`，.xls/.xlsx）。你不要读文件、也不要把表格转写成行：原件由助手原样上传，
+服务端解析、留存并回显预览（文件名、抬头账号、笔数、合计、重复与异常行），员工认可后再确认导入。
 
 直报与备用金填报的 `lines` 每条形如 `{ entryId, pairedInvoiceIds: [...], reimburseAmount? }`：
 `entryId` 取自本单 `entries` 里尚未成行的消费；`pairedInvoiceIds` 只能取该 `filing.selectedInvoices`

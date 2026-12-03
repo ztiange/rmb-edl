@@ -79,6 +79,17 @@ export RMB_AGENT_NAME=张三
 走 webserver 的结构化 index 注入（`webserver/index-inject`），把 `document.title`
 钉成固定值，DSH 切会话/切面板时重新赋值也会被改回来。
 
+## 3.1 流水文件：助手只搬原件，解析在服务端
+
+`rmb_act` 的 `previewStatements` / `importStatements` 收的是**员工本机文件路径**（`statementFile`），
+不是行数据。助手把文件原样 multipart 上传，服务端用 `BankStatementExcelParser` 解析（xls/xlsx 同一份解析器，
+与页面通道共用）、逐行分类、回显预览；员工认可后确认导入，原件按批次留存在
+`~/.rmb/statement-archive/<批次 id>/`（文件名 + `metadata.json`：sha256、大小、抬头账号、导入人、时间），
+可用 `app.fund.statement-archive-dir` 改目录。
+
+这条边界的理由：导入的事实来源必须是银行导出的文件本身。让模型先把表格转写成行再提交，
+等于把「事实」换成「模型的转写」，既对不上原件、也没法追溯（UC-13-01 §7.1「解析归应用层」）。
+
 ## 4. 冒烟（不调模型）
 
 ```bash
@@ -95,4 +106,8 @@ RMB_AGENT_BASE=http://127.0.0.1:8082 RMB_AGENT_TOKEN=agt_... node smoke.mjs
 - **确认不由助手完成**：落锤动作在正式环境返回 `CONFIRM_CHANNEL_REQUIRED`，要求员工到页面确认；
   `RMB_AGENT_DEV_CONFIRM=true` 只用于本地联调与自动化验收。
 - **不越权**：服务端按令牌代表的账号做 RBAC 与数据范围判定；他人单据返回 `not_found`。
+- **只读本机，不改本机**：会话的工具白名单是 `ALLOWED_TOOLS`——`rmb_*` 业务工具加
+  `read` / `glob` / `grep`；`bash`、`write`、`edit` 不放开。文件内容可以引用，但不属于业务事实
+  （业务事实仍以 `rmb_*` 读回为准）。注意：本机文件里可能有令牌 env（`/tmp/rmb-run/*.env`），
+  助手读到后不应转述进对话。
 - **可撤销**：令牌在页面通道撤销后，助手进程下一次调用即失效。

@@ -25,13 +25,13 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
+import rmb.app.core.fundexecution.BankStatementExcelParser;
 import rmb.app.core.fundexecution.StatementImportCommands;
 import rmb.domain.Money;
 import rmb.domain.fundexecution.BankStatementBatch;
 import rmb.domain.fundexecution.BankStatementBatchDAO;
 import rmb.domain.fundexecution.BankStatementBatchResult;
 import rmb.domain.fundexecution.BankStatementPreviewRow;
-import rmb.domain.fundexecution.BankStatementRow;
 import rmb.domain.fundexecution.BankStatementRowKind;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.organization.Employee;
@@ -69,6 +69,10 @@ public class BankStatementImportController {
     @Autowired
     private SessionSystemUserService systemUserService;
 
+    // 导入原件留存（UC-13-01 后置条件）：两条通道共用一个归档组件，批次 id 即检索键
+    @Autowired
+    private rmb.app.core.fundexecution.StatementFileArchive statementFileArchive;
+
     // 已登记的公司账户清单（UC-13-01 前置条件 3）：本期以前置配置提供（REV-EXP-43）
     @Value("${app.fund.company-accounts:}")
     private String companyAccountsConfig;
@@ -105,7 +109,13 @@ public class BankStatementImportController {
         BankStatementExcelParser.ParsedFile parsed = parseFile(file);
         Employee employee = currentEmployee();
         BankStatementBatch batch = commands.importRows(fileNameOf(file), parsed.accountNo(),
-                employee.getEmployeeId(), inputsOf(parsed.rows()));
+                employee.getEmployeeId(), StatementImportCommands.inputsOf(parsed.rows()));
+        try {
+            statementFileArchive.archive(batch.getId(), fileNameOf(file), file.getBytes(), parsed.accountNo(),
+                    employee.getEmployeeId());
+        } catch (IOException e) {
+            // 解析阶段已读过一遍字节；这里只剩落盘问题，归档组件自己记警告
+        }
         return toDto(batch);
     }
 
@@ -148,21 +158,7 @@ public class BankStatementImportController {
 
     // 预览走共享编排：抬头账号校验与逐行分类只有一份
     private List<BankStatementPreviewRow> previewRowsOf(BankStatementExcelParser.ParsedFile parsed) {
-        return commands.preview(parsed.accountNo(), inputsOf(parsed.rows()));
-    }
-
-    private List<StatementImportCommands.RowInput> inputsOf(List<BankStatementRow> rows) {
-        List<StatementImportCommands.RowInput> inputs = new ArrayList<>();
-        for (BankStatementRow row : rows) {
-            inputs.add(new StatementImportCommands.RowInput(row.getRowNo(), row.getBankRef(), row.getOccurredAt(),
-                    row.getAmount() == null ? null : row.getAmount().getAmount(),
-                    row.getAmount() == null ? null : row.getAmount().getCurrency(),
-                    row.getFundDirection() == null ? null : row.getFundDirection().name(),
-                    row.getCounterpartyAccount(), row.getCounterpartyName(), row.getRawContent(),
-                    row.getTransactionStatus() == null ? null : row.getTransactionStatus().name(),
-                    row.getParseError()));
-        }
-        return inputs;
+        return commands.preview(parsed.accountNo(), StatementImportCommands.inputsOf(parsed.rows()));
     }
 
     private Set<String> registeredAccounts() {

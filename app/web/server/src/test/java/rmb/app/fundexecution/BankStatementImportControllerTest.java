@@ -47,7 +47,9 @@ import rmb.domain.organization.EmployeeService;
         // 关闭开发种子：导入前初始事实必须为空，避免开发桩流水/批次污染断言
         "app.dev.seed=false",
         // 已登记公司账户清单以前置配置提供（REV-EXP-43），测试只认本文件构造的账户
-        "app.fund.company-accounts=9899-REGISTERED"
+        "app.fund.company-accounts=9899-REGISTERED",
+        // 原件留存落在 target 下，测试不往用户主目录写文件
+        "app.fund.statement-archive-dir=target/statement-archive"
 })
 @Transactional
 class BankStatementImportControllerTest {

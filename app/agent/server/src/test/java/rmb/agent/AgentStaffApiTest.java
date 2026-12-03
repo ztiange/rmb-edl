@@ -3,11 +3,14 @@ package rmb.agent;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.Date;
@@ -20,9 +23,14 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.context.WebApplicationContext;
+
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import rmb.app.core.fund.FundMatchOrchestrator;
 import rmb.app.core.token.AgentTokenService;
@@ -65,10 +73,13 @@ import rmb.domain.reimbursement.integration.InvoiceReceiptService;
         "app.channel=agent",
         "app.audit.file=target/agent-audit-staff.jsonl",
         "app.dev.seed=false",
-        "rmb.agent.dev-direct-confirm=true"
+        "rmb.agent.dev-direct-confirm=true",
+        "app.fund.statement-archive-dir=target/statement-archive"
 })
 @Transactional
 class AgentStaffApiTest {
+
+    private static final String REGISTERED_ACCOUNT = "98990078801700003226";
 
     private static final String BEARER = "Authorization";
     private static final String COST_CENTER = "CC-STAFF-1";
@@ -299,50 +310,87 @@ class AgentStaffApiTest {
                 .andExpect(jsonPath("$.items[0].actions.blockedReason").value("已在本单成行，删行后才能修改或作废"));
     }
 
-    // 流水导入：预览分类 → 整批导入 → 批次可查；抬头账号未登记直接拒绝。
+    // 流水导入：上传文件 → 服务端解析并回显预览 → 整批导入 → 批次可查；未登记账号与不可读文件受理前拒绝。
     @Test
-    void previewsAndImportsStatements() throws Exception {
+    void previewsAndImportsStatementsFromUploadedFile() throws Exception {
         newEmployee("S3001", "王五", false);
         catalogService.bootstrapCashier("S3001");
         String token = token("S3001");
 
-        // 1. 未登记账号 → 拒绝
-        mockMvc.perform(post("/api/agent/statements/preview")
-                        .header(BEARER, "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"accountNo\":\"UNKNOWN\",\"rows\":[]}"))
+        String[][] rows = {{"20261120", "101500", "800", "", "6222-S1001", "张三", "APP-001", "正常"}};
+
+        // 1. 抬头账号未登记 → 受理前拒绝，不产生批次
+        mockMvc.perform(multipart("/api/agent/statements/preview")
+                        .file(statementFile("流水-他人账户.xlsx", "9899-OTHER", rows))
+                        .header(BEARER, "Bearer " + token))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("UNREGISTERED_COMPANY_ACCOUNT"));
 
-        // 2. 已登记账号 → 预览一行可入库
-        String rows = "[{\"bankRef\":\"APP-001\",\"occurredAt\":\"2026-11-20T02:00:00.000+00:00\","
-                + "\"amount\":\"800\",\"fundDirection\":\"payment\",\"counterpartyAccount\":\"6222-S1001\","
-                + "\"counterpartyName\":\"张三\",\"rawContent\":\"APP-001|800\"}]";
-        mockMvc.perform(post("/api/agent/statements/preview")
-                        .header(BEARER, "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"accountNo\":\"98990078801700003226\",\"rows\":" + rows + "}"))
+        // 2. 字节不可读 → 受理前拒绝（REV-EXP-48）
+        mockMvc.perform(multipart("/api/agent/statements/preview")
+                        .file(new MockMultipartFile("file", "损坏的流水.xlsx", "application/octet-stream",
+                                new byte[] {1, 2, 3}))
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("STATEMENT_FILE_UNREADABLE"));
+
+        // 3. 已登记账号 → 服务端解析出一个可入库行，且回显来源文件与抬头
+        mockMvc.perform(multipart("/api/agent/statements/preview")
+                        .file(statementFile("流水-正常.xlsx", REGISTERED_ACCOUNT, rows))
+                        .header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileName").value("流水-正常.xlsx"))
+                .andExpect(jsonPath("$.accountNo").value(REGISTERED_ACCOUNT))
+                .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.newCount").value(1))
                 .andExpect(jsonPath("$.errorCount").value(0));
 
-        // 3. 整批导入 → 批次入库
-        mockMvc.perform(post("/api/agent/statements/import")
-                        .header(BEARER, "Bearer " + token)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"accountNo\":\"98990078801700003226\",\"fileName\":\"agent.csv\",\"rows\":"
-                                + rows + "}"))
+        // 4. 确认后导入 → 整批入库
+        mockMvc.perform(multipart("/api/agent/statements/import")
+                        .file(statementFile("流水-正常.xlsx", REGISTERED_ACCOUNT, rows))
+                        .header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.result").value("stored"))
                 .andExpect(jsonPath("$.newCount").value(1));
 
-        // 4. 批次可查
+        // 5. 批次可查：批次记录来源文件名与笔数
         mockMvc.perform(get("/api/agent/statements/batches").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].fileName").value("agent.csv"))
+                .andExpect(jsonPath("$.items[0].fileName").value("流水-正常.xlsx"))
                 .andExpect(jsonPath("$.items[0].statementCount").value(1));
     }
 
+    // 按 UC-13-01 §7.1 的样例形态构造单 sheet xlsx：抬头账号/账户名称 + 明细表头 + 数据行。
+    // 用 xlsx（不是 xls）是因为员工从网银导出的就是 xlsx，解析器两种都要吃得下。
+    private MockMultipartFile statementFile(String fileName, String accountNo, String[][] rows) throws IOException {
+        try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = workbook.createSheet("流水");
+            Row accountRow = sheet.createRow(0);
+            accountRow.createCell(0).setCellValue("账号");
+            accountRow.createCell(1).setCellValue(accountNo);
+            Row nameRow = sheet.createRow(1);
+            nameRow.createCell(0).setCellValue("账户名称");
+            nameRow.createCell(1).setCellValue("上海示例公司");
+            Row titleRow = sheet.createRow(2);
+            String[] columns = {"交易日期", "交易时间", "借方金额", "贷方金额", "对方账号", "对方户名",
+                    "交易流水号", "记录状态"};
+            for (int index = 0; index < columns.length; index++) {
+                titleRow.createCell(index).setCellValue(columns[index]);
+            }
+            for (int rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+                Row dataRow = sheet.createRow(3 + rowIndex);
+                for (int cellIndex = 0; cellIndex < rows[rowIndex].length; cellIndex++) {
+                    String value = rows[rowIndex][cellIndex];
+                    if (value != null && !value.isEmpty()) {
+                        dataRow.createCell(cellIndex).setCellValue(value);
+                    }
+                }
+            }
+            workbook.write(out);
+            return new MockMultipartFile("file", fileName,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", out.toByteArray());
+        }
+    }
 
     // 公司登记事实：发票抬头与税号能单独查到，不必绕到填报 options 里。
     @Test

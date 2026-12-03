@@ -58,12 +58,6 @@
       <groupId>org.slf4j</groupId>
       <artifactId>jcl-over-slf4j</artifactId>
     </dependency>
-    <!-- 银行流水导入解析（REV-EXP-43）：单 sheet Excel；只读，不使用写回能力 -->
-    <dependency>
-      <groupId>org.apache.poi</groupId>
-      <artifactId>poi-ooxml</artifactId>
-      <version>3.14</version>
-    </dependency>
     <!-- 开发库；生产 MySQL 驱动由 starter-edl 带入 -->
     <dependency>
       <groupId>org.hsqldb</groupId>

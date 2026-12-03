@@ -176,8 +176,8 @@ public final class Facts {
             String fundDirection, String kind, String reason) {
     }
 
-    public record StatementPreview(String asOf, String accountNo, int total, int newCount, int duplicateCount,
-            int errorCount, List<StatementRow> items) {
+    public record StatementPreview(String asOf, String fileName, String accountNo, String accountName,
+            int headerRowNo, int total, int newCount, int duplicateCount, int errorCount, List<StatementRow> items) {
     }
 
     public record StatementBatch(Long id, String fileName, String accountNo, String importedBy, String importedAt,

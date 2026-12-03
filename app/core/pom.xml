@@ -55,6 +55,13 @@
       <groupId>org.slf4j</groupId>
       <artifactId>jcl-over-slf4j</artifactId>
     </dependency>
+    <!-- 银行流水文件解析（REV-EXP-43）：单 sheet Excel（xls/xlsx）；只读，不使用写回能力。
+         两个通道共用同一个解析器，所以依赖放在 core 而不是某个通道。 -->
+    <dependency>
+      <groupId>org.apache.poi</groupId>
+      <artifactId>poi-ooxml</artifactId>
+      <version>3.14</version>
+    </dependency>
     <!-- 开发运行库：PostgreSQL；测试仍用 HSQLDB（web/agent 测试依赖） -->
     <dependency>
       <groupId>org.postgresql</groupId>

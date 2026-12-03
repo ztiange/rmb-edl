@@ -96,6 +96,7 @@
 | [REV-EXP-54：放款以执行确认成立，流水匹配降为核对](2026-12-01-payment-on-execution-confirmation.md) | 付款类收付（放款、补付）在登记「已办理」后成立，不再等「已匹配」；收款（退款）仍以到账匹配确认；UC-13-02 更名「流水核对」；解除边界按用途区分 |
 | [REV-EXP-55：放款后自动预建报销草稿与活动报销单唯一](2026-12-01-auto-reimbursement-draft-and-single-active-order.md) | 备用金放款后系统预建首张报销草稿，后续张员工新建；同一申请至多一张活动报销单，结清或作废后可再建；直报放宽为串行多张（作废可重建、结清可补报）；结清时自动作废空白草稿；部分替代 UC2-N1、REV-EXP-26、REV-EXP-46 |
 | [REV-EXP-56：备用金退款待办归借款员工本人](2026-12-01-advance-refund-task.md) | 余额大于零的退款安排成立即建 `AdvanceRefundTask`（挂申请单），归借款员工本人、声明「已办理」即结束；待办理待办只覆盖付款方向；补充 REV-EXP-53 四类待办为五类 |
+| [REV-EXP-57：流水导入以文件为输入，原件随批次留存](2026-12-03-statement-import-file-upload-and-archive.md) | 页面与助手两条通道都以文件为输入，助手只上传原件、服务端解析并回显；产生批次的导入按批次留存原件（文件名、哈希、抬头、导入人、时间），留存失败不阻断入库；补充 REV-EXP-43、保留 REV-EXP-48 |
 | [REV-AC-10：管理员是管理侧全权账号，生产同样首启引导](2026-12-02-admin-management-only-bootstrap.md) | 管理员持管理侧全部 5 个权限点、不持业务权限、不绑员工流程身份；账号与角色绑定改由 `AdminBootstrap` 在开发与生产同一段幂等引导，生产缺初始密码则拒绝启动 |
 | [REV-AC-11：账号直接绑定员工，流程参与者统一为引用](2026-12-02-workflow-participant-ref.md) | `Account.employee` 直接绑定员工；组织模块把员工投影为 `WorkflowParticipantRef`，待办落 `TSKParticipantOwner`；替代 REV-AC-07 的技术形态，业务绑定约束不变 |
 | [REV-AC-12：账号以可选引用绑定责任主体](2026-12-02-accountability-ref.md) | 账号保存 `AccountabilityRef`；员工是当前绑定来源，首启管理员可以无主体 |

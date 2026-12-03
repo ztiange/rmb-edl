@@ -1,19 +1,22 @@
 package rmb.agent.fundexecution;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import jakarta.servlet.http.HttpServletRequest;
 import rmb.agent.channel.ConfirmInChat;
@@ -22,6 +25,9 @@ import rmb.agent.channel.Subjects;
 import rmb.agent.channel.WriteGuard;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
+import rmb.app.common.ApiRejection;
+import rmb.app.core.fundexecution.BankStatementExcelParser;
+import rmb.app.core.fundexecution.StatementFileArchive;
 import rmb.app.core.fundexecution.StatementImportCommands;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
@@ -31,27 +37,16 @@ import rmb.domain.fundexecution.BankStatementPreviewRow;
 import rmb.domain.organization.Employee;
 
 /**
- * 银行流水导入（UC-13-01 步骤 3–4、V1–V5）：助手侧的结构化导入入口。
+ * 银行流水导入（UC-13-01 步骤 1–4、V1–V5）：助手侧的文件上传入口。
  *
- * 页面通道上传 xls 由 {@code BankStatementExcelParser} 解析；助手通道直接收行数据
- * （模型从对话里的表格或粘贴内容整理成行）。文件格式是页面的事，
- * 「抬头账号须已登记」「整批入库或整批拒绝」是业务的事，两条通道共用 {@code StatementImportCommands}。
+ * 导入以文件为事实来源（UC-13-01 §7.1「解析归应用层」）：助手把员工本机的流水文件原样上传，
+ * 服务端解析、逐行分类、回显预览，员工确认后整批入库；原件按批次留存供追溯。
+ * 助手不解析文件、也不先整理成行——行由服务端从文件里读出来，避免「模型转写」变成事实来源。
+ * 抬头账号须已登记、整批入库或整批拒绝，与页面通道共用 {@link StatementImportCommands}。
  */
 @RestController
 @RequestMapping("/api/agent/statements")
 public class StatementController {
-
-    /** 一行流水：金额为正、方向单列。rowNo/transactionStatus/parseError 缺省由服务端补。 */
-    public record RowRequest(Integer rowNo, String bankRef, Date occurredAt, BigDecimal amount, String currency,
-            String fundDirection, String counterpartyAccount, String counterpartyName, String rawContent,
-            String transactionStatus) {
-    }
-
-    public record PreviewRequest(String accountNo, List<RowRequest> rows) {
-    }
-
-    public record ImportRequest(String accountNo, String fileName, List<RowRequest> rows) {
-    }
 
     @Autowired
     private StatementImportCommands commands;
@@ -65,14 +60,22 @@ public class StatementController {
     @Autowired
     private WriteGuard guard;
 
-    // 预览：只逐行分类，不落库、不产生批次
-    @PostMapping("/preview")
+    @Autowired
+    private BankStatementExcelParser parser;
+
+    @Autowired
+    private StatementFileArchive archive;
+
+    // 预览：解析上传文件并逐行分类，不落库、不产生批次（步骤 2）
+    @PostMapping(value = "/preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequiresAgentScope(AgentScopes.READ)
     @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.IMPORT_STATEMENTS)
     @Transactional(readOnly = true)
-    public Facts.StatementPreview preview(@RequestBody PreviewRequest req) {
+    public Facts.StatementPreview preview(@RequestParam("file") MultipartFile file) {
         subjects.requireEmployee();
-        List<BankStatementPreviewRow> previews = commands.preview(req.accountNo(), inputsOf(req.rows()));
+        BankStatementExcelParser.ParsedFile parsed = parseFile(file);
+        List<BankStatementPreviewRow> previews = commands.preview(parsed.accountNo(),
+                StatementImportCommands.inputsOf(parsed.rows()));
         List<Facts.StatementRow> items = new ArrayList<>();
         int newCount = 0;
         int duplicateCount = 0;
@@ -87,34 +90,34 @@ public class StatementController {
                 newCount++;
             }
         }
-        return new Facts.StatementPreview(Instant.now().toString(), req.accountNo(), items.size(), newCount,
-                duplicateCount, errorCount, items);
+        return new Facts.StatementPreview(Instant.now().toString(), fileNameOf(file), parsed.accountNo(),
+                parsed.accountName(), parsed.headerRowNo(), items.size(), newCount, duplicateCount, errorCount, items);
     }
 
-    // 确认导入：整批入库或整批拒绝，均留批次痕迹；落锤动作，需要确认
-    @PostMapping("/import")
+    // 确认导入：整批入库或整批拒绝，均留批次痕迹；落锤动作，需要会话内确认（步骤 3–4）
+    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     @RequiresAgentScope(AgentScopes.PROPOSE)
     @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.IMPORT_STATEMENTS)
     @Transactional
-    public Facts.StatementBatch importRows(@RequestBody ImportRequest req, HttpServletRequest request) {
+    public Facts.StatementBatch importFile(@RequestParam("file") MultipartFile file, HttpServletRequest request) {
         Employee employee = subjects.requireEmployee();
-        int rows = req == null || req.rows() == null ? 0 : req.rows().size();
-        java.math.BigDecimal total = java.math.BigDecimal.ZERO;
-        if (req != null && req.rows() != null) {
-            for (RowRequest row : req.rows()) {
-                if (row != null && row.amount() != null) {
-                    total = total.add(row.amount());
-                }
+        BankStatementExcelParser.ParsedFile parsed = parseFile(file);
+        String fileName = fileNameOf(file);
+        BigDecimal total = BigDecimal.ZERO;
+        for (rmb.domain.fundexecution.BankStatementRow row : parsed.rows()) {
+            if (row.getAmount() != null && row.getAmount().getAmount() != null) {
+                total = total.add(row.getAmount().getAmount());
             }
         }
         guard.requireConfirmation(request, "importStatements", "statementBatch", 0L, "导入银行流水",
-                java.util.List.of(
-                        new ConfirmInChat.Item("抬头账号", req == null || req.accountNo() == null ? "（未填）" : req.accountNo()),
-                        new ConfirmInChat.Item("来源文件", req == null || req.fileName() == null ? "（未填）" : req.fileName()),
-                        new ConfirmInChat.Item("流水", rows + " 笔，合计 " + total.toPlainString() + " CNY"),
+                List.of(
+                        new ConfirmInChat.Item("抬头账号", parsed.accountNo()),
+                        new ConfirmInChat.Item("来源文件", fileName),
+                        new ConfirmInChat.Item("流水", parsed.rows().size() + " 笔，合计 " + total.toPlainString() + " CNY"),
                         new ConfirmInChat.Item("导入后", "整批入库或整批拒绝；重复流水会被挡下")));
-        BankStatementBatch batch = commands.importRows(req.fileName(), req.accountNo(),
-                employee.getEmployeeId(), inputsOf(req.rows()));
+        BankStatementBatch batch = commands.importRows(fileName, parsed.accountNo(),
+                employee.getEmployeeId(), StatementImportCommands.inputsOf(parsed.rows()));
+        archiveBytes(file, batch, parsed.accountNo(), employee.getEmployeeId());
         return batchFact(batch);
     }
 
@@ -137,20 +140,32 @@ public class StatementController {
         return new Facts.StatementBatchList(Instant.now().toString(), items);
     }
 
-    private List<StatementImportCommands.RowInput> inputsOf(List<RowRequest> rows) {
-        List<StatementImportCommands.RowInput> inputs = new ArrayList<>();
-        if (rows == null) {
-            return inputs;
+    // 解析上传文件：解析不了属前置条件不满足，受理前拒绝、不建批次（REV-EXP-48）
+    private BankStatementExcelParser.ParsedFile parseFile(MultipartFile file) {
+        if (file == null || file.isEmpty()) {
+            throw ApiRejection.badRequest("STATEMENT_FILE_REQUIRED", "请上传要导入的银行流水文件（xls 或 xlsx）");
         }
-        int index = 0;
-        for (RowRequest row : rows) {
-            index++;
-            inputs.add(new StatementImportCommands.RowInput(row.rowNo() == null ? index : row.rowNo(),
-                    row.bankRef(), row.occurredAt(), row.amount(), row.currency(), row.fundDirection(),
-                    row.counterpartyAccount(), row.counterpartyName(), row.rawContent(),
-                    row.transactionStatus() == null ? "successful" : row.transactionStatus(), null));
+        try (InputStream input = file.getInputStream()) {
+            return parser.parse(input);
+        } catch (IOException e) {
+            throw ApiRejection.badRequest("STATEMENT_FILE_UNREADABLE", "流水文件无法读取：" + e.getMessage());
+        } catch (BankStatementExcelParser.StatementFileException e) {
+            throw ApiRejection.badRequest("STATEMENT_FILE_UNREADABLE", e.getMessage());
         }
-        return inputs;
+    }
+
+    // 原件留存是取证面，失败不阻断导入（见 StatementFileArchive）
+    private void archiveBytes(MultipartFile file, BankStatementBatch batch, String accountNo, String importedBy) {
+        try {
+            archive.archive(batch.getId(), fileNameOf(file), file.getBytes(), accountNo, importedBy);
+        } catch (IOException e) {
+            // 读取失败已在解析时挡住；这里只剩落盘问题，交由 archive 记警告
+        }
+    }
+
+    private String fileNameOf(MultipartFile file) {
+        String name = file.getOriginalFilename();
+        return name == null || name.trim().isEmpty() ? "未命名流水文件" : name.trim();
     }
 
     private Facts.StatementRow rowFact(BankStatementPreviewRow preview) {

@@ -17,10 +17,11 @@ import rmb.domain.fundexecution.BankStatementPreviewRow;
 import rmb.domain.fundexecution.BankStatementRow;
 
 /**
- * 银行流水导入的业务编排（UC-13-01 步骤 3–4、V1–V5）：页面通道与助手通道共用。
+ * 银行流水导入的业务编排（UC-13-01 步骤 2–4、V1–V5）：页面通道与助手通道共用。
  *
- * 文件解析（xls / 模板）留在页面通道，助手通道直接收结构化行——但「抬头账号必须是
- * 已登记的公司账户」「整批入库或整批拒绝」这两条业务判定只在这里写一次。
+ * 两个通道都收文件：解析由 {@link BankStatementExcelParser} 在应用层做，助手不再把表格
+ * 转写成行再提交（UC-13-01 §7.1「解析归应用层」）。这里只写一次的业务判定是
+ * 「抬头账号必须是已登记的公司账户」和「整批入库或整批拒绝」。
  */
 @Component
 public class StatementImportCommands {
@@ -105,6 +106,27 @@ public class StatementImportCommands {
             rows.add(row);
         }
         return rows;
+    }
+
+    /**
+     * 文件解析出的行 → 编排输入。页面通道和助手通道都从同一份文件解析，
+     * 所以这一层映射也只写一份，避免字段口径在两个控制器里分叉。
+     */
+    public static List<RowInput> inputsOf(List<BankStatementRow> rows) {
+        List<RowInput> inputs = new ArrayList<>();
+        if (rows == null) {
+            return inputs;
+        }
+        for (BankStatementRow row : rows) {
+            inputs.add(new RowInput(row.getRowNo(), row.getBankRef(), row.getOccurredAt(),
+                    row.getAmount() == null ? null : row.getAmount().getAmount(),
+                    row.getAmount() == null ? null : row.getAmount().getCurrency(),
+                    row.getFundDirection() == null ? null : row.getFundDirection().name(),
+                    row.getCounterpartyAccount(), row.getCounterpartyName(), row.getRawContent(),
+                    row.getTransactionStatus() == null ? null : row.getTransactionStatus().name(),
+                    row.getParseError()));
+        }
+        return inputs;
     }
 
     private Set<String> registeredAccounts() {
