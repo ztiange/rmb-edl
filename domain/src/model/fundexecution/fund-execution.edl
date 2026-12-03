@@ -68,8 +68,11 @@ package rmb.domain.fundexecution {
             state declared "已办理"
             state matched "已匹配"
 
+            // 确认已办理：经办人确认安排已按安排金额办理完成
             command declare
+            // 登记匹配：流水核对成立，记录匹配关系
             command markMatched
+            // 解除匹配：撤销匹配关系，回到已办理
             command restoreMatching
 
             start() {
@@ -149,6 +152,7 @@ package rmb.domain.fundexecution {
             state active "有效"
             state released "已解除"
 
+            // 解除匹配组：解除后组内流水可重新匹配
             command release
 
             start() {

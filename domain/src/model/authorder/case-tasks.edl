@@ -34,14 +34,21 @@ package rmb.domain.authorder {
             }
         }
 
+        // 草稿：待员工填写并提交。
         state draft => activate AdvanceDraftTask
+        // 待审批：交由审批工作流处理，不产生 Case 人工任务。
         state pending => handled by workflow ExpenseApplicationApproval(
             form = application.currentProposal.advanceForm
         ) at pendingApproval
+        // 已驳回：待员工修改后重新提交。
         state rejected => activate AdvanceRevisionTask
+        // 已生效 / 待放款：无人工待办，等待财务登记放款。
         state awaitingFund => quiescent
+        // 已放款：无人工待办，等待经济结清。
         state disbursed => quiescent
+        // 经济结清：终态。
         state economicallySettled => end
+        // 已作废：终态。
         state abandoned => end
     }
 
@@ -64,8 +71,11 @@ package rmb.domain.authorder {
             }
         }
 
+        // 未成立退款安排：无待办。
         state notRequested => quiescent
+        // 退款待办理：为借款人激活退款任务。
         state requested => activate AdvanceRefundTask
+        // 退款已办理：终态。
         state declared => end
     }
 }

@@ -44,7 +44,9 @@ package rmb.domain.authorder {
         required receivingAccount : ReceivingAccount
         disbursedAt : Date
 
+        // 备用金形式已提交审批：进入待审批状态，审批流程按该形式启动。
         event submittedForApproval(submittedAt : Date)
+        // 备用金形式已获批：申请生效，进入待放款。
         event approved(approvedAt : Date)
 
         inject quotaPort : QuotaPolicyPort
@@ -201,11 +203,17 @@ package rmb.domain.authorder {
             state economicallySettled "经济结清"
             state abandoned "已作废"
 
+            // 提交审批：草稿 → 待审批，按当前方案启动审批流程
             command submitForApproval
+            // 批准：待审批 → 待放款，申请生效
             command approve
+            // 驳回：回到已驳回，可修订后重提
             command reject
+            // 登记放款：待放款 → 已放款，登记资金事实
             command markDisbursed
+            // 登记经济结清：已放款 → 经济结清
             command markEconomicallySettled
+            // 作废：草稿阶段终止申请
             command abandon
 
             start() {
@@ -259,6 +267,7 @@ package rmb.domain.authorder {
     entity DirectApplicationForm extends ApplicationForm {
         required receivingAccount : ReceivingAccount
 
+        // 直报形式已登记生效：申请进入生效，凭证与金额随之定格。
         event activated(activatedAt : Date)
 
         override acceptsApplication(application : ExpenseApplication) : Boolean {
@@ -336,7 +345,9 @@ package rmb.domain.authorder {
             state effective "已登记生效"
             state abandoned "已作废"
 
+            // 登记生效：直报草稿提交后生效
             command activate
+            // 作废：草稿阶段终止直报
             command abandon
 
             start() {
@@ -434,11 +445,13 @@ package rmb.domain.authorder {
 
         // 退款待办理独立于申请审批生命周期；状态迁移会触发案例任务自动重算。
         domain-behavior RefundLifecycle {
-            state notRequested
-            state requested
-            state declared
+            state notRequested "未成立退款安排"
+            state requested "退款待办理"
+            state declared "退款已办理"
 
+            // 成立退款安排：为借款员工产生退款待办
             command requestRefund
+            // 声明退款已办理：退款到账后登记
             command declareRefund
 
             start() {

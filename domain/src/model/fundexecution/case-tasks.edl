@@ -19,8 +19,11 @@ package rmb.domain.fundexecution {
             }
         }
 
+        // 待办理：激活资金安排待办理任务。
         state pending => activate ArrangementPendingTask
+        // 已办理：任务随之销办。
         state declared => end
+        // 已匹配：终态。
         state matched => end
     }
 
@@ -38,8 +41,11 @@ package rmb.domain.fundexecution {
             }
         }
 
+        // 待办理：尚未进入流水核对，无待办。
         state pending => quiescent
+        // 已办理：激活资金安排待匹配任务。
         state declared => activate ArrangementMatchingTask
+        // 已匹配：终态。
         state matched => end
     }
 }

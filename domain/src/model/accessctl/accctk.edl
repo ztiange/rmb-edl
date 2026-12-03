@@ -65,15 +65,25 @@ package rmb.domain.accessctl {
             state inactive "停用"
             state terminated "终止"
 
+            // 自助改密：验旧密码后设置新密码
             command changeOwnPassword
+            // 重置临时密码：管理员重置为临时密码，首登须改
             command resetToTemporaryPassword
+            // 签发临时密码：明文仅经返回值交付
             command issueTemporaryPassword
+            // 启用账号：恢复停用前状态
             command enableAccount
+            // 停用账号：保留可恢复的停用状态
             command disableAccount
+            // 终止账号：离职联动终止，不可恢复
             command terminateAccount
+            // 绑定账号主体：手工绑定，任一侧已绑定即拒绝
             command bindAccountability
+            // 尝试绑定账号主体：建档联动，已有绑定则跳过
             command tryBindAccountability
+            // 分配角色：重复分配幂等
             command assignRole
+            // 收回角色：删除角色分配
             command revokeRole
 
             start() {
@@ -198,10 +208,15 @@ package rmb.domain.accessctl {
             state active "启用"
             state disabled "停用"
 
+            // 启用角色
             command enable
+            // 停用角色
             command disable
+            // 授予动作：重复授予幂等，并恢复已停用的授权
             command grant
+            // 停用授权：保留授权关系但失效
             command disableGrant
+            // 收回授权：删除授权关系
             command revokeGrant
 
             start() {
@@ -261,6 +276,7 @@ package rmb.domain.accessctl {
 
         domain-behavior Status {
             state registered "已登记"
+            // 登记动作：目录发布时登记资源下的权限点
             command createAction
 
             start() {
@@ -298,7 +314,9 @@ package rmb.domain.accessctl {
             state active "启用"
             state disabled "停用"
 
+            // 启用授权
             command enable
+            // 停用授权
             command disable
 
             start() {

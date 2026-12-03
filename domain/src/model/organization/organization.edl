@@ -36,7 +36,9 @@ package  rmb.domain.organization{
             state onjob "在职"
             state resigned "离职"
 
+            // 离职：在职 → 离职；离职后档案只读，工号终身占用
             command resign
+            // 维护档案：整体维护姓名与收款账户，一次校验一次落值
             command changeProfile
 
             start() {

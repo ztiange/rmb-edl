@@ -33,15 +33,20 @@ package rmb.domain.reimbursement {
             }
         }
 
+        // 草稿：未被驳回时激活「待提交」，被驳回后激活「待修改」。
         state draft {
             when (filing.rejectedAt === null) => activate FilingDraftTask
             otherwise => activate FilingRevisionTask
         }
+        // 待审批：交由报销审批工作流处理，不产生 Case 人工任务。
         state submitted => handled by workflow ReimbursementApproval(
             filing = filing
         ) at pendingApproval
+        // 已认账、待结算：无人工待办。
         state effective => quiescent
+        // 本张报销已结清：终态。
         state settled => end
+        // 已作废：终态。
         state abandoned => end
     }
 }

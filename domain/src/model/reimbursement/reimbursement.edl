@@ -67,7 +67,9 @@ package rmb.domain.reimbursement {
             state registered "已登记"
             state voided "已作废"
 
+            // 替换消费明细：草稿内整体替换
             command replaceDetail
+            // 作废消费明细：草稿内作废留痕，不物理删除
             command invalidate
 
             start() {
@@ -146,7 +148,9 @@ package rmb.domain.reimbursement {
         inject claimPort : ClaimOccupationPort
         inject costCenterCatalog : ICostCenterCatalog
 
+        // 报销单已提交审批：材料冻结，进入待审批；驳回后重提按新轮次计。
         event submitted(companyName : String, companyTaxpayerNo : String, submittedAt : Date)
+        // 报销单已批准：公司认账生效，进入待结算。
         event approved(approvedBy : String, approvedAt : Date)
 
         // 填报仅限本人办理且只作用于草稿（REV-EXP-13）；类别前提由具体入口补充。
@@ -410,11 +414,17 @@ package rmb.domain.reimbursement {
             state settled "本张报销已结清"
             state abandoned "已作废"
 
+            // 调整明细与凭证：草稿内整体替换明细及其票据绑定
             command replaceLines
+            // 提交审批：门禁通过后冻结材料，进入待审批
             command submit
+            // 作废：草稿阶段终止报销单
             command abandon
+            // 批准认账：公司认账生效，进入待结算
             command approve
+            // 驳回：回到草稿并保留材料，可修订后按新轮次重提
             command reject
+            // 结清：差额结算完成，或平账 / 无差额
             command settle
 
             start() {

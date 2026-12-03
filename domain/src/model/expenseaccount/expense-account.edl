@@ -48,13 +48,16 @@ package rmb.domain.expenseaccount {
 
         part entries : Entry[*] opposite account
 
+        // 往来交易已登记：账户余额已按该笔金额变动。
         event transactionPosted(transactionId : Long)
 
         domain-behavior Lifecycle {
             state open "进行中"
             state closed "已关闭"
 
+            // 登记往来交易：按有符号金额累计余额，余额变动即往来事实
             command postTransaction
+            // 关闭账户：被动关闭，前置条件由调用方保证
             command close
 
             start() {

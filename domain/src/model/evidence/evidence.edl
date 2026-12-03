@@ -83,8 +83,11 @@ package rmb.domain.evidence {
             state rejected "被拒"
             state admitted "已准入"
 
+            // 纠正票面：本人按实际票面整体修正被拒票据后重验
             command replaceFace
+            // 准入：校验通过后进入可用凭证池，本期仅税务发票
             command admit
+            // 拒绝：校验不通过，保留票面并留痕
             command reject
 
             start() {
