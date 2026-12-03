@@ -8,6 +8,7 @@ package rmb.domain.authorder {
     import java.util.Date
     import edu.fudan.langlab.domain.task.ProcessTaskExtension
     import edu.fudan.langlab.domain.task.TSKTask
+    import edu.fudan.langlab.domain.caseplan.CaseTaskExtension
     import edu.fudan.langlab.domain.workflow.ProcessTaskExtensionService
     import edu.fudan.langlab.domain.task.TSKTaskStatus
     import edu.fudan.langlab.domain.task.TSKParticipantOwner
@@ -31,13 +32,10 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
-    import rmb.domain.fundexecution.ArrangementMatchingTask
-    import rmb.domain.fundexecution.ArrangementPendingTask
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.fundexecution.FundMatchReleaseService
     import rmb.domain.reimbursement.ExpenseEntry
     import rmb.domain.reimbursement.ExpenseEntryDAO
-    import rmb.domain.reimbursement.FilingDraftTask
     import rmb.domain.reimbursement.ReimbursementLineDAO
     import rmb.domain.reimbursement.ReimbursementLine
     import rmb.domain.reimbursement.ReimbursementOrder
@@ -140,7 +138,7 @@ package rmb.domain.authorder {
             val draftTask := takeTask(employee, 'AdvanceDraftTask')
             assertEquals(TSKTaskStatus.processing, draftTask.status)
             assertEquals(employee.getId(), ownerId(draftTask))
-            assertEquals(application.getId(), (draftTask.extension as AdvanceDraftTask).target.getId())
+            assertEquals(application.getId(), (draftTask.extension as CaseTaskExtension).targetId)
             assertEquals('备用金申请草稿待提交：出差调研', draftTask.description)
 
             // 7. 员工提交 → 草稿待办销办、本人无待办；方案冻结、预算占用；审批待办落到审批人（UC-01-01 步骤 2–3）
@@ -160,7 +158,8 @@ package rmb.domain.authorder {
             assertTrue(approval.isFinished)
             assertTrue(myTasks(approver).isEmpty)
             assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
-            val payment := (takeTask(cashier, 'ArrangementPendingTask').extension as ArrangementPendingTask).target
+            val payment := arrangementDAO.findBySource(
+                application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertTrue(payment.isPending)
             assertEquals(application.getId(), payment.source.getId())
             assertEquals('出差调研', payment.source.description)
@@ -170,7 +169,7 @@ package rmb.domain.authorder {
             payment.declare('e2e-adv-cashier', new Date())
             assertEquals(TSKTaskStatus.finished, paymentPending.status)
             val paymentMatching := takeTask(cashier, 'ArrangementMatchingTask')
-            assertEquals(payment.getId(), (paymentMatching.extension as ArrangementMatchingTask).target.getId())
+            assertEquals(payment.getId(), (paymentMatching.extension as CaseTaskExtension).targetId)
             val account := applicationService.registerDisbursement(application, new Date())
             assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
             assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
@@ -192,7 +191,7 @@ package rmb.domain.authorder {
             val rebOrder := reimbursementService.ensureOrder(employee, application)
             assertEquals(prebuilt.getId(), rebOrder.getId())
             val filingDraftTask := takeTask(employee, 'FilingDraftTask')
-            assertEquals(rebOrder.getId(), (filingDraftTask.extension as FilingDraftTask).target.getId())
+            assertEquals(rebOrder.getId(), (filingDraftTask.extension as CaseTaskExtension).targetId)
             val entry := registerEntry(rebOrder, new BigDecimal('1500'))
             assertTrue(entry.isRegistered)
             val invoice := admitInvoice(employee, '0443E2E1', new BigDecimal('1500'))
@@ -219,7 +218,8 @@ package rmb.domain.authorder {
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
             assertNotNull(recognitionDAO.findByReport(rebOrder.getId()))
             assertEquals(0, consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1').amount.amount.compareTo(new BigDecimal('1500')))
-            val supplement := (takeTask(cashier, 'ArrangementPendingTask').extension as ArrangementPendingTask).target
+            val supplement := arrangementDAO.findSupplementBySource(
+                application.getId(), 'rmb.domain.authorder.ExpenseApplication')
             assertEquals(0, supplement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-E2E-ADV', supplement.counterpartyAccount)
             assertEquals('出差调研', supplement.source.description)

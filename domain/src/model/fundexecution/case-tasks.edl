@@ -1,0 +1,45 @@
+package rmb.domain.fundexecution {
+
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.IProcessDutyCatalog
+
+    // 付款安排待办理：只在待办理状态产生人工任务，转已办理时自动销办。
+    case FundPendingCase for FundArrangement fund
+        where fund.fundDirection == FundDirection.payment
+        lifecycle fund.Status {
+
+        inject dutyCatalog : IProcessDutyCatalog
+
+        task ArrangementPendingTask "资金安排待办理" {
+            target fund
+            owner dutyCatalog.participantFor(DutyCode.cashier)
+            description {
+                '出纳待办理：' + fund.amount.amount + ' '
+                    + fund.amount.currency + '，' + fund.source.description
+            }
+        }
+
+        state pending => activate ArrangementPendingTask
+        state declared => end
+        state matched => end
+    }
+
+    // 待匹配覆盖全部方向；解除匹配回到已办理时，Case 会开启新任务轮次。
+    case FundMatchingCase for FundArrangement fund
+        lifecycle fund.Status {
+
+        inject dutyCatalog : IProcessDutyCatalog
+
+        task ArrangementMatchingTask "资金安排待匹配" {
+            target fund
+            owner dutyCatalog.participantFor(DutyCode.cashier)
+            description {
+                '待匹配银行流水：' + fund.amount.amount + ' ' + fund.amount.currency
+            }
+        }
+
+        state pending => quiescent
+        state declared => activate ArrangementMatchingTask
+        state matched => end
+    }
+}

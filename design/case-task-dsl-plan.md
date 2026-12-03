@@ -1,6 +1,6 @@
 # EDL Case 任务调度 DSL 实施计划
 
-**交接目标**　在 EDL 编译器与运行时 workspace 实现一条端到端路径：编译 Case 声明 → 生成监听与任务调度服务 → 在业务操作成功时把待办落入现有任务表 → 由办理人从自己的待办推进业务。用备用金模式作为可执行验收样例。本文中的 Case 语法是提案，尚待目标 workspace 实现。
+**交接目标**　在 EDL 编译器与运行时 workspace 实现一条端到端路径：编译 Case 声明 → 生成监听与任务调度服务 → 在业务操作成功时把待办落入现有任务表 → 由办理人从自己的待办推进业务。用备用金模式作为可执行验收样例。本版语法已在目标 workspace 实现，RMB 的申请、报销和资金安排已完成 Case 化迁移。
 
 ## 1. 意图与范围
 
@@ -236,6 +236,6 @@ case AdvanceFund for FundArrangement fund
 ## 7. 实现参照
 
 - 语言仓库：`language/35-state-machine.md`、`language/60-process.md`、`language/65-task-entity.md`、`lang-edl/compiler-tests/README.md`。重点复用 process-task fixture 已有的任务运行时装配。
-- RMB 的三个待办定义：[申请](../domain/src/model/authorder/task-driven.edl)、[报销](../domain/src/model/reimbursement/task-driven.edl)、[资金安排](../domain/src/model/fundexecution/task-driven.edl)。
+- RMB 的三个待办定义：[申请](../domain/src/model/authorder/case-tasks.edl)、[报销](../domain/src/model/reimbursement/case-tasks.edl)、[资金安排](../domain/src/model/fundexecution/case-tasks.edl)。
 - RMB 的工作流与跨对象编排：[申请审批](../domain/src/model/authorder/approval-process.edl)、[报销审批](../domain/src/model/reimbursement/approval-process.edl)、[认账分流](../domain/src/model/reimbursement/integration/reimbursement-integration.edl)、[放款与退款入口](../app/core/src/main/java/rmb/app/core/fund/FundMatchOrchestrator.java)。
 - 业务验收：[备用金全程待办验收](../domain/src/test/acceptance/e2e/UC0101AdvanceFullCycleE2EAcceptanceTest.edl)、[退款、补付与平账验收](../domain/src/test/acceptance/expense-authorization/UC0103AdvanceSettlementAcceptanceTest.edl)、[结清用例及未决事项](../domain/spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)。

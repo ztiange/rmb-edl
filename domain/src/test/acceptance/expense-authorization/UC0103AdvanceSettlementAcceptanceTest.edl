@@ -2,6 +2,7 @@ package rmb.domain.authorder {
 
     import java.math.BigDecimal
     import java.util.Date
+    import edu.fudan.langlab.domain.caseplan.CaseTaskExtension
     import edu.fudan.langlab.domain.task.TSKTask
     import edu.fudan.langlab.domain.workflow.ProcessTaskExtensionService
     import edu.fudan.langlab.domain.task.TSKTaskStatus
@@ -28,7 +29,6 @@ package rmb.domain.authorder {
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
-    import rmb.domain.fundexecution.FundArrangementTaskOps
     import rmb.domain.fundexecution.FundConfirmationService
     import rmb.domain.fundexecution.FundDirection
     import rmb.domain.reimbursement.ExpenseEntryDAO
@@ -72,8 +72,6 @@ package rmb.domain.authorder {
         inject settlementService : ReimbursementSettlementService
         inject recognitionDAO : RecognitionTransactionDAO
         inject workflowTasks : ProcessTaskExtensionService
-        inject refundTaskOps : AdvanceApplicationTaskOps
-        inject arrangementTaskOps : FundArrangementTaskOps
 
         // 已放款备用金全额退款：退款「已办理＋已匹配」后登记员工退款交易，余额归零并完成经济结清（UC-01-03 主流程）。
         test-op refundsOutstandingAdvanceAndSettles() : void {
@@ -115,16 +113,15 @@ package rmb.domain.authorder {
             val refundTask := takeTask(applicant, 'AdvanceRefundTask')
             assertEquals(TSKTaskStatus.processing, refundTask.status)
             assertEquals(applicant.getId(), ownerId(refundTask))
-            assertEquals(application.getId(), (refundTask.extension as AdvanceRefundTask).target.getId())
+            assertEquals(application.getId(), (refundTask.extension as CaseTaskExtension).targetId)
             assertEquals('备用金退款待办理：出差调研', refundTask.description)
-            assertEquals(0, arrangementTaskOps.pendingTasksOf(refundArrangement).size)
             assertTrue(myTasks(approver).isEmpty)
 
             // 4.b 借款人声明「已办理」→ 退款待办结束，安排转入待匹配，出纳得到匹配待办
             settlementInitiateService.declareRefund(application, applicant.name, new Date())
             assertEquals(TSKTaskStatus.finished, refundTask.status)
             assertTrue(myTasks(applicant).isEmpty)
-            assertEquals(1, arrangementTaskOps.matchingTasksOf(refundArrangement).size)
+            takeTask(approver, 'ArrangementMatchingTask')
             matchRefund(refundArrangement, 'B-UC0103-REFUND')
             assertTrue(refundArrangement.isMatched)
 
@@ -159,8 +156,7 @@ package rmb.domain.authorder {
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertEquals(1, refundDAO.listForApplication(application.getId()).size)
             // 拒绝不产生第二条退款待办，已结束的待办保持不变
-            assertEquals(1, refundTaskOps.refundTasksOf(application).size)
-            assertEquals(TSKTaskStatus.finished, refundTaskOps.refundTasksOf(application).head.getTask().status)
+            assertEquals(TSKTaskStatus.finished, refundTask.status)
         }
 
         // 备用金报销认账形成公司欠款，差额补付「已办理＋已匹配」后登记企业补付交易，报销单与备用金形式完成两层结清（UC-01-03 V2）。

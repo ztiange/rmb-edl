@@ -151,7 +151,6 @@ package rmb.domain.authorder {
             Assert(this.isPending, '当前备用金形式不在待审批状态')
             budgetPort.release(proposal.budgetOccupancyRef)
             this.reject(rejectedAt)
-            application.markRejected(rejectedAt)
         }
 
         // V3：复制业务内容，新建独立方案与形式对象；旧方案及旧形式不改写。
@@ -167,9 +166,15 @@ package rmb.domain.authorder {
             Assert(current !== null && current.advanceForm !== null && current.advanceForm.getId() == this.getId(),
                 '只能修订当前被驳回的备用金形式')
             val proposal := application.createAndAddtoProposals(current.sequenceNo + 1, purpose, costCenter)
+            val draftedAt := new Date()
+            val form := create AdvanceApplicationForm(application, copyMoney(amount),
+                application.receivingAccountSnapshot()) [
+                proposal.advanceForm := it
+                application.currentProposal := proposal
+                proposal.draftedAt := draftedAt
+            ]
             proposal.replaceContent(purpose, costCenter, application.costCenterNameOf(costCenter),
-                create AdvanceApplicationForm(application, copyMoney(amount), application.receivingAccountSnapshot()),
-                new Date())
+                form, draftedAt)
             application.replaceCurrentProposal(proposal)
         }
 
@@ -427,25 +432,32 @@ package rmb.domain.authorder {
         inject profilePort : EmployeeProfilePort
         inject costCenterCatalog : ICostCenterCatalog
 
-        // 待办事实（task-driven）：申请单是待办身份，形式只承载可编辑状态与审批生命周期。
-        event applicationDrafted()
-        event approvalSubmitted(submittedAt : Date)
-        event applicationRejected(rejectedAt : Date)
-        event applicationAbandoned(abandonedAt : Date)
-        // UC-01-03：退款安排成立与借款人声明已办理，分别建立、结束「备用金退款待办理」（REV-EXP-56）。
-        event advanceRefundRequested(requestedAt : Date)
-        event advanceRefundDeclared(declaredAt : Date)
+        // 退款待办理独立于申请审批生命周期；状态迁移会触发案例任务自动重算。
+        domain-behavior RefundLifecycle {
+            state notRequested
+            state requested
+            state declared
 
-        // 建档完成即成立草稿待办（UC-01-01 步骤 1）；仅备用金申请进入待提交阶段，直报登记即生效。
-        op openDraft() : void {
-            Assert(this.category == ExpenseApplicationCategory.advance, '只有备用金申请有草稿待办')
-            emit applicationDrafted()
-        }
+            command requestRefund
+            command declareRefund
 
-        // 驳回待办的事实由形式提交：驳回是形式的审批结论，待办身份仍是申请单。
-        op markRejected(rejectedAt : Date) : void {
-            Assert(rejectedAt !== null, '驳回时间不能为空')
-            emit applicationRejected(rejectedAt)
+            start() {
+                next state notRequested
+            }
+
+            on notRequested {
+                input requestRefund(requestedAt : Date) {
+                    Assert(requestedAt !== null, '退款安排成立时间不能为空')
+                    next state requested
+                }
+            }
+
+            on requested {
+                input declareRefund(declaredAt : Date) {
+                    Assert(declaredAt !== null, '声明时间不能为空')
+                    next state declared
+                }
+            }
         }
 
         // 退款安排成立（UC-01-03 步骤 3）：为借款员工建立退款待办，与发起人无关——
@@ -453,14 +465,14 @@ package rmb.domain.authorder {
         op markRefundRequested(requestedAt : Date) : void {
             Assert(this.category == ExpenseApplicationCategory.advance, '只有备用金申请有退款待办')
             Assert(requestedAt !== null, '退款安排成立时间不能为空')
-            emit advanceRefundRequested(requestedAt)
+            requestRefund(requestedAt)
         }
 
         // 借款人声明退款已办理（UC-01-03 步骤 5）：同一条退款待办结束，随后转入出纳待匹配。
         op markRefundDeclared(declaredAt : Date) : void {
             Assert(this.category == ExpenseApplicationCategory.advance, '只有备用金申请有退款待办')
             Assert(declaredAt !== null, '声明时间不能为空')
-            emit advanceRefundDeclared(declaredAt)
+            declareRefund(declaredAt)
         }
 
         // UC2-T11：往来账户平账后完成备用金形式经济结清；非备用金或未放款时无动作。
@@ -544,9 +556,6 @@ package rmb.domain.authorder {
             val form := proposal.form()
             Assert(form.isEditable, '当前申请形式不可编辑')
             form.submit(submittedAt)
-            if (this.category == ExpenseApplicationCategory.advance) {
-                emit approvalSubmitted(submittedAt)
-            }
         }
 
         // V2：作废草稿形式；共同审计事实留在申请单，状态迁移由形式多态承接。
@@ -563,7 +572,6 @@ package rmb.domain.authorder {
             this.abandonedAt := abandonedAt
             this.abandonReason := reason
             form.abandonDraft(abandonedAt)
-            emit applicationAbandoned(abandonedAt)
         }
     }
 

@@ -89,16 +89,16 @@
 - 驳回回草稿后保留明细、本单已选凭证、行级配对与申请引用；直报可整单修订后按新轮次重提，也可作废终止——作废后全部配对解除、本单已选凭证移出并释放，消费一并作废、明细终止，已成立的直报申请保留，可在其上重建报销单（[REV-EXP-55](../../../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)、[REV-EXP-52](../../../doc/decisions/2026-11-30-reimbursement-evidence-selection.md)）；
 - 报销单批准后成立认账事实并登记认账交易、往来变动与预算消耗，跨模块效果由应用编排协调（见 §3.3）；备用金三个结算分支（中间张、平账、补付完成）与直报补付完成均汇入「本张报销已结清」。
 
-### 2.4 待办（task-driven）
+### 2.4 待办（Case 驱动）
 
-报销单的两类员工待办由 `task-driven.edl` 承载，任务壳是运行时的 `TSKTask`，单据状态机不复制待办语义：
+报销单的两类员工待办由 `case-tasks.edl` 承载，任务壳是运行时的 `TSKTask`，单据状态机不复制待办语义：
 
 | 待办 | 建立 | 结束 | 归属 |
 |---|---|---|---|
-| 草稿待提交 | 报销单成立（`draftOpened`） | 提交或作废 | 填报本人 |
-| 被驳回待修改 | 驳回回草稿（`rejected`） | 再提交或作废 | 填报本人 |
+| 草稿待提交 | 报销单进入 `draft` 且未被驳回 | 提交或作废 | 填报本人 |
+| 被驳回待修改 | 报销单进入 `draft` 且已有驳回事实 | 再提交或作废 | 填报本人 |
 
-- 驳回可能多轮：每轮驳回各建一条，结束走手工收口而不是 `task-finish on`（后者的扩展查询在第二轮会抛 `NonUniqueResultException`），见 [REV-EXP-53](../../../doc/decisions/2026-12-01-task-driven-task-entity.md)；
+- 驳回可能多轮：状态迁移触发 Case 重算，任务槽按声明复用或开启新轮次，见 [TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)；
 - 草稿待提交对系统预建的空白草稿同样生效：放款建单即建待办，员工提交或作废后结束（[REV-EXP-55](../../../doc/decisions/2026-12-01-auto-reimbursement-draft-and-single-active-order.md)）；
 - 单据的 `draft/submitted` 只表达业务进度与门禁，待办列表一律读任务表。
 

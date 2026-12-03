@@ -63,15 +63,6 @@ package rmb.domain.fundexecution {
 
         matchGroup : MatchGroup
 
-        // 待办事实（task-driven）：安排成立 → 待办理；声明办理 → 待匹配；匹配成立 → 待匹配结束。
-        // 解除匹配回到「已办理」，重新发出 awaitingMatch 以产生新一轮待匹配待办。
-        // 「待办理」待办只覆盖付款方向（出纳办理放款/补付）；退款由借款员工办理，待办挂费用申请单
-        // （AdvanceRefundTask，UC-01-03、REV-EXP-56），故安排成立事件不向退款安排发出。
-        event arrangementFormed()
-        event declarationRegistered(declaredBy : String, declaredAt : Date)
-        event awaitingMatch()
-        event matchingConfirmed()
-
         domain-behavior Status {
             state pending "待办理"
             state declared "已办理"
@@ -83,9 +74,6 @@ package rmb.domain.fundexecution {
 
             start() {
                 next state pending
-                if (this.fundDirection == FundDirection.payment) {
-                    emit arrangementFormed()
-                }
             }
 
             on pending {
@@ -96,8 +84,6 @@ package rmb.domain.fundexecution {
                     this.declaredBy := declaredBy
                     this.declaredAt := declaredAt
                     next state declared
-                    emit declarationRegistered(declaredBy, declaredAt)
-                    emit awaitingMatch()
                 }
             }
 
@@ -108,7 +94,6 @@ package rmb.domain.fundexecution {
                     Assert(matchGroup.isActive, '只能使用有效匹配组')
                     this.matchGroup := matchGroup
                     next state matched
-                    emit matchingConfirmed()
                 }
             }
 
@@ -116,7 +101,6 @@ package rmb.domain.fundexecution {
                 input restoreMatching() {
                     this.matchGroup := null
                     next state declared
-                    emit awaitingMatch()
                 }
             }
         }

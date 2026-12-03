@@ -85,7 +85,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 |---|---|---|
 | 角色可见事实矩阵 | 行作用域藏在查询谓词里、字段可见性藏在投影里，spec 无声明 | 新立 cross-cutting 文档，作为读侧与投影的唯一输入 |
 | 令牌即身份 | UC-12-03 只覆盖账号密码登录，RBAC 只有 `(resource, action)`，无 on-behalf-of 维 | 新立用例：双凭证、scope 最小化、确认不在令牌、审计三元组 |
-| 统一待办投影 | 四类待办已按 [REV-EXP-53](../../domain/doc/decisions/2026-12-01-task-driven-task-entity.md) 建模为 `task-entity`（`TSKTask`），`/api/agent/work` 与页面工作台同读任务表 | 已处理：spec 侧由 [流程引擎公共衔接](../../domain/spec/cross-cutting/workflow-integration.md) §1 声明「待办以任务表为准」 |
+| 统一待办投影 | 待办已按 [REV-EXP-53](../../domain/doc/decisions/2026-12-01-task-driven-task-entity.md) 统一落 `TSKTask`，项目实现由 [TECH-20261203-01](../../domain/doc/decisions/2026-12-03-case-driven-tasks.md) 改为状态迁移驱动的 Case；`/api/agent/work` 与页面工作台同读任务表 | 已处理：spec 侧由 [流程引擎公共衔接](../../domain/spec/cross-cutting/workflow-integration.md) §1 声明「待办以任务表为准」 |
 | `available_actions` 权威 | 助手侧已收在 `rmb.agent.channel.Actions`；页面侧仍由各 Controller 局部拼 `TaskAction` | 两份口径迟早分叉：要么把 `rmb.agent.channel.Actions` 升为唯一权威并让页面复用，要么写清两者差异 |
 | 接入页缺失 | 助手端报错文案指向"助手接入"页，页面并不存在 | 随 §7 第 1 步补上，或改文案 |
 

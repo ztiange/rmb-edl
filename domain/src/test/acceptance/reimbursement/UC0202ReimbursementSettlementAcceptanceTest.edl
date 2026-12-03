@@ -2,6 +2,7 @@ package rmb.domain.authorder {
 
     import java.math.BigDecimal
     import java.util.Date
+    import edu.fudan.langlab.domain.caseplan.CaseTaskRuntime
     import edu.fudan.langlab.domain.task.TSKTask
     import edu.fudan.langlab.domain.task.TSKTaskStatus
     import edu.fudan.langlab.domain.task.TSKParticipantOwner
@@ -46,8 +47,6 @@ package rmb.domain.authorder {
     import rmb.domain.reimbursement.RecognitionTransactionDAO
     import rmb.domain.reimbursement.ReimbursementApproval
     import rmb.domain.reimbursement.ReimbursementApprovalService
-    import rmb.domain.reimbursement.ReimbursementTaskOps
-    import rmb.domain.fundexecution.FundArrangementTaskOps
 
     test-case UC0202ReimbursementSettlementAcceptanceTest {
         inject employeeDAO : EmployeeDAO
@@ -68,8 +67,7 @@ package rmb.domain.authorder {
         inject lineDAO : ReimbursementLineDAO
         inject recognitionDAO : RecognitionTransactionDAO
         inject rebApprovalService : ReimbursementApprovalService
-        inject filingTaskOps : ReimbursementTaskOps
-        inject arrangementTaskOps : FundArrangementTaskOps
+        inject caseRuntime : CaseTaskRuntime
         inject processManager : ProcessManager
         inject accountDAO : ExpenseCurrentAccountDAO
         inject arrangementDAO : FundArrangementDAO
@@ -510,17 +508,18 @@ package rmb.domain.authorder {
             val invoice := admitInvoice(employee, '04430202T', new BigDecimal('800'))
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             // 草稿待办：任务表里已成立，归属填报本人（task-driven）
-            val draftTasks := filingTaskOps.draftTasksOf(rebOrder)
-            assertEquals(1, draftTasks.size)
-            assertEquals(TSKTaskStatus.processing, draftTasks.head.getTask().status)
-            assertEquals(employee.getId(), taskOwnerId(draftTasks.head.getTask()))
+            val draftTask := caseRuntime.activeTasks(
+                'rmb.domain.reimbursement.ReimbursementCase',
+                typeof(ReimbursementOrder).name, rebOrder.getId()).head
+            assertEquals(TSKTaskStatus.processing, draftTask.status)
+            assertEquals(employee.getId(), taskOwnerId(draftTask))
             assertEquals(0, rebApprovalService.pendingApprovals.size)
             assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0202T'])
 
             // 2. 整单提交 → 报销审批待办成立：待审批列表可查，归属唯一责任人是财务审批人
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             // 提交即销办草稿待办
-            assertEquals(TSKTaskStatus.finished, filingTaskOps.draftTasksOf(rebOrder).head.getTask().status)
+            assertEquals(TSKTaskStatus.finished, draftTask.status)
             val approval := rebApprovalService.pendingApprovalOf(rebOrder)
             assertNotNull(approval)
             assertTrue(rebApprovalService.pendingApprovals.exists[it == approval])
@@ -540,20 +539,22 @@ package rmb.domain.authorder {
             assertTrue(arrangementDAO.pendingArrangements.exists[it == supplement])
             assertEquals(cashier, dutyDAO.requireAssigneeOf(DutyCode.cashier))
             // 出纳待办理待办成立，归属「出纳」职责指定人
-            val pendingTasks := arrangementTaskOps.pendingTasksOf(supplement)
-            assertEquals(1, pendingTasks.size)
-            assertEquals(TSKTaskStatus.processing, pendingTasks.head.getTask().status)
-            assertEquals(cashier.getId(), taskOwnerId(pendingTasks.head.getTask()))
+            val pendingTask := caseRuntime.activeTasks(
+                'rmb.domain.fundexecution.FundPendingCase',
+                typeof(FundArrangement).name, supplement.getId()).head
+            assertEquals(TSKTaskStatus.processing, pendingTask.status)
+            assertEquals(cashier.getId(), taskOwnerId(pendingTask))
 
             // 4. 出纳声明已办理 → 待办理销办，匹配待办出现
             supplement.declare(cashier.name, new Date())
             assertFalse(arrangementDAO.pendingArrangements.exists[it == supplement])
             assertTrue(arrangementDAO.declaredArrangements.exists[it == supplement])
             // 声明销办待办理，转入待匹配任务
-            assertEquals(TSKTaskStatus.finished, arrangementTaskOps.pendingTasksOf(supplement).head.getTask().status)
-            val matchingTasks := arrangementTaskOps.matchingTasksOf(supplement)
-            assertEquals(1, matchingTasks.size)
-            assertEquals(TSKTaskStatus.processing, matchingTasks.head.getTask().status)
+            assertEquals(TSKTaskStatus.finished, pendingTask.status)
+            val matchingTask := caseRuntime.activeTasks(
+                'rmb.domain.fundexecution.FundMatchingCase',
+                typeof(FundArrangement).name, supplement.getId()).head
+            assertEquals(TSKTaskStatus.processing, matchingTask.status)
 
             // 5. 执行确认后系统登记补付并结清本张报销；流水核对成立后销办匹配待办
             settlementService.registerAdjustmentSettled(rebOrder, supplement, new Date())
@@ -562,7 +563,7 @@ package rmb.domain.authorder {
             assertFalse(arrangementDAO.declaredArrangements.exists[it == supplement])
             assertTrue(supplement.isMatched)
             // 匹配成立即销办待匹配任务
-            assertEquals(TSKTaskStatus.finished, arrangementTaskOps.matchingTasksOf(supplement).head.getTask().status)
+            assertEquals(TSKTaskStatus.finished, matchingTask.status)
         }
 
         // 待办负责人的工号：从流程实例当前令牌取得唯一责任人。

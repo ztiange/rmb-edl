@@ -1,0 +1,47 @@
+package rmb.domain.reimbursement {
+
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
+    import rmb.domain.organization.Employee
+
+    // 报销单的员工侧任务只区分首次提交与驳回修订；两者都由报销单生命周期驱动。
+    case ReimbursementCase for ReimbursementOrder filing
+        lifecycle filing.Lifecycle {
+
+        task FilingDraftTask "报销单待提交" {
+            target filing
+            owner ref-build WorkflowParticipantRef(
+                ref-resolve filing.applicant as Employee)
+            description {
+                if (filing.purpose === null || filing.purpose.trim.length == 0) {
+                    '报销单草稿待填写并提交'
+                } else {
+                    '报销单草稿待提交：' + filing.purpose
+                }
+            }
+        }
+
+        task FilingRevisionTask "报销单被驳回待修改" {
+            target filing
+            owner ref-build WorkflowParticipantRef(
+                ref-resolve filing.applicant as Employee)
+            description {
+                if (filing.rejectReason === null || filing.rejectReason.trim.length == 0) {
+                    '报销单被驳回，修改后重新提交'
+                } else {
+                    '报销单被驳回，修改后重新提交：' + filing.rejectReason
+                }
+            }
+        }
+
+        state draft {
+            when (filing.rejectedAt === null) => activate FilingDraftTask
+            otherwise => activate FilingRevisionTask
+        }
+        state submitted => handled by workflow ReimbursementApproval(
+            filing = filing
+        ) at pendingApproval
+        state effective => quiescent
+        state settled => end
+        state abandoned => end
+    }
+}

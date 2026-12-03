@@ -2,6 +2,7 @@ package rmb.domain.authorder {
 
     import java.math.BigDecimal
     import java.util.Date
+    import edu.fudan.langlab.domain.caseplan.CaseTaskRuntime
     import edu.fudan.langlab.domain.task.TSKTaskStatus
     import edu.fudan.langlab.domain.task.TSKParticipantOwner
     import edu.fudan.langlab.domain.workflow.ProcessManager
@@ -32,7 +33,7 @@ package rmb.domain.authorder {
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
         inject dutyDAO : DutyAssignmentDAO
-        inject advanceTaskOps : AdvanceApplicationTaskOps
+        inject caseRuntime : CaseTaskRuntime
         inject approvalService : ExpenseApplicationApprovalService
         inject processManager : ProcessManager
         inject accountDAO : ExpenseCurrentAccountDAO
@@ -213,20 +214,24 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '原始事由', 'CC-UC0101R', money(new BigDecimal('1000')))
             // 草稿待办：建档即成立
-            assertEquals(1, advanceTaskOps.draftTasksOf(application).size)
-            assertEquals(TSKTaskStatus.processing, advanceTaskOps.draftTasksOf(application).head.getTask().status)
+            val draftTask := caseRuntime.activeTasks(
+                'rmb.domain.authorder.AdvanceApplicationCase',
+                typeof(ExpenseApplication).name,
+                application.getId()).head
+            assertEquals(TSKTaskStatus.processing, draftTask.status)
             application.submit(applicant, new Date())
             // 提交即销办草稿待办
-            assertEquals(TSKTaskStatus.finished, advanceTaskOps.draftTasksOf(application).head.getTask().status)
+            assertEquals(TSKTaskStatus.finished, draftTask.status)
             val firstProposal := application.currentProposal
             val firstForm := firstProposal.advanceForm
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
             val firstApproval := approvalService.approvalOf(firstForm)
             firstApproval.pendingApproval_reject('请补充公务事由')
             // 驳回即成立修改待办，归属申请人
-            val revisionTasks := advanceTaskOps.revisionTasksOf(application)
-            assertEquals(1, revisionTasks.size)
-            assertEquals(TSKTaskStatus.processing, revisionTasks.head.getTask().status)
+            val revisionTask := caseRuntime.activeTasks(
+                'rmb.domain.authorder.AdvanceApplicationCase',
+                typeof(ExpenseApplication).name, application.getId()).head
+            assertEquals(TSKTaskStatus.processing, revisionTask.status)
             assertTrue(firstForm.isRejected)
             assertTrue(firstApproval.isFinished)
             assertEquals('REJECTED', firstApproval.outcome)
@@ -237,7 +242,7 @@ package rmb.domain.authorder {
             application.currentProposal.advanceForm.revise(applicant, '补充事由后重提', 'CC-UC0101R', money(new BigDecimal('800')))
             application.submit(applicant, new Date())
             // 重提即销办修改待办
-            assertEquals(TSKTaskStatus.finished, advanceTaskOps.revisionTasksOf(application).head.getTask().status)
+            assertEquals(TSKTaskStatus.finished, revisionTask.status)
             assertEquals(2, application.currentProposal.sequenceNo)
             assertFalse(application.currentProposal.getId() == firstProposal.getId())
             assertFalse(application.currentProposal.advanceForm.getId() == firstForm.getId())

@@ -69,11 +69,16 @@ package rmb.domain.authorder.integration {
 
             val application := applicationDAO.^create(ref-build ApplicantRef(employee), ExpenseApplicationCategory.advance)
             val proposal := application.createAndAddtoProposals(1, purpose, costCenter)
+            val draftedAt := new Date()
+            val form := create AdvanceApplicationForm(application, copyMoney(amount),
+                application.receivingAccountSnapshot()) [
+                proposal.advanceForm := it
+                application.currentProposal := proposal
+                proposal.draftedAt := draftedAt
+            ]
             proposal.replaceContent(purpose, costCenter, application.costCenterNameOf(costCenter),
-                create AdvanceApplicationForm(application, copyMoney(amount), application.receivingAccountSnapshot()),
-                new Date())
+                form, draftedAt)
             application.replaceCurrentProposal(proposal)
-            application.openDraft()
             application
         }
 

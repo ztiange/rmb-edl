@@ -37,6 +37,7 @@
     <property name="packagesToScan">
       <list>
         <value>edu.fudan.langlab.domain.workflow</value>
+        <value>edu.fudan.langlab.domain.caseplan</value>
         <value>edu.fudan.langlab.domain.task</value>
         <value>edu.fudan.langlab.domain.security</value>
         <value>edu.fudan.langlab.domain.organization</value>
@@ -103,6 +104,7 @@
         expression="edu\.fudan\.langlab\.domain\.workflow\.impl\.CommonProcessTask2TskTaskAdaptorImpl"
         type="regex" />
   </context:component-scan>
+  <context:component-scan base-package="edu.fudan.langlab.domain.caseplan" />
   <context:component-scan base-package="edu.fudan.langlab.domain.task" />
   <context:component-scan base-package="edu.fudan.langlab.domain.security" />
   <context:component-scan base-package="edu.fudan.langlab.domain.organization" />
