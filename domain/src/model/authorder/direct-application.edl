@@ -1,0 +1,84 @@
+package rmb.domain.authorder {
+
+    import java.util.Date
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.Employee
+
+    // 直报申请是独立持久化类型，直接继承稳定申请身份和提交轮次。
+    // 其状态机不包含任何备用金审批、放款或结清动作。
+    entity DirectApplication extends ExpenseApplication {
+
+        event activated(activatedAt : Date)
+
+        domain-behavior Lifecycle {
+            state draft "草稿"
+            state effective "已登记生效"
+            state abandoned "已作废"
+
+            command editDraft
+            command submit
+            command reviseAndSubmit
+            command abandon
+
+            start() {
+                next state draft
+            }
+
+            on draft {
+                input editDraft(operator : Employee, purpose : String, costCenter : String) {
+                    this.assertOperatedBySelf(operator)
+                    val proposal := this.currentProposal
+                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
+                    proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
+                        null, this.receivingAccountSnapshot(), new Date())
+                    next state -
+                }
+
+                input submit(operator : Employee, submittedAt : Date) {
+                    this.assertOperatedBySelf(operator)
+                    Assert(submittedAt !== null, '提交时间不能为空')
+                    val proposal := this.currentProposal
+                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
+                    Assert(proposal.receivingAccount !== null
+                        && proposal.receivingAccount.accountNo !== null
+                        && proposal.receivingAccount.accountNo.trim.length > 0, '收款账号不能为空')
+                    proposal.markSubmitted(submittedAt)
+                    this.markEffective(proposal, submittedAt)
+                    next state effective
+                    emit activated(submittedAt)
+                }
+
+                input abandon(operator : Employee, abandonedAt : Date, reason : String) {
+                    this.recordAbandoned(operator, abandonedAt, reason)
+                    next state abandoned
+                }
+            }
+
+            on effective {
+                // 填报驳回后的再次提交建立新轮次，首次开户沿用。
+                input reviseAndSubmit(operator : Employee, purpose : String, costCenter : String,
+                        submittedAt : Date) {
+                    this.assertOperatedBySelf(operator)
+                    Assert(submittedAt !== null, '提交时间不能为空')
+                    val proposal := this.openRevision(operator, purpose, costCenter,
+                        null, this.receivingAccountSnapshot())
+                    proposal.markSubmitted(submittedAt)
+                    this.markEffective(proposal, submittedAt)
+                    next state -
+                    emit activated(submittedAt)
+                }
+            }
+        }
+    }
+
+    entity-dao DirectApplicationDAO for DirectApplication {
+        op ^create(applicant : ApplicantRef) : DirectApplication {
+            Assert(applicant !== null, '申请人身份不能为空')
+            create DirectApplication(applicant)
+        }
+
+        op findById(applicationId : Long) : DirectApplication {
+            #[from DirectApplication as a where a.id = {applicationId}].uniqueResult
+        }
+    }
+}

@@ -7,7 +7,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import rmb.app.common.ApiRejection;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.evidence.CompanyRegistration;
 import rmb.domain.evidence.CompanyRegistrationDAO;
 import rmb.domain.organization.Employee;
@@ -42,7 +42,7 @@ public class AdvanceFilingCommands {
     // 新建草稿（步骤 1）：引用已放款备用金申请，币种与费用归属沿生效方案定格。
     // 放款后首张已由系统预建，已有活动草稿时返回该单，不重复建单（REV-EXP-55）。
     public ReimbursementOrder create(Employee employee, Long applicationId) {
-        ExpenseApplication application = access.requireOwnApplication(applicationId, employee);
+        AdvanceApplication application = access.requireOwnApplication(applicationId, employee);
         return reimbursementService.ensureOrder(employee, application);
     }
 

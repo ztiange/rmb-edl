@@ -11,7 +11,6 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationDAO;
@@ -88,14 +87,13 @@ public class FilingView {
         if (sourceApplicationId != null) {
             ExpenseApplication application = applicationDAO.findById(sourceApplicationId);
             ApplicationProposal proposal = application == null ? null : application.getEffectiveProposal();
-            AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
             if (proposal != null) {
                 purpose = proposal.getPurpose();
                 costCenterName = proposal.getCostCenterName();
             }
-            if (form != null && form.getReceivingAccount() != null) {
-                receivingAccountNo = form.getReceivingAccount().getAccountNo();
-                receivingAccountName = form.getReceivingAccount().getAccountName();
+            if (proposal != null && proposal.getReceivingAccount() != null) {
+                receivingAccountNo = proposal.getReceivingAccount().getAccountNo();
+                receivingAccountName = proposal.getReceivingAccount().getAccountName();
             }
         }
         String status = statusOf(order);

@@ -4,7 +4,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import rmb.app.common.ApiRejection;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.integration.AdvanceSettlementService;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
@@ -21,7 +21,7 @@ import rmb.domain.reimbursement.integration.ReimbursementService;
 @Component
 public class AdvanceSettlementCommands {
 
-    private static final String SOURCE = ExpenseApplication.class.getName();
+    private static final String SOURCE = AdvanceApplication.class.getName();
 
     @Autowired
     private AdvanceSettlementService settlementService;
@@ -32,7 +32,7 @@ public class AdvanceSettlementCommands {
     @Autowired
     private FundArrangementDAO arrangementDAO;
 
-    public FundArrangement initiateRefund(ExpenseApplication application) {
+    public FundArrangement initiateRefund(AdvanceApplication application) {
         if (application == null) {
             throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "备用金申请不存在");
         }

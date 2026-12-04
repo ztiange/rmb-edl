@@ -11,7 +11,7 @@ import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.agent.channel.Actions;
 import rmb.agent.channel.Facts;
 import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.organization.Employee;
 
@@ -36,7 +36,7 @@ public class RefundSettlementFacts {
     @Autowired
     private Actions actions;
 
-    public Facts.RefundSettlement of(ExpenseApplication application, FundArrangement refund, Date requestedAt) {
+    public Facts.RefundSettlement of(AdvanceApplication application, FundArrangement refund, Date requestedAt) {
         ApplicationProposal proposal = application.getEffectiveProposal();
         BigDecimal amount = refund == null || refund.getAmount() == null ? null : refund.getAmount().getAmount();
         return new Facts.RefundSettlement(
@@ -55,7 +55,7 @@ public class RefundSettlementFacts {
     }
 
     // 申请人 ref 存的是员工档案主键而非工号；展示与核对须用工号
-    private String applicantEmployeeId(ExpenseApplication application) {
+    private String applicantEmployeeId(AdvanceApplication application) {
         if (application.getApplicant() == null
                 || !"rmb.domain.organization.Employee".equals(application.getApplicant().getSource())) {
             return null;

@@ -24,7 +24,6 @@ import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
 import rmb.app.core.workflow.ApprovalTaskQuery;
 import rmb.app.core.workflow.TaskAction;
-import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
@@ -124,15 +123,14 @@ public class AdvanceApprovalController {
     }
 
     private PendingApprovalDto toDto(ExpenseApplicationApproval approval, TSKTask task) {
-        AdvanceApplicationForm form = approval.getForm();
-        ApplicationProposal proposal = form == null ? null : form.getApplication().getCurrentProposal();
-        ExpenseApplication application = form == null ? null : form.getApplication();
+        ApplicationProposal proposal = approval.getProposal();
+        ExpenseApplication application = proposal == null ? null : proposal.getApplication();
         // 待办卡片取流程实例的提交时快照（workflow-integration §1）：驳回修订后 currentProposal 已换成
-        // 新草稿，回查单据会显示下一轮内容；快照缺失的早期实例才回退到方案与形式。
+        // 新草稿，回查单据会显示下一轮内容；快照缺失的早期实例才回退到审批轮次。
         String purpose = approval.getPurpose() != null ? approval.getPurpose()
                 : proposal == null ? null : proposal.getPurpose();
         String currency = approval.getCurrency() != null ? approval.getCurrency()
-                : form == null || form.getAmount() == null ? null : form.getAmount().getCurrency();
+                : proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getCurrency();
         Integer roundNo = approval.getRoundNo() != null ? approval.getRoundNo()
                 : proposal == null ? null : proposal.getSequenceNo();
         Date submittedAt = approval.getSubmittedAt() != null ? approval.getSubmittedAt() : approval.getStartDate();

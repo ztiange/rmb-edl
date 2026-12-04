@@ -1,0 +1,222 @@
+package rmb.domain.authorder {
+
+    import java.util.Date
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.expenseaccount.CurrentAccountTransaction
+    import rmb.domain.Money
+    import rmb.domain.organization.ICostCenterCatalog
+    import rmb.domain.organization.Employee
+    import rmb.domain.authorder.port.EmployeeProfilePort
+
+    // 收款账户是从员工主数据复制进提交轮次的业务快照；账号与户名同时必填。
+    datatype ReceivingAccount {
+        required accountNo : String
+        required accountName : String
+    }
+
+    // 一次成功提交对应一个不可变轮次。草稿可以反复修改本轮内容，提交后冻结；
+    // 驳回修订建立下一轮，旧轮次及其审批不再改写。
+    entity ApplicationProposal {
+        belongs to application : ExpenseApplication
+        readonly required sequenceNo : Integer
+        required purpose : String
+        required costCenter : String
+        // 费用归属名称快照（REV-ORG-05）：编码是权威键，名称仅用于展示。
+        costCenterName : String
+        // 直报轮次没有申请金额，备用金轮次提交时必须填写。
+        amount : Money
+        receivingAccount : ReceivingAccount
+        draftedAt : Date
+        submittedAt : Date
+        budgetOccupancyRef : String
+
+        op replaceDraftContent(newPurpose : String, newCostCenter : String, newCostCenterName : String,
+                newAmount : Money, newReceivingAccount : ReceivingAccount, draftedAt : Date) : void {
+            Assert(this.isDraft, '只有草稿轮次可以替换内容')
+            Assert(newPurpose !== null && newPurpose.trim.length > 0, '公务事由不能为空')
+            Assert(newCostCenter !== null && newCostCenter.trim.length > 0, '费用归属不能为空')
+            Assert(draftedAt !== null, '起草时间不能为空')
+            this.purpose := newPurpose
+            this.costCenter := newCostCenter
+            this.costCenterName := newCostCenterName
+            this.amount := newAmount
+            this.receivingAccount := newReceivingAccount
+            this.draftedAt := draftedAt
+        }
+
+        op markSubmitted(submittedAt : Date) : void {
+            Assert(this.isDraft, '只有草稿轮次可以提交')
+            Assert(submittedAt !== null, '提交时间不能为空')
+            this.submittedAt := submittedAt
+        }
+
+        op isDraft() : Boolean {
+            this.submittedAt === null
+        }
+
+        op isFrozen() : Boolean {
+            this.submittedAt !== null
+        }
+    }
+
+    // 两种申请模式共享稳定身份和提交轮次，但不共享模式字段。
+    // AdvanceApplication 与 DirectApplication 直接继承本类型，各自拥有完整生命周期。
+    entity ExpenseApplication {
+        readonly required applicant : ApplicantRef
+
+        part proposals : ApplicationProposal[*] opposite application
+        currentProposal : ApplicationProposal
+        effectiveProposal : ApplicationProposal
+
+        effectiveAt : Date
+        abandonedBy : String
+        abandonedAt : Date
+        abandonReason : String
+
+        inject profilePort : EmployeeProfilePort
+        inject costCenterCatalog : ICostCenterCatalog
+
+        // 建档时写入首轮材料；轮次身份由申请持有。
+        op initializeProposal(sequenceNo : Integer, purpose : String, costCenter : String,
+                amount : Money, receivingAccount : ReceivingAccount, draftedAt : Date) : ApplicationProposal {
+            Assert(this.currentProposal === null, '首轮材料只能初始化一次')
+            Assert(sequenceNo !== null && sequenceNo > 0, '提交轮次必须为正')
+            val proposal := createAndAddtoProposals(sequenceNo, purpose, costCenter)
+            proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
+                amount, receivingAccount, draftedAt)
+            this.replaceCurrentProposal(proposal)
+            proposal
+        }
+
+        // 驳回修订在同一申请下建立下一轮；入口由具体模式状态机提供。
+        op openRevision(operator : Employee, purpose : String, costCenter : String,
+                amount : Money, receivingAccount : ReceivingAccount) : ApplicationProposal {
+            this.assertOperatedBySelf(operator)
+            val current := this.currentProposal
+            Assert(current !== null, '当前提交轮次不存在')
+            val proposal := createAndAddtoProposals(current.sequenceNo + 1, purpose, costCenter)
+            proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
+                amount, receivingAccount, new Date())
+            this.replaceCurrentProposal(proposal)
+            proposal
+        }
+
+        // 方案生效只记录申请单级事实；进入生效前的状态迁移由具体模式完成。
+        op markEffective(proposal : ApplicationProposal, effectiveAt : Date) : void {
+            Assert(proposal !== null && proposal.isFrozen, '只有已提交轮次可以生效')
+            Assert(proposal.application !== null && proposal.application.getId() == this.getId(),
+                '生效轮次必须属于本申请')
+            Assert(this.currentProposal !== null && this.currentProposal.getId() == proposal.getId(),
+                '只能使当前轮次生效')
+            Assert(effectiveAt !== null, '生效时间不能为空')
+            this.effectiveProposal := proposal
+            this.effectiveAt := effectiveAt
+        }
+
+        op replaceCurrentProposal(proposal : ApplicationProposal) : void {
+            Assert(proposal !== null, '当前轮次不能为空')
+            Assert(proposal.application !== null && proposal.application.getId() == this.getId(),
+                '当前轮次必须属于本申请')
+            Assert(proposal.isDraft, '当前轮次必须是草稿')
+            this.currentProposal := proposal
+        }
+
+        op assertOperatedBySelf(operator : Employee) : void {
+            Assert(operator !== null && this.applicant !== null, '操作人与申请人不能为空')
+            val applicant := ref-resolve this.applicant
+            Assert(applicant !== null && applicant.getId() == operator.getId(),
+                '费用申请仅限本人办理，不支持代办')
+        }
+
+        // 收款账户快照（REV-EXP-19、REV-EXP-28）：账号与户名同时必填，户名须与申请人一致。
+        op receivingAccountSnapshot() : ReceivingAccount {
+            val employee := ref-resolve this.applicant
+            Assert(employee !== null, '申请人员工档案不存在')
+            val account := profilePort.receivingAccountOf(employee.employeeId)
+            Assert(account !== null, '收款账户缺失，不能保存')
+            Assert(account.accountNo !== null && account.accountNo.trim.length > 0, '收款账号不能为空')
+            Assert(account.accountName !== null && account.accountName.trim.length > 0, '收款户名不能为空')
+            Assert(account.accountName == employee.name, '收款户名须与申请人一致')
+            val result := new ReceivingAccount
+            result.accountNo := account.accountNo
+            result.accountName := account.accountName
+            result
+        }
+
+        // 费用归属名称快照（REV-ORG-05）：编码是权威键，名称取保存时的外部目录值。
+        op costCenterNameOf(code : String) : String {
+            val costCenter := costCenterCatalog.findByCode(code)
+            if (costCenter === null) {
+                return null
+            }
+            costCenter.name
+        }
+
+        // 作废审计事实归稳定申请身份；合法阶段由具体模式状态机控制。
+        op recordAbandoned(operator : Employee, abandonedAt : Date, reason : String) : void {
+            this.assertOperatedBySelf(operator)
+            Assert(operator.name !== null && operator.name.trim.length > 0, '作废人不能为空')
+            Assert(abandonedAt !== null, '作废时间不能为空')
+            this.abandonedBy := operator.name
+            this.abandonedAt := abandonedAt
+            this.abandonReason := reason
+        }
+    }
+
+    entity-dao ExpenseApplicationDAO for ExpenseApplication {
+        op findById(applicationId : Long) : ExpenseApplication {
+            #[from ExpenseApplication as a where a.id = {applicationId}].uniqueResult
+        }
+    }
+
+    // 费用授权拥有备用金发放、员工退款与企业补付三类交易。
+    entity DisbursementTransaction extends CurrentAccountTransaction {
+        readonly required application : AdvanceApplication
+    }
+
+    entity RefundTransaction extends CurrentAccountTransaction {
+        readonly required application : AdvanceApplication
+        readonly required matchId : String
+    }
+
+    entity SupplementTransaction extends CurrentAccountTransaction {
+        readonly required application : ExpenseApplication
+    }
+
+    entity-dao DisbursementTransactionDAO for DisbursementTransaction {
+        op ^create(application : AdvanceApplication, registeredAt : Date) : DisbursementTransaction {
+            Assert(application !== null, '业务上下文不能为空')
+            Assert(registeredAt !== null, '登记时间不能为空')
+            create DisbursementTransaction(registeredAt, application)
+        }
+
+        op findByApplication(applicationId : Long) : DisbursementTransaction {
+            #[from DisbursementTransaction as t where t.application.id = {applicationId}].uniqueResult
+        }
+    }
+
+    entity-dao RefundTransactionDAO for RefundTransaction {
+        op ^create(application : AdvanceApplication, matchId : String, registeredAt : Date) : RefundTransaction {
+            Assert(application !== null, '业务上下文不能为空')
+            Assert(matchId !== null && matchId.trim.length > 0, '有效匹配标识不能为空')
+            Assert(registeredAt !== null, '登记时间不能为空')
+            create RefundTransaction(registeredAt, application, matchId)
+        }
+
+        op listForApplication(applicationId : Long) : Iterable<RefundTransaction> {
+            #[from RefundTransaction as t where t.application.id = {applicationId}].list
+        }
+    }
+
+    entity-dao SupplementTransactionDAO for SupplementTransaction {
+        op ^create(application : ExpenseApplication, registeredAt : Date) : SupplementTransaction {
+            Assert(application !== null, '业务上下文不能为空')
+            Assert(registeredAt !== null, '登记时间不能为空')
+            create SupplementTransaction(registeredAt, application)
+        }
+
+        op listForApplication(applicationId : Long) : Iterable<SupplementTransaction> {
+            #[from SupplementTransaction as t where t.application.id = {applicationId}].list
+        }
+    }
+}

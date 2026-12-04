@@ -34,7 +34,7 @@ package rmb.domain.organization {
 
             // 4. 费用申请取得收款账户快照，并按编码保存费用归属与名称快照
             val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-RD-PLATFORM')
-            assertEquals('6222 0202 0000 1234', application.currentProposal.directForm.receivingAccount.accountNo)
+            assertEquals('6222 0202 0000 1234', application.currentProposal.receivingAccount.accountNo)
             assertEquals('CC-RD-PLATFORM', application.currentProposal.costCenter)
             assertEquals('研发中心-平台组', application.currentProposal.costCenterName)
 
@@ -93,7 +93,7 @@ package rmb.domain.organization {
             assertEquals('UC1101-LATER', updated.employeeId)
             assertTrue(updated.hasReceivingAccount)
             val application := applicationService.createDirectApplication(updated, updated, '直报差旅', 'CC-RD-PLATFORM')
-            assertEquals('6222-0202-0000-9999', application.currentProposal.directForm.receivingAccount.accountNo)
+            assertEquals('6222-0202-0000-9999', application.currentProposal.receivingAccount.accountNo)
         }
     }
 }

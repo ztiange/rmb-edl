@@ -1,0 +1,207 @@
+package rmb.domain.authorder {
+
+    import java.util.Date
+    import rmb.domain.Money
+    import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.DutyCode
+    import rmb.domain.organization.Employee
+    import rmb.domain.organization.IProcessDutyCatalog
+    import rmb.domain.authorder.port.BudgetPort
+    import rmb.domain.authorder.port.OutstandingLoanPort
+    import rmb.domain.authorder.port.QuotaPolicyPort
+
+    // 备用金申请是独立持久化类型，直接继承稳定申请身份和提交轮次。
+    // 全部用例动作都在本类型状态机中完成，不通过可空模式引用分派。
+    entity AdvanceApplication extends ExpenseApplication {
+        disbursedAt : Date
+
+        event submittedForApproval(submittedAt : Date)
+        event approved(approvedAt : Date)
+
+        inject quotaPort : QuotaPolicyPort
+        inject outstandingPort : OutstandingLoanPort
+        inject budgetPort : BudgetPort
+        inject dutyCatalog : IProcessDutyCatalog
+
+        op isApplicationEffective() : Boolean {
+            this.isAwaitingFund || this.isDisbursed || this.isRefundRequested
+                || this.isRefundDeclared || this.isEconomicallySettled
+        }
+
+        domain-behavior Lifecycle {
+            state draft "草稿"
+            state pending "待审批"
+            state rejected "已驳回"
+            state awaitingFund "已生效 / 待放款"
+            state disbursed "已放款"
+            state refundRequested "退款待办理"
+            state refundDeclared "退款已办理"
+            state economicallySettled "经济结清"
+            state abandoned "已作废"
+
+            command editDraft
+            command submit
+            command revise
+            command approve
+            command reject
+            command abandon
+            command markDisbursed
+            command requestRefund
+            command declareRefund
+            command markEconomicallySettled
+
+            start() {
+                next state draft
+            }
+
+            on draft {
+                // 草稿编辑保持当前轮次身份，只替换材料内容。
+                input editDraft(operator : Employee, purpose : String, costCenter : String, amount : Money) {
+                    this.assertOperatedBySelf(operator)
+                    Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
+                    val proposal := this.currentProposal
+                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
+                    proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
+                        copyMoney(amount), this.receivingAccountSnapshot(), new Date())
+                    next state -
+                }
+
+                // 受理门禁、预算占用、材料冻结和审批启动在同一状态机动作中完成。
+                input submit(operator : Employee, submittedAt : Date) {
+                    this.assertOperatedBySelf(operator)
+                    Assert(submittedAt !== null, '提交时间不能为空')
+                    val proposal := this.currentProposal
+                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
+                    Assert(proposal.amount !== null && proposal.amount.amount.signum() > 0, '申请金额必须为正')
+                    Assert(proposal.receivingAccount !== null, '收款账户不能为空')
+                    Assert(proposal.receivingAccount.accountNo !== null
+                        && proposal.receivingAccount.accountNo.trim.length > 0, '收款账号不能为空')
+                    Assert(proposal.receivingAccount.accountName !== null
+                        && proposal.receivingAccount.accountName.trim.length > 0, '收款户名不能为空')
+
+                    val employee := ref-resolve this.applicant
+                    Assert(employee !== null, '申请人员工档案不存在')
+                    val employeeId := employee.employeeId
+                    Assert(employeeId !== null && employeeId.trim.length > 0, '申请人工号不能为空')
+                    val candidates := costCenterCatalog.costCentersOf(employeeId)
+                    Assert(candidates !== null && candidates.exists[it.code == proposal.costCenter],
+                        '费用归属不在本人可选范围内，不能提交')
+                    val limits := quotaPort.limitsOf(employeeId, proposal.amount.currency)
+                    Assert(limits !== null, '额度规则缺失，不能提交')
+                    Assert(proposal.amount.amount.compareTo(limits.singleLimit) <= 0, '申请金额超过单笔额度上限')
+                    val usage := outstandingPort.outstandingUsageOf(this.applicant.getId(),
+                        this.applicant.getSource(), proposal.amount.currency)
+                    Assert(usage.outstandingCount + 1 <= limits.outstandingCountLimit, '未核销借款笔数超过上限')
+                    Assert(usage.amount.add(proposal.amount.amount).compareTo(limits.outstandingAmountLimit) <= 0,
+                        '未核销借款金额超过上限')
+
+                    val approver := dutyCatalog.assigneeOf(DutyCode.financeApproval)
+                    Assert(approver !== null, '财务审批职责尚未指定员工，不能提交')
+                    val requestKey := String.valueOf(this.getId()) + '-' + proposal.sequenceNo
+                    proposal.budgetOccupancyRef := budgetPort.occupy(proposal.costCenter,
+                        proposal.amount.currency, proposal.amount.amount, requestKey)
+                    proposal.markSubmitted(submittedAt)
+                    next state pending
+                    emit submittedForApproval(submittedAt)
+                }
+
+                input abandon(operator : Employee, abandonedAt : Date, reason : String) {
+                    this.recordAbandoned(operator, abandonedAt, reason)
+                    next state abandoned
+                }
+            }
+
+            on pending {
+                // 审批只可作用于绑定的当前冻结轮次，并原样全额生效。
+                input approve(proposal : ApplicationProposal, approvedAt : Date) {
+                    Assert(approvedAt !== null, '批准时间不能为空')
+                    Assert(proposal !== null && proposal.isFrozen, '审批轮次尚未提交')
+                    Assert(this.currentProposal !== null
+                        && this.currentProposal.getId() == proposal.getId(), '只能批准当前提交轮次')
+                    this.markEffective(proposal, approvedAt)
+                    next state awaitingFund
+                    emit approved(approvedAt)
+                }
+
+                input reject(proposal : ApplicationProposal, rejectedAt : Date) {
+                    Assert(rejectedAt !== null, '驳回时间不能为空')
+                    Assert(proposal !== null && proposal.isFrozen, '审批轮次尚未提交')
+                    Assert(this.currentProposal !== null
+                        && this.currentProposal.getId() == proposal.getId(), '只能驳回当前提交轮次')
+                    Assert(proposal.budgetOccupancyRef !== null, '本轮预算占用不存在')
+                    budgetPort.release(proposal.budgetOccupancyRef)
+                    next state rejected
+                }
+            }
+
+            on rejected {
+                // 修订建立下一轮，旧轮与旧审批保持冻结。
+                input revise(operator : Employee, purpose : String, costCenter : String, amount : Money) {
+                    Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
+                    this.openRevision(operator, purpose, costCenter, copyMoney(amount),
+                        this.receivingAccountSnapshot())
+                    next state draft
+                }
+            }
+
+            on awaitingFund {
+                input markDisbursed(disbursedAt : Date) {
+                    Assert(disbursedAt !== null, '放款时间不能为空')
+                    this.disbursedAt := disbursedAt
+                    next state disbursed
+                }
+            }
+
+            on disbursed {
+                input requestRefund(requestedAt : Date) {
+                    Assert(requestedAt !== null, '退款安排成立时间不能为空')
+                    next state refundRequested
+                }
+
+                input markEconomicallySettled() {
+                    next state economicallySettled
+                }
+            }
+
+            on refundRequested {
+                input declareRefund(declaredAt : Date) {
+                    Assert(declaredAt !== null, '声明时间不能为空')
+                    next state refundDeclared
+                }
+
+                input markEconomicallySettled() {
+                    next state economicallySettled
+                }
+            }
+
+            on refundDeclared {
+                input markEconomicallySettled() {
+                    next state economicallySettled
+                }
+            }
+        }
+
+        private op copyMoney(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
+        }
+    }
+
+    entity-dao AdvanceApplicationDAO for AdvanceApplication {
+        op ^create(applicant : ApplicantRef) : AdvanceApplication {
+            Assert(applicant !== null, '申请人身份不能为空')
+            create AdvanceApplication(applicant)
+        }
+
+        op findById(applicationId : Long) : AdvanceApplication {
+            #[from AdvanceApplication as a where a.id = {applicationId}].uniqueResult
+        }
+    }
+
+    criteria AdvanceApplicationCriteria for AdvanceApplication {
+        applicantId : Long
+        condition self.applicant.id = :applicantId
+    }
+}

@@ -1,4 +1,6 @@
 package rmb.domain.fundexecution {
+    import edu.fudan.langlab.domain.caseplan.CaseTaskRuntime
+    import edu.fudan.langlab.domain.task.TSKTaskStatus
     import rmb.domain.accessctl.AccountDAO
     import rmb.domain.accessctl.RoleDAO
     import rmb.domain.accessctl.ResourceDAO
@@ -7,7 +9,8 @@ package rmb.domain.fundexecution {
     import java.math.BigDecimal
     import java.util.Date
     import rmb.domain.Money
-    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.AdvanceApplication
+    import rmb.domain.authorder.AdvanceApplicationDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.external.BudgetFixtureDAO
     import rmb.domain.external.QuotaRuleFixtureDAO
@@ -24,7 +27,7 @@ package rmb.domain.fundexecution {
 
         inject employeeDAO : EmployeeDAO
         inject applicationService : ExpenseApplicationService
-        inject applicationDAO : ExpenseApplicationDAO
+        inject applicationDAO : AdvanceApplicationDAO
         inject quotaDAO : QuotaRuleFixtureDAO
         inject budgetDAO : BudgetFixtureDAO
         inject assignmentDAO : EmployeeCostCenterAssignmentFixtureDAO
@@ -35,6 +38,7 @@ package rmb.domain.fundexecution {
         inject releaseService : FundMatchReleaseService
         inject matchGroupDAO : MatchGroupDAO
         inject dutyDAO : DutyAssignmentDAO
+        inject caseRuntime : CaseTaskRuntime
 
         // 出纳从待匹配安排人工选定多笔不同方向流水，净额一致后确认并移出待匹配列表（UC-13-02 V1、§7.1、§7.2）。
         test-op confirmsDeclaredArrangementWithDirectionalNetAmount() : void {
@@ -75,8 +79,12 @@ package rmb.domain.fundexecution {
         test-op releasesPaymentMatchBeforeAndAfterRegistration() : void {
             // 1. 建立有效匹配，并为办理账号配置解除资金匹配动作
             val arrangement := newDeclaredArrangement()
+            val caseName := 'rmb.domain.fundexecution.FundArrangementCase'
+            val initialTask := caseRuntime.activeTasks(caseName, typeof(FundArrangement).name, arrangement.getId()).head
+            assertEquals('ArrangementMatchingTask', initialTask.taskType)
             val statement := importStatement('UC1302-RELEASE', '-1000')
             val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
+            assertEquals(TSKTaskStatus.finished, initialTask.status)
             grantReleasePermission('UC1302-RELEASE-OPERATOR')
 
             // 2. 办理人解除 → 原匹配和流水历史保留，安排恢复待匹配
@@ -87,21 +95,27 @@ package rmb.domain.fundexecution {
             assertNull(arrangement.matchGroup)
             assertTrue(arrangementDAO.declaredArrangements.exists[it == arrangement])
             assertTrue(matchedGroup.statements.contains(statement))
+            val reopenedTasks := caseRuntime.activeTasks(caseName, typeof(FundArrangement).name, arrangement.getId())
+            assertEquals(1, reopenedTasks.size)
+            val reopenedTask := reopenedTasks.head
+            assertEquals('ArrangementMatchingTask', reopenedTask.taskType)
+            assertFalse(initialTask.getId() == reopenedTask.getId())
 
             // 3. 使用释放后的原流水重新匹配 → 新有效匹配成立，历史组不删除
             val rematched := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
             assertTrue(rematched.isActive)
             assertEquals(2, matchGroupDAO.historyForArrangement(arrangement).size)
+            assertEquals(TSKTaskStatus.finished, reopenedTask.status)
 
             // 4. 登记放款事实后再解除 → 付款匹配仍可解除，已登记的放款与欠款不变
             val application := applicationDAO.findById(arrangement.source.getId())
             applicationService.registerDisbursement(application, new Date())
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertTrue(application.isDisbursed)
             releaseService.release(rematched, 'UC1302-RELEASE-OPERATOR', new Date())
             assertTrue(rematched.isReleased)
             assertTrue(arrangement.isDeclared)
             assertNull(arrangement.matchGroup)
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertTrue(application.isDisbursed)
         }
 
         private op newDeclaredArrangement() : FundArrangement {
@@ -117,8 +131,8 @@ package rmb.domain.fundexecution {
             budgetDAO.^create(costCenter, 'CNY', money('1000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, amount)
             application.submit(employee, new Date())
-            application.currentProposal.advanceForm.approveAndActivate(new Date())
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            application.approve(application.currentProposal, new Date())
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             arrangement.declare('验收出纳', new Date())
             arrangement
         }

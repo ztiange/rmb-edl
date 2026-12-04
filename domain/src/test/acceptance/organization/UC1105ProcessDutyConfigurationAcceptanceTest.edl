@@ -64,7 +64,7 @@ package rmb.domain.organization {
             seedFixtures(applicant, 'CC-UC1105-V1')
             dutyDAO.assign(DutyCode.financeApproval, firstApprover.employeeId)
             val firstApplication := submitAdvance(applicant, 'CC-UC1105-V1', new BigDecimal('500'))
-            val firstApproval := approvalService.approvalOf(firstApplication.currentProposal.advanceForm)
+            val firstApproval := approvalService.approvalOf(firstApplication.currentProposal)
             assertEquals(firstApprover.getId(), ownerId(firstApproval))
 
             // 2. 改派给审批乙 → 配置保存成功，责任人查询按新指定解析
@@ -78,7 +78,7 @@ package rmb.domain.organization {
 
             // 4. 改派后新提交的申请 → 审批待办归审批乙
             val secondApplication := submitAdvance(applicant, 'CC-UC1105-V1', new BigDecimal('400'))
-            val secondApproval := approvalService.approvalOf(secondApplication.currentProposal.advanceForm)
+            val secondApproval := approvalService.approvalOf(secondApplication.currentProposal)
             assertEquals(secondApprover.getId(), ownerId(secondApproval))
         }
 
@@ -117,7 +117,7 @@ package rmb.domain.organization {
 
             // 3. 检查提交未生效：仍是草稿、无预算占用、无审批流程
             assertTrue(application.currentProposal.isDraft)
-            assertTrue(application.currentProposal.advanceForm.isDraft)
+            assertTrue(application.isDraft)
             assertNull(application.currentProposal.budgetOccupancyRef)
             assertEquals(0, approvalService.approvalsOf(application).size)
             assertEquals(0, budgetDAO.budgetFor('CC-UC1105-V4', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
@@ -125,7 +125,7 @@ package rmb.domain.organization {
             // 4. 指定审批人后重新提交 → 占用预算并进入待审批
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             application.submit(applicant, new Date())
-            assertTrue(application.currentProposal.advanceForm.isPending)
+            assertTrue(application.isPending)
             assertEquals(0, budgetDAO.budgetFor('CC-UC1105-V4', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
             assertEquals(1, approvalService.approvalsOf(application).size)
         }

@@ -11,6 +11,7 @@ package rmb.domain.authorder {
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.authorder.AdvanceApplication
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.DisbursementTransactionDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
@@ -59,15 +60,15 @@ package rmb.domain.authorder {
             // 2. 申请人保存并提交 1000 元备用金申请 → 方案冻结、预算占用、审批待办成立
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '出差调研', 'CC-UC0101', money(new BigDecimal('1000')))
-            assertTrue(application.currentProposal.directForm === null)
-            assertEquals('6222-UC0101', application.currentProposal.advanceForm.receivingAccount.accountNo)
-            assertEquals('验收申请人', application.currentProposal.advanceForm.receivingAccount.accountName)
+            assertNotNull(application)
+            assertEquals('6222-UC0101', application.currentProposal.receivingAccount.accountNo)
+            assertEquals('验收申请人', application.currentProposal.receivingAccount.accountName)
             application.submit(applicant, new Date())
             assertTrue(application.currentProposal.isFrozen)
-            assertTrue(application.currentProposal.advanceForm.isPending)
+            assertTrue(application.isPending)
             assertFalse(occupancyDAO.findByRef(application.currentProposal.budgetOccupancyRef).released)
             assertEquals(0, budgetDAO.budgetFor('CC-UC0101', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             assertNotNull(approval)
             assertEquals('PENDING', approval.outcome)
             // 审批流程实例定格本轮提交快照，审批待办据此展示并计算停留时长（UC-01-01 §2、WF 快照口径）
@@ -82,10 +83,10 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             assertTrue(approval.isFinished)
             assertEquals('APPROVED', approval.outcome)
-            assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
-            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertTrue(application.isAwaitingFund)
+            assertNull(accountDAO.findByApplication(application.getId(), typeof(AdvanceApplication).getName()))
             assertNull(disbursementDAO.findByApplication(application.getId()))
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             assertNotNull(arrangement)
             assertTrue(arrangement.isPending)
             assertEquals('6222-UC0101', arrangement.counterpartyAccount)
@@ -95,7 +96,7 @@ package rmb.domain.authorder {
             arrangement.declare('验收出纳', new Date())
             assertTrue(arrangement.isDeclared)
             val account := applicationService.registerDisbursement(application, new Date())
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertTrue(application.isDisbursed)
             assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
             assertEquals(applicant.getId(), account.employee.getId())
             assertEquals(application.getId(), account.application.getId())
@@ -135,8 +136,8 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '活动单事由', 'CC-UC0101ACT', money(new BigDecimal('800')))
             application.submit(applicant, new Date())
-            approvalService.approvalOf(application.currentProposal.advanceForm).pendingApproval_approve('同意')
-            arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication').declare('验收出纳', new Date())
+            approvalService.approvalOf(application.currentProposal).pendingApproval_approve('同意')
+            arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName()).declare('验收出纳', new Date())
             applicationService.registerDisbursement(application, new Date())
 
             // 2. 放款后系统预建活动草稿；再次建单 → 应被拒绝，既有草稿不变
@@ -173,16 +174,16 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '原始事由', 'CC-UC0101D', money(new BigDecimal('1000')))
             val proposal := application.currentProposal
-            val originalForm := application.currentProposal.advanceForm
-            application.currentProposal.advanceForm.editDraft(applicant, '修改后事由', 'CC-UC0101D', money(new BigDecimal('800')))
+            val advanceId := application.getId()
+            application.editDraft(applicant, '修改后事由', 'CC-UC0101D', money(new BigDecimal('800')))
             assertEquals(proposal.getId(), application.currentProposal.getId())
-            assertFalse(originalForm.getId() == application.currentProposal.advanceForm.getId())
+            assertEquals(advanceId, application.getId())
             assertEquals('修改后事由', application.currentProposal.purpose)
-            assertEquals(0, application.currentProposal.advanceForm.amount.amount.compareTo(new BigDecimal('800')))
+            assertEquals(0, application.currentProposal.amount.amount.compareTo(new BigDecimal('800')))
 
             // 2. 申请人作废草稿 → 留痕，未占预算、未进入审批
             application.abandon(applicant, new Date(), '行程取消')
-            assertTrue(application.currentProposal.advanceForm.isAbandoned)
+            assertTrue(application.isAbandoned)
             assertEquals(applicant.name, application.abandonedBy)
             assertEquals('行程取消', application.abandonReason)
             assertNull(application.currentProposal.budgetOccupancyRef)
@@ -191,7 +192,7 @@ package rmb.domain.authorder {
 
             // 3. 尝试修改或提交已作废草稿 → 应被拒绝，作废事实不变
             try {
-                application.currentProposal.advanceForm.editDraft(applicant, '再次修改', 'CC-UC0101D', money(new BigDecimal('500')))
+                application.editDraft(applicant, '再次修改', 'CC-UC0101D', money(new BigDecimal('500')))
                 fail('abandoned draft must not be edited')
             } catch (e : Exception) {
             }
@@ -200,7 +201,7 @@ package rmb.domain.authorder {
                 fail('abandoned draft must not be submitted')
             } catch (e : Exception) {
             }
-            assertTrue(application.currentProposal.advanceForm.isAbandoned)
+            assertTrue(application.isAbandoned)
             assertNull(application.currentProposal.budgetOccupancyRef)
         }
 
@@ -216,45 +217,43 @@ package rmb.domain.authorder {
             // 草稿待办：建档即成立
             val draftTask := caseRuntime.activeTasks(
                 'rmb.domain.authorder.AdvanceApplicationCase',
-                typeof(ExpenseApplication).name,
+                typeof(AdvanceApplication).name,
                 application.getId()).head
             assertEquals(TSKTaskStatus.processing, draftTask.status)
             application.submit(applicant, new Date())
             // 提交即销办草稿待办
             assertEquals(TSKTaskStatus.finished, draftTask.status)
             val firstProposal := application.currentProposal
-            val firstForm := firstProposal.advanceForm
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
-            val firstApproval := approvalService.approvalOf(firstForm)
+            val firstApproval := approvalService.approvalOf(firstProposal)
             firstApproval.pendingApproval_reject('请补充公务事由')
             // 驳回即成立修改待办，归属申请人
             val revisionTask := caseRuntime.activeTasks(
                 'rmb.domain.authorder.AdvanceApplicationCase',
-                typeof(ExpenseApplication).name, application.getId()).head
+                typeof(AdvanceApplication).name, application.getId()).head
             assertEquals(TSKTaskStatus.processing, revisionTask.status)
-            assertTrue(firstForm.isRejected)
+            assertTrue(application.isRejected)
             assertTrue(firstApproval.isFinished)
             assertEquals('REJECTED', firstApproval.outcome)
             assertTrue(occupancyDAO.findByRef(firstOccupancyRef).released)
             assertEquals(0, budgetDAO.budgetFor('CC-UC0101R', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
 
-            // 2. 申请人以新内容修订并重提 → 新方案、新形式与新占用，旧事实不被覆盖
-            application.currentProposal.advanceForm.revise(applicant, '补充事由后重提', 'CC-UC0101R', money(new BigDecimal('800')))
+            // 2. 申请人以新内容修订并重提 → 新提交轮次与新占用，旧事实不被覆盖
+            application.revise(applicant, '补充事由后重提', 'CC-UC0101R', money(new BigDecimal('800')))
             application.submit(applicant, new Date())
             // 重提即销办修改待办
             assertEquals(TSKTaskStatus.finished, revisionTask.status)
             assertEquals(2, application.currentProposal.sequenceNo)
             assertFalse(application.currentProposal.getId() == firstProposal.getId())
-            assertFalse(application.currentProposal.advanceForm.getId() == firstForm.getId())
             assertFalse(application.currentProposal.budgetOccupancyRef == firstOccupancyRef)
             assertTrue(firstProposal.isFrozen)
-            assertTrue(firstForm.isRejected)
+            assertTrue(firstApproval.outcome == 'REJECTED')
             assertEquals('原始事由', firstProposal.purpose)
             assertTrue(firstApproval.activities.exists[it.comment == '请补充公务事由'])
-            assertEquals(firstApproval, approvalService.approvalOf(firstForm))
+            assertEquals(firstApproval, approvalService.approvalOf(firstProposal))
 
             // 3. 新轮审批批准 → 两轮流程均可查询，生效内容取新方案
-            val secondApproval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val secondApproval := approvalService.approvalOf(application.currentProposal)
             // 第二轮实例按本轮方案定格快照：轮次递增、事由取修订后内容（UC-01-01 §2、V3）
             assertEquals(2, secondApproval.roundNo)
             assertEquals('补充事由后重提', secondApproval.purpose)
@@ -262,10 +261,102 @@ package rmb.domain.authorder {
             assertEquals(1, firstApproval.roundNo)
             assertEquals('原始事由', firstApproval.purpose)
             secondApproval.pendingApproval_approve('同意重提申请')
-            assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
+            assertTrue(application.isAwaitingFund)
             assertEquals('补充事由后重提', application.effectiveProposal.purpose)
             assertEquals(2, approvalService.approvalsOf(application).size)
-            assertEquals(firstApproval, approvalService.approvalOf(firstForm))
+            assertEquals(firstApproval, approvalService.approvalOf(firstProposal))
+        }
+
+        // 同一申请连续两轮驳回后第三轮批准：全部轮次与审批保持绑定，放款和报销只读取最终批准材料（UC-01-01 V3、REV-EXP-58）。
+        test-op preservesTwoRejectedRoundsAndUsesFinalApprovedMaterial() : void {
+            // 1. 准备三个可申请费用归属，首轮提交后驳回
+            val applicant := employeeDAO.^create('UC0101-MULTI', '多轮申请人')
+            val approver := employeeDAO.^create('UC0101-MULTI-A', '多轮审批人')
+            seedFixtures(applicant, 'CC-UC0101-M1', '6222-UC0101-M', new BigDecimal('10000'))
+            assignmentDAO.grant(applicant.employeeId, 'CC-UC0101-M2')
+            assignmentDAO.grant(applicant.employeeId, 'CC-UC0101-M3')
+            budgetDAO.^create('CC-UC0101-M2', 'CNY', money(new BigDecimal('10000')))
+            budgetDAO.^create('CC-UC0101-M3', 'CNY', money(new BigDecimal('10000')))
+            dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
+            val application := applicationService.createAdvanceApplication(applicant, applicant,
+                '初稿事由', 'CC-UC0101-M1', money(new BigDecimal('1000')))
+            application.submit(applicant, new Date())
+            val firstProposal := application.currentProposal
+            val firstOccupancyRef := firstProposal.budgetOccupancyRef
+            val firstApproval := approvalService.approvalOf(firstProposal)
+            firstApproval.pendingApproval_reject('补充行程')
+
+            // 2. 第二轮修改归属与材料后再次提交并驳回，首轮保持冻结
+            application.revise(applicant, '补充行程后重提',
+                'CC-UC0101-M2', money(new BigDecimal('900')))
+            application.submit(applicant, new Date())
+            val secondProposal := application.currentProposal
+            val secondOccupancyRef := secondProposal.budgetOccupancyRef
+            val secondApproval := approvalService.approvalOf(secondProposal)
+            secondApproval.pendingApproval_reject('补充费用依据')
+
+            // 3. 第三轮再次修订并提交，三轮材料、预算和审批分别绑定
+            application.revise(applicant, '最终事由',
+                'CC-UC0101-M3', money(new BigDecimal('800')))
+            application.submit(applicant, new Date())
+            val finalProposal := application.currentProposal
+            val finalOccupancyRef := finalProposal.budgetOccupancyRef
+            val finalApproval := approvalService.approvalOf(finalProposal)
+            assertEquals(3, application.proposals.size)
+            assertEquals(3, finalProposal.sequenceNo)
+            assertFalse(firstProposal.getId() == secondProposal.getId())
+            assertFalse(secondProposal.getId() == finalProposal.getId())
+            assertTrue(firstProposal.isFrozen)
+            assertTrue(secondProposal.isFrozen)
+            assertTrue(finalProposal.isFrozen)
+            assertEquals('初稿事由', firstProposal.purpose)
+            assertEquals('CC-UC0101-M1', firstProposal.costCenter)
+            assertEquals(0, firstProposal.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('补充行程后重提', secondProposal.purpose)
+            assertEquals('CC-UC0101-M2', secondProposal.costCenter)
+            assertEquals(0, secondProposal.amount.amount.compareTo(new BigDecimal('900')))
+            assertEquals('最终事由', finalProposal.purpose)
+            assertEquals('CC-UC0101-M3', finalProposal.costCenter)
+            assertEquals(0, finalProposal.amount.amount.compareTo(new BigDecimal('800')))
+            assertEquals(firstApproval, approvalService.approvalOf(firstProposal))
+            assertEquals(secondApproval, approvalService.approvalOf(secondProposal))
+            assertEquals(finalApproval, approvalService.approvalOf(finalProposal))
+            assertEquals(1, firstApproval.roundNo)
+            assertEquals(2, secondApproval.roundNo)
+            assertEquals(3, finalApproval.roundNo)
+            assertEquals('初稿事由', firstApproval.purpose)
+            assertEquals('补充行程后重提', secondApproval.purpose)
+            assertEquals('最终事由', finalApproval.purpose)
+            assertEquals(3, approvalService.approvalsOf(application).size)
+            assertTrue(occupancyDAO.findByRef(firstOccupancyRef).released)
+            assertTrue(occupancyDAO.findByRef(secondOccupancyRef).released)
+            assertFalse(occupancyDAO.findByRef(finalOccupancyRef).released)
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101-M1', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101-M2', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
+            assertEquals(0, budgetDAO.budgetFor('CC-UC0101-M3', 'CNY').available.amount.compareTo(new BigDecimal('9200')))
+
+            // 4. 批准第三轮 → 生效、待放款和放款安排均取第三轮材料
+            finalApproval.pendingApproval_approve('最终材料符合要求')
+            assertEquals(finalProposal.getId(), application.effectiveProposal.getId())
+            assertTrue(application.isAwaitingFund)
+            assertFalse(occupancyDAO.findByRef(finalOccupancyRef).released)
+            val arrangement := arrangementDAO.findBySource(application.getId(),
+                typeof(AdvanceApplication).getName())
+            assertNotNull(arrangement)
+            assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('800')))
+            assertEquals('6222-UC0101-M', arrangement.counterpartyAccount)
+            assertEquals('最终事由', arrangement.source.description)
+
+            // 5. 放款后创建报销草稿 → 费用归属、事由来源均引用最终批准轮次，不复制早期轮次
+            arrangement.declare('验收出纳', new Date())
+            applicationService.registerDisbursement(application, new Date())
+            val reimbursementOrder := reimbursementService.createOrder(applicant, application)
+            assertTrue(reimbursementOrder.isDraft)
+            assertEquals(application.getId(), reimbursementOrder.sourceApplication.getId())
+            assertEquals('CC-UC0101-M3', reimbursementOrder.costCenter)
+            assertEquals('最终事由', reimbursementOrder.sourceApplication.description)
+            assertEquals('CC-UC0101-M3', application.effectiveProposal.costCenter)
+            assertEquals('最终事由', application.effectiveProposal.purpose)
         }
 
         // 预算不足阻断提交并保留草稿，降低金额后可重提成功（UC-01-01 V5）。
@@ -285,16 +376,16 @@ package rmb.domain.authorder {
 
             // 2. 检查提交未生效：草稿可编辑、未冻结、无占用和审批
             assertTrue(application.currentProposal.isDraft)
-            assertTrue(application.currentProposal.advanceForm.isDraft)
+            assertTrue(application.isDraft)
             assertNull(application.currentProposal.submittedAt)
             assertNull(application.currentProposal.budgetOccupancyRef)
             assertEquals(0, approvalService.approvalsOf(application).size)
             assertEquals(0, budgetDAO.budgetFor('CC-UC0101B', 'CNY').available.amount.compareTo(new BigDecimal('500')))
 
             // 3. 申请人降低金额到 400 元后重提 → 占用 400 元并进入审批
-            application.currentProposal.advanceForm.editDraft(applicant, '出差调研', 'CC-UC0101B', money(new BigDecimal('400')))
+            application.editDraft(applicant, '出差调研', 'CC-UC0101B', money(new BigDecimal('400')))
             application.submit(applicant, new Date())
-            assertTrue(application.currentProposal.advanceForm.isPending)
+            assertTrue(application.isPending)
             assertEquals(0, occupancyDAO.findByRef(application.currentProposal.budgetOccupancyRef).amount.amount.compareTo(new BigDecimal('400')))
             assertEquals(0, budgetDAO.budgetFor('CC-UC0101B', 'CNY').available.amount.compareTo(new BigDecimal('100')))
         }
@@ -334,13 +425,13 @@ package rmb.domain.authorder {
 
             // 3. 尝试由他人修改原草稿 → 应被拒绝，内容与草稿状态不变
             try {
-                application.currentProposal.advanceForm.editDraft(other, '他人修改', 'CC-UC0101S', money(new BigDecimal('500')))
+                application.editDraft(other, '他人修改', 'CC-UC0101S', money(new BigDecimal('500')))
                 fail('another employee must not edit the application')
             } catch (e : Exception) {
             }
             assertEquals('本人原始事由', application.currentProposal.purpose)
-            assertEquals(0, application.currentProposal.advanceForm.amount.amount.compareTo(new BigDecimal('1000')))
-            assertTrue(application.currentProposal.advanceForm.isDraft)
+            assertEquals(0, application.currentProposal.amount.amount.compareTo(new BigDecimal('1000')))
+            assertTrue(application.isDraft)
 
             // 4. 尝试由他人代提交 → 应被拒绝，不占预算、不进入审批
             try {
@@ -349,7 +440,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertTrue(application.currentProposal.isDraft)
-            assertTrue(application.currentProposal.advanceForm.isDraft)
+            assertTrue(application.isDraft)
             assertNull(application.currentProposal.budgetOccupancyRef)
             assertEquals(0, approvalService.approvalsOf(application).size)
             assertEquals(0, budgetDAO.budgetFor('CC-UC0101S', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
@@ -365,14 +456,14 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '出差调研', 'CC-UC0101R2', money(new BigDecimal('1000')))
             application.submit(applicant, new Date())
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意')
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             val occupancyRef := application.effectiveProposal.budgetOccupancyRef
 
             // 2. 待办理时不登记放款；执行确认后立即登记放款，预算继续占用
             assertTrue(arrangement.isPending)
-            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(accountDAO.findByApplication(application.getId(), typeof(AdvanceApplication).getName()))
             assertNull(disbursementDAO.findByApplication(application.getId()))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
             try {
@@ -384,7 +475,7 @@ package rmb.domain.authorder {
             assertTrue(arrangement.isDeclared)
             val account := applicationService.registerDisbursement(application, new Date())
             assertNotNull(disbursementDAO.findByApplication(application.getId()))
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertTrue(application.isDisbursed)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertFalse(occupancyDAO.findByRef(occupancyRef).released)
 
@@ -428,7 +519,7 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '任务驱动事由', 'CC-UC0101T', money(new BigDecimal('1000')))
             application.submit(applicant, new Date())
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             assertNotNull(approval)
             assertTrue(approvalService.pendingApprovals.exists[it == approval])
             assertEquals(approver, dutyDAO.requireAssigneeOf(DutyCode.financeApproval))
@@ -440,7 +531,7 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             assertTrue(approval.isFinished)
             assertFalse(approvalService.pendingApprovals.exists[it == approval])
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             assertNotNull(arrangement)
             assertTrue(arrangement.isPending)
             assertTrue(arrangementDAO.pendingArrangements.exists[it == arrangement])

@@ -4,27 +4,33 @@ package rmb.domain.expenseaccount {
     import java.util.Date
     import rmb.domain.Money
     import rmb.domain.common.ApplicantRef
+    import rmb.domain.organization.EmployeeDAO
     import rmb.domain.authorder.DisbursementTransaction
     import rmb.domain.authorder.DisbursementTransactionDAO
+    import rmb.domain.authorder.AdvanceApplication
+    import rmb.domain.authorder.AdvanceApplicationDAO
+    import rmb.domain.authorder.DirectApplication
+    import rmb.domain.authorder.DirectApplicationDAO
     import rmb.domain.authorder.ExpenseApplication
-    import rmb.domain.authorder.ExpenseApplicationCategory
-    import rmb.domain.authorder.ExpenseApplicationDAO
     import rmb.domain.authorder.RefundTransaction
     import rmb.domain.authorder.RefundTransactionDAO
 
     test-case ExpenseAccountTest {
 
         inject accountDAO : ExpenseCurrentAccountDAO
-        inject applicationDAO : ExpenseApplicationDAO
+        inject employeeDAO : EmployeeDAO
+        inject advanceApplicationDAO : AdvanceApplicationDAO
+        inject directApplicationDAO : DirectApplicationDAO
         inject disbursementDAO : DisbursementTransactionDAO
         inject refundDAO : RefundTransactionDAO
 
         // 记账 + 余额派生：开户余额为 0，正数入账、负数出账；关闭被动接收（图 05、图 05a，2026-11-18 裁决）。
         test-op postsSignedEntriesAndCloses() : void {
             // 1. 按费用申请开户：初始余额为 0，来源类型与员工身份定格
-            val applicant := applicantRef(1L, 'employee-1')
-            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
-            val account := accountDAO.^create(applicationRef(application), applicant,
+            val applicant := employeeApplicant('employee-1', '账户员工一')
+            val application := advanceApplicationDAO.^create(applicant)
+            val account := accountDAO.^create(
+                applicationRef(application, typeof(AdvanceApplication).getName()), applicant,
                 ExpenseAccountSourceType.advance, new Date(), 'CNY')
             assertTrue(account.isOpen)
             assertEquals(0, account.balance.amount.compareTo(0bd))
@@ -59,9 +65,10 @@ package rmb.domain.expenseaccount {
         // 关闭是被动动作：账户不判断余额等前置条件，未平账也可关闭（2026-11-18 用户裁决，图 05a）。
         test-op closesWithoutBalancePrecondition() : void {
             // 1. 开户并入账一笔，余额非零
-            val applicant := applicantRef(2L, 'employee-2')
-            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
-            val account := accountDAO.^create(applicationRef(application), applicant,
+            val applicant := employeeApplicant('employee-2', '账户员工二')
+            val application := advanceApplicationDAO.^create(applicant)
+            val account := accountDAO.^create(
+                applicationRef(application, typeof(AdvanceApplication).getName()), applicant,
                 ExpenseAccountSourceType.advance, new Date(), 'CNY')
             val transaction := disbursementDAO.^create(application, new Date())
             account.postTransaction(transaction, money(new BigDecimal('500')), new Date())
@@ -77,9 +84,10 @@ package rmb.domain.expenseaccount {
         // 已关闭账户再次发起关闭 → 拒绝，原关闭时间不被覆盖（REV-EXP-42）。
         test-op rejectsRepeatClose() : void {
             // 1. 开户并关闭，记录原关闭时间
-            val applicant := applicantRef(5L, 'employee-5')
-            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
-            val account := accountDAO.^create(applicationRef(application), applicant,
+            val applicant := employeeApplicant('employee-5', '账户员工五')
+            val application := advanceApplicationDAO.^create(applicant)
+            val account := accountDAO.^create(
+                applicationRef(application, typeof(AdvanceApplication).getName()), applicant,
                 ExpenseAccountSourceType.advance, new Date(), 'CNY')
             account.close('V-003', new Date())
             val firstClosedAt := account.closedAt
@@ -99,9 +107,10 @@ package rmb.domain.expenseaccount {
         // 零金额与币种不符都不得产生流水，也不得改动余额。
         test-op rejectsInvalidAmount() : void {
             // 1. 开户
-            val applicant := applicantRef(3L, 'employee-3')
-            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.advance)
-            val account := accountDAO.^create(applicationRef(application), applicant,
+            val applicant := employeeApplicant('employee-3', '账户员工三')
+            val application := advanceApplicationDAO.^create(applicant)
+            val account := accountDAO.^create(
+                applicationRef(application, typeof(AdvanceApplication).getName()), applicant,
                 ExpenseAccountSourceType.advance, new Date(), 'CNY')
             val transaction := disbursementDAO.^create(application, new Date())
 
@@ -129,16 +138,18 @@ package rmb.domain.expenseaccount {
         // 同一费用申请至多一个往来账户；直报账户开户余额为零。
         test-op rejectsDuplicateAccountAndOpensDirectWithZeroBalance() : void {
             // 1. 直报申请开户 → 来源类型 direct，余额零
-            val applicant := applicantRef(4L, 'employee-4')
-            val application := applicationDAO.^create(applicant, ExpenseApplicationCategory.direct)
-            val account := accountDAO.^create(applicationRef(application), applicant,
+            val applicant := employeeApplicant('employee-4', '账户员工四')
+            val application := directApplicationDAO.^create(applicant)
+            val account := accountDAO.^create(
+                applicationRef(application, typeof(DirectApplication).getName()), applicant,
                 ExpenseAccountSourceType.direct, new Date(), 'CNY')
             assertEquals(ExpenseAccountSourceType.direct, account.sourceType)
             assertEquals(0, account.balance.amount.compareTo(0bd))
 
             // 2. 尝试为同一申请重复开户 → 应被拒绝
             try {
-                accountDAO.^create(applicationRef(application), applicant,
+                accountDAO.^create(
+                    applicationRef(application, typeof(DirectApplication).getName()), applicant,
                     ExpenseAccountSourceType.direct, new Date(), 'CNY')
                 fail('duplicate account for same application should be rejected')
             } catch (e : Exception) {
@@ -146,17 +157,19 @@ package rmb.domain.expenseaccount {
             assertEquals(1, accountDAO.accountsOfEmployee(applicant.getId(), applicant.getSource()).size)
         }
 
-        private op applicantRef(employeeId : Long, sourceName : String) : ApplicantRef {
+        private op employeeApplicant(employeeId : String, name : String) : ApplicantRef {
+            val employee := employeeDAO.^create(employeeId, name)
             val ref := new ApplicantRef
-            ref.setId(employeeId)
-            ref.setSource(sourceName)
+            ref.setId(employee.getId())
+            ref.setSource('rmb.domain.organization.Employee')
+            ref.setName(employee.name)
             ref
         }
 
-        private op applicationRef(application : ExpenseApplication) : ExpenseApplicationRef {
+        private op applicationRef(application : ExpenseApplication, source : String) : ExpenseApplicationRef {
             val ref := new ExpenseApplicationRef
             ref.setId(application.getId())
-            ref.setSource('rmb.domain.authorder.ExpenseApplication')
+            ref.setSource(source)
             ref.setDescription('测试事由')
             ref
         }

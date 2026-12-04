@@ -6,8 +6,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import rmb.app.support.AdvanceApplicationStatus;
-import rmb.domain.authorder.AdvanceApplicationForm;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
@@ -16,6 +15,7 @@ import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.MatchGroup;
 import rmb.domain.reimbursement.ReimbursementApproval;
+import rmb.domain.reimbursement.ReimbursementOrderDAO;
 
 /**
  * 可办动作的服务端计算（D4/D9）：能不能办 = 状态机 ∧ 权限 ∧ 职责。
@@ -26,7 +26,7 @@ import rmb.domain.reimbursement.ReimbursementApproval;
 @Component
 public class Actions {
 
-    private static final String APPLICATION_SOURCE = ExpenseApplication.class.getName();
+    private static final String APPLICATION_SOURCE = AdvanceApplication.class.getName();
 
     @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
@@ -34,8 +34,11 @@ public class Actions {
     @Autowired
     private FundArrangementDAO arrangementDAO;
 
+    @Autowired
+    private ReimbursementOrderDAO orderDAO;
+
     // 备用金申请：本人可办的动作随形式生命周期变化
-    public Facts.Actions forApplication(ExpenseApplication application) {
+    public Facts.Actions forApplication(AdvanceApplication application) {
         String status = statusOf(application);
         // 已放款且仍欠公司：本人可以发起结清退款（UC-01-03 步骤 1–3、REV-EXP-15）；
         // 余额与退款安排的判定同源，助手不自行推导。已发起过退款安排时不再给这个动作。
@@ -53,7 +56,7 @@ public class Actions {
                     new Facts.Action("abandon", "作废", false)), null);
             case "pending" -> Facts.Actions.none("等待审批结果，不能修改或撤回");
             case "awaitingFund" -> Facts.Actions.none("已生效，等待出纳办理放款");
-            case "disbursed" -> Facts.Actions.none("已放款，等待结清");
+            case "disbursed" -> Facts.Actions.none("已放款，当前有其他在办事项或结算安排");
             case "settled" -> Facts.Actions.none("已经济结清");
             default -> Facts.Actions.none("已作废，不可再操作");
         };
@@ -61,12 +64,31 @@ public class Actions {
 
     // 可发起退款结清 = 已开立往来账户且余额为正（员工欠公司）且尚未发起过退款安排。
     // 与「发起退款」端点、领域规则同一口径：余额与安排状态只读一次事实，不让助手心算。
-    private boolean refundable(ExpenseApplication application) {
+    private boolean refundable(AdvanceApplication application) {
         ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(), APPLICATION_SOURCE);
         if (account == null || account.getBalance() == null || account.getBalance().getAmount().signum() <= 0) {
             return false;
         }
         return arrangementDAO.findRefundBySource(application.getId(), APPLICATION_SOURCE) == null;
+    }
+
+    // 已放款且仍有余额时，“继续报销”和“发起结清”是同一申请上的两个可选后续。
+    public Facts.Actions forAdvanceBalance(AdvanceApplication application) {
+        if (Boolean.TRUE.equals(application.isDisbursed()) && canTreatBalance(application)) {
+            return advanceBalanceActions();
+        }
+        return Facts.Actions.none("当前没有待处理的备用金余额");
+    }
+
+    private Facts.Actions advanceBalanceActions() {
+        return new Facts.Actions(List.of(
+                new Facts.Action("createAdvanceFiling", "继续报销", false),
+                new Facts.Action("initiateRefund", "发起结清退款", true)), null);
+    }
+
+    private boolean canTreatBalance(AdvanceApplication application) {
+        return refundable(application)
+                && orderDAO.activeOf(application.getId(), APPLICATION_SOURCE) == null;
     }
 
     // 审批：只有本人名下在办任务可办，且必须写意见
@@ -179,9 +201,7 @@ public class Actions {
         };
     }
 
-    private String statusOf(ExpenseApplication application) {
-        AdvanceApplicationForm form = application.getCurrentProposal() == null ? null
-                : application.getCurrentProposal().getAdvanceForm();
-        return AdvanceApplicationStatus.of(application, form);
+    private String statusOf(AdvanceApplication application) {
+        return AdvanceApplicationStatus.of(application);
     }
 }

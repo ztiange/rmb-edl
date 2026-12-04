@@ -105,7 +105,7 @@ export function decideApprovalTask(
 
 // 员工侧待办（UC-01-01 步骤 1、V2、V3；UC-02-02/UC-02-03 草稿与驳回）：
 // 与审批、资金、退款同一待办页展示，取数以任务表为准（REV-EXP-53）。
-export type EmployeeTodoObject = 'advanceApplication' | 'directFiling' | 'advanceFiling';
+export type EmployeeTodoObject = 'advanceApplication' | 'directFiling' | 'advanceFiling' | 'advanceBalance';
 
 export interface EmployeeTodoItem {
   taskId: number;

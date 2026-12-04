@@ -48,11 +48,13 @@
 
 概念、属性、组合、关联与多重性见图 06，来源引用契约与绑定见图 06i；UML 语法无法表达的约束见 §2.2。
 
+`FundArrangementCase` 按资金安排的 `Status` 统一派发付款办理、退款办理和流水匹配待办。图 06b 表达资金事实，待办规则由 `case-tasks.edl` 声明。
+
 视图取舍：
 
 - 待匹配资金安排列表是「已执行确认且未匹配」条件下的集合视图，不建独立实体；进入、移出、重试与解除恢复规则以 [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md) 为权威；其待办由 `case-tasks.edl` 的 `ArrangementMatchingTask` 承载（[TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)）；
 - 流水金额按正数存储、方向单列，原始行内容完整保留；不以金额正负号表达方向（[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)）；
-- 待办理安排列表是「尚未登记办理声明」条件下的集合视图（[UC-01-01 步骤 7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)），同样不建独立实体；其待办由 `case-tasks.edl` 的 `ArrangementPendingTask` 承载，归属按「出纳」职责取唯一员工——职责未指定时形成安排失败（[TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)）。该列表与待办只覆盖付款方向（放款、补付）：退款由借款员工办理，待办挂费用申请单的 `AdvanceRefundTask`，本模块不建退款待办理（[REV-EXP-56](../../../doc/decisions/2026-12-01-advance-refund-task.md)）；
+- 资金安排待办以 `FundArrangement` 为宿主和目标。付款待办 `ArrangementPendingTask` 按出纳职责分派，备用金退款待办 `AdvanceRefundTask` 通过安排来源取得借款员工并投影到结清入口。两种待办各在办理人自己的工作台展示（[UC-01-01 步骤 7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-01-03 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md#7-业务规则)）。
 - 匹配组不设「已使用」状态：退款匹配是否已用于退款登记是消费方的登记事实，付款匹配的关账冻结由 UC3 提供，本模块不持有使用标记，解除边界以守卫表达（图 06a）；
 - 匹配明细不建独立对象：匹配组—流水关联承载全额分配，匹配净额为派生属性；
 - 未匹配流水不定性：只入库留档，不设认领池、不判定归属（UC-13-01 §7）。
@@ -113,7 +115,7 @@
 | --- | --- | --- |
 | 访问控制 | 受保护动作权限判定 | 导入、匹配、解除动作门禁；解除权限按应用动作判定（[00-architecture §3](../00-architecture/00-architecture.md)、REV-EXP-30） |
 | 流程引擎 | 审批待办与匹配待办建立、销办、责任人查询 | 流程待办与资金执行任务同表承载（[流程引擎公共衔接](../../../spec/cross-cutting/workflow-integration.md)、[TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)） |
-| 组织与员工（流程职责） | 按「出纳」职责读取唯一员工并适配为待办负责人 | 付款方向的待办理与待匹配待办的归属；职责未指定则形成安排失败；退款待办归借款员工，不经本职责（[UC-11-05](../../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)、[TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)、[REV-EXP-56](../../../doc/decisions/2026-12-01-advance-refund-task.md)） |
+| 组织与员工（流程职责） | 按「出纳」职责读取唯一员工并适配为待办负责人 | 出纳负责付款待办理，以及付款和退款的流水匹配。生成出纳待办时须已指定出纳职责。退款办理声明归借款员工（[UC-11-05](../../../spec/modules/module-11-organization/use-cases/UC-11-05-流程职责配置.md)、[TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)、[REV-EXP-56](../../../doc/decisions/2026-12-01-advance-refund-task.md)） |
 | 公司账户登记（前置配置） | 流水所属公司账户已登记，且与文件抬头账号一致 | 导入前置条件（UC-13-01 §3、[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)） |
 
 ### 3.5 消息接口

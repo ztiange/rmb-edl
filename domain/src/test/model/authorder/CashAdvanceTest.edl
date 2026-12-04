@@ -16,7 +16,8 @@ package rmb.domain.authorder {
     import rmb.domain.organization.DutyAssignmentDAO
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.AdvanceSettlementService
-    import rmb.domain.authorder.AdvanceApplicationForm
+    import rmb.domain.authorder.AdvanceApplication
+    import rmb.domain.authorder.DirectApplication
     import rmb.domain.authorder.DisbursementTransactionDAO
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
@@ -60,15 +61,14 @@ package rmb.domain.authorder {
 
             // 2. 创建备用金申请 → 草稿，当前方案含外部收款账户快照
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-001', money(new BigDecimal('1000')))
-            val draftForm := advanceForm(application)
-            assertTrue(draftForm.isDraft)
+            val draft := advanceForm(application)
+            assertTrue(draft.isDraft)
             assertEquals(1, application.currentProposal.sequenceNo)
             assertEquals('出差调研', application.currentProposal.purpose)
             assertEquals('CC-001', application.currentProposal.costCenter)
-            assertTrue(application.currentProposal.form instanceof AdvanceApplicationForm)
-            assertEquals(draftForm.getId(), application.currentProposal.form.getId())
-            assertEquals('6222-0001', draftForm.receivingAccount.accountNo)
-            assertEquals('张三', draftForm.receivingAccount.accountName)
+            assertEquals(0, application.currentProposal.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals('6222-0001', application.currentProposal.receivingAccount.accountNo)
+            assertEquals('张三', application.currentProposal.receivingAccount.accountName)
             assertNull(application.currentProposal.budgetOccupancyRef)
             assertNull(application.currentProposal.submittedAt)
 
@@ -76,7 +76,7 @@ package rmb.domain.authorder {
             application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
             assertTrue(application.currentProposal.isFrozen)
-            assertTrue(application.currentProposal.advanceForm.isPending)
+            assertTrue(application.isPending)
             assertNotNull(application.currentProposal.submittedAt)
             assertNotNull(application.currentProposal.budgetOccupancyRef)
             assertEquals(0, budgetDAO.budgetFor('CC-001', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
@@ -87,39 +87,36 @@ package rmb.domain.authorder {
 
             // 4. 尝试修改已提交方案 → 应被拒绝，方案内容与账户快照保持不变
             try {
-                application.currentProposal.advanceForm.editDraft(employee, '改成培训', 'CC-001', money(new BigDecimal('2000')))
+                application.editDraft(employee, '改成培训', 'CC-001', money(new BigDecimal('2000')))
                 fail('submitted proposal should be frozen')
             } catch (e : Exception) {
             }
             try {
-                application.currentProposal.replaceContent('改成培训', 'CC-001', 'CC-001',
-                    draftForm, new Date())
+                application.currentProposal.replaceDraftContent('改成培训', 'CC-001', 'CC-001',
+                    money(new BigDecimal('2000')), application.receivingAccountSnapshot(), new Date())
                 fail('submitted proposal content replacement should be rejected')
             } catch (e : Exception) {
             }
             assertTrue(application.currentProposal.isFrozen)
             assertEquals('出差调研', application.currentProposal.purpose)
-            assertEquals(0, advanceForm(application).amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(0, application.currentProposal.amount.amount.compareTo(new BigDecimal('1000')))
         }
 
-        // UC-01-01 步骤 3–4 + REV-EXP-24：申请单不识别形式子类，提交行为由抽象 ApplicationForm 多态承接。
-        test-op submitsAdvanceThroughApplicationFormContract() : void {
+        // UC-01-01 步骤 3–4：备用金提交经申请单入口委托给模式状态。
+        test-op submitsAdvanceThroughApplicationEntry() : void {
             // 1. 准备可提交的备用金草稿
             val employee := employeeDAO.^create('E001A', '多态甲')
             seedFixtures('E001A', 'CC-001A', '6222-0101', '多态甲', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '外部培训', 'CC-001A', money(new BigDecimal('1000')))
-            val form = application.currentProposal.form
-
-            // 2. 通过抽象形式检查可编辑性并提交 → 路由到备用金形式，进入待审批
-            assertTrue(form instanceof AdvanceApplicationForm)
-            assertTrue(form.isEditable)
-            form.submit(new Date())
+            // 2. 申请单统一入口委托备用金状态完成提交 → 进入待审批
+            assertTrue(application.isDraft)
+            application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
             assertTrue(application.currentProposal.isFrozen)
             assertNotNull(application.currentProposal.budgetOccupancyRef)
         }
 
-        // UC-01-01 V1：提交前整体替换当前草稿方案，不产生新方案。
+        // UC-01-01 V1：提交前重复保存更新同一提交轮次，不产生下一轮。
         test-op replacesDraftProposal() : void {
             // 1. 准备员工与 1000 元草稿
             val employee := employeeDAO.^create('E002', '李四')
@@ -127,16 +124,16 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-002', money(new BigDecimal('1000')))
             val firstProposal := application.currentProposal
             val firstProposalId := firstProposal.getId()
-            val firstForm := advanceForm(application)
+            val advanceId := application.getId()
 
-            // 2. 整体替换为 2000 元培训 → 仍是同一草稿方案，但草稿形式对象已被替换
-            application.currentProposal.advanceForm.editDraft(employee, '外部培训', 'CC-002', money(new BigDecimal('2000')))
+            // 2. 修改为 2000 元培训 → 申请、提交轮次与备用金状态身份均不变
+            application.editDraft(employee, '外部培训', 'CC-002', money(new BigDecimal('2000')))
             assertTrue(advanceForm(application).isDraft)
             assertEquals(firstProposalId, application.currentProposal.getId())
             assertEquals(1, application.currentProposal.sequenceNo)
             assertEquals('外部培训', application.currentProposal.purpose)
-            assertEquals(0, advanceForm(application).amount.amount.compareTo(new BigDecimal('2000')))
-            assertFalse(firstForm.getId() == advanceForm(application).getId())
+            assertEquals(0, application.currentProposal.amount.amount.compareTo(new BigDecimal('2000')))
+            assertEquals(advanceId, application.getId())
             assertEquals(firstProposalId, firstProposal.getId())
 
             // 3. 提交 → 按新材料占用预算
@@ -156,7 +153,7 @@ package rmb.domain.authorder {
             // 2. 作废 → 留痕作废人、时间与原因
             application.abandon(employee, new Date(), '行程取消')
             assertTrue(advanceForm(application).isAbandoned)
-            assertTrue(application.currentProposal.advanceForm.isAbandoned)
+            assertTrue(application.isAbandoned)
             assertEquals('王五', application.abandonedBy)
             assertEquals('行程取消', application.abandonReason)
             assertNotNull(application.abandonedAt)
@@ -168,7 +165,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             try {
-                application.currentProposal.advanceForm.editDraft(employee, '改个事由', 'CC-003', money(new BigDecimal('500')))
+                application.editDraft(employee, '改个事由', 'CC-003', money(new BigDecimal('500')))
                 fail('abandoned proposal should not be replaced')
             } catch (e : Exception) {
             }
@@ -176,7 +173,7 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-003', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
         }
 
-        // UC-01-01 V3：驳回释放本轮占用；修订生成新方案与新形式对象，旧方案保留。
+        // UC-01-01 V3：驳回释放本轮占用；修订在同一申请下生成新提交轮次，旧轮次保留。
         test-op rejectsAndResubmitsAsNewProposal() : void {
             // 1. 准备员工与首轮 1000 元提交
             val employee := employeeDAO.^create('E004', '赵六')
@@ -184,27 +181,23 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-004', money(new BigDecimal('1000')))
             application.submit(employee, new Date())
             val firstProposal := application.currentProposal
-            val firstForm := advanceForm(application)
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
 
-            // 2. 驳回 → 本轮占用释放，旧方案仍冻结
-            advanceForm(application).rejectAndReleaseBudget(new Date())
+            // 2. 驳回 → 本轮占用释放，旧轮次仍冻结
+            application.reject(application.currentProposal, new Date())
             assertTrue(advanceForm(application).isRejected)
             assertTrue(firstProposal.isFrozen)
-            assertTrue(firstForm.isRejected)
             assertTrue(occupancyDAO.findByRef(firstOccupancyRef).released)
             assertEquals(0, budgetDAO.budgetFor('CC-004', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
 
-            // 3. 修订 → 新方案、新形式对象，旧方案内容和身份不变
-            application.currentProposal.advanceForm.revise(employee, '补充事由后重提', 'CC-004', money(new BigDecimal('800')))
+            // 3. 修订 → 新提交轮次，旧轮次内容和身份不变
+            application.revise(employee, '补充事由后重提', 'CC-004', money(new BigDecimal('800')))
             assertTrue(advanceForm(application).isDraft)
             assertFalse(application.currentProposal.getId() == firstProposal.getId())
             assertEquals(2, application.currentProposal.sequenceNo)
-            assertFalse(advanceForm(application).getId() == firstForm.getId())
             assertTrue(advanceForm(application).isDraft)
-            assertTrue(firstForm.isRejected)
             assertEquals('出差调研', firstProposal.purpose)
-            assertEquals(0, firstForm.amount.amount.compareTo(new BigDecimal('1000')))
+            assertEquals(0, firstProposal.amount.amount.compareTo(new BigDecimal('1000')))
 
             // 4. 重提 → 新轮次占用；批准只生效，不成立借款
             application.submit(employee, new Date())
@@ -216,7 +209,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertNull(application.effectiveProposal)
-            advanceForm(application).approveAndActivate(new Date())
+            advanceForm(application).approve(application.currentProposal, new Date())
             assertTrue(advanceForm(application).isAwaitingFund)
             assertNull(disbursementDAO.findByApplication(application.getId()))
             assertEquals('补充事由后重提', application.effectiveProposal.purpose)
@@ -242,7 +235,7 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-005', 'CNY').available.amount.compareTo(new BigDecimal('500')))
 
             // 3. 改小到 400 后重提 → 受理通过
-            application.currentProposal.advanceForm.editDraft(employee, '出差调研', 'CC-005', money(new BigDecimal('400')))
+            application.editDraft(employee, '出差调研', 'CC-005', money(new BigDecimal('400')))
             application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
             assertEquals(0, budgetDAO.budgetFor('CC-005', 'CNY').available.amount.compareTo(new BigDecimal('100')))
@@ -283,7 +276,7 @@ package rmb.domain.authorder {
             assertNull(application.currentProposal.budgetOccupancyRef)
 
             // 3. 改选候选内的 CC-011 → 提交生效
-            application.currentProposal.advanceForm.editDraft(employee, '出差调研', 'CC-011', money(new BigDecimal('1000')))
+            application.editDraft(employee, '出差调研', 'CC-011', money(new BigDecimal('1000')))
             application.submit(employee, new Date())
             assertTrue(advanceForm(application).isPending)
         }
@@ -311,7 +304,7 @@ package rmb.domain.authorder {
             seedFixtures('E007', 'CC-007', '6222-0007', '周九', new BigDecimal('5000'), 1, new BigDecimal('50000'), new BigDecimal('100000'))
             val first := applicationService.createAdvanceApplication(employee, employee, '第一次出差', 'CC-007', money(new BigDecimal('1000')))
             first.submit(employee, new Date())
-            advanceForm(first).approveAndActivate(new Date())
+            advanceForm(first).approve(first.currentProposal, new Date())
             val firstAccount := disburse(first, 'B-701', 'COMPANY-001')
             assertEquals(0, firstAccount.balance.amount.compareTo(new BigDecimal('1000')))
 
@@ -337,7 +330,7 @@ package rmb.domain.authorder {
             seedFixtures('E008', 'CC-008', '6222-0008', '吴十', new BigDecimal('5000'), 5, new BigDecimal('1500'), new BigDecimal('100000'))
             val first := applicationService.createAdvanceApplication(employee, employee, '第一次出差', 'CC-008', money(new BigDecimal('1000')))
             first.submit(employee, new Date())
-            advanceForm(first).approveAndActivate(new Date())
+            advanceForm(first).approve(first.currentProposal, new Date())
             disburse(first, 'B-801', 'COMPANY-001')
 
             // 2. 再申请 600 元 → 1000 + 600 = 1600 超过上限，应被拒绝
@@ -350,7 +343,7 @@ package rmb.domain.authorder {
             assertTrue(advanceForm(second).isDraft)
 
             // 3. 改小到 400 元 → 1400 在上限内，提交生效
-            second.currentProposal.advanceForm.editDraft(employee, '第二次出差', 'CC-008', money(new BigDecimal('400')))
+            second.editDraft(employee, '第二次出差', 'CC-008', money(new BigDecimal('400')))
             second.submit(employee, new Date())
             assertTrue(advanceForm(second).isPending)
         }
@@ -366,7 +359,7 @@ package rmb.domain.authorder {
             application.submit(employee, new Date())
 
             // 2. 提交即建立审批流程 → 流程处于待审批，申请尚未生效
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             assertEquals('待审批', approval.statusSummary)
             assertEquals('PENDING', approval.outcome)
             assertFalse(approval.isFinished)
@@ -394,7 +387,7 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-016', money(new BigDecimal('1000')))
             application.submit(employee, new Date())
             val proposal := application.currentProposal
-            val approval := approvalService.approvalOf(proposal.advanceForm)
+            val approval := approvalService.approvalOf(proposal)
 
             // 2. 批准 → 流程结束，申请转为已生效待放款，但尚无借款单
             approval.pendingApproval_approve('同意')
@@ -402,12 +395,12 @@ package rmb.domain.authorder {
             assertEquals('流程已结束', approval.statusSummary)
             assertEquals('APPROVED', approval.outcome)
             assertTrue(advanceForm(application).isAwaitingFund)
-            assertTrue(proposal.advanceForm.isAwaitingFund)
+            assertTrue(application.isAwaitingFund)
             assertNull(disbursementDAO.findByApplication(application.getId()))
             assertEquals(proposal.getId(), application.effectiveProposal.getId())
 
             // 3. 放款安排已形成，收款账号与金额取自已生效方案
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             assertNotNull(arrangement)
             assertTrue(arrangement.isPending)
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('1000')))
@@ -417,8 +410,8 @@ package rmb.domain.authorder {
             // 4. 历史可查询：启动与批准活动都保留，流程按备用金形式定位
             assertTrue(approval.activities.exists[it.comment == '提交备用金申请审批'])
             assertTrue(approval.activities.exists[it.comment == '同意'])
-            assertEquals(approval, approvalService.approvalOf(proposal.advanceForm))
-            assertEquals(proposal.advanceForm.getId(), approval.form.getId())
+            assertEquals(approval, approvalService.approvalOf(proposal))
+            assertEquals(proposal.getId(), approval.proposal.getId())
 
             // 5. 尝试重复批准 → 应被拒绝，流程与申请状态保持不变
             try {
@@ -440,9 +433,8 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-018', money(new BigDecimal('1000')))
             application.submit(employee, new Date())
             val firstProposal := application.currentProposal
-            val firstForm := firstProposal.advanceForm
             val firstOccupancyRef := firstProposal.budgetOccupancyRef
-            val firstApproval := approvalService.approvalOf(firstForm)
+            val firstApproval := approvalService.approvalOf(firstProposal)
 
             // 2. 驳回 → 流程结束，申请退回已驳回，本轮预算占用释放
             firstApproval.pendingApproval_reject('事由不充分')
@@ -453,23 +445,22 @@ package rmb.domain.authorder {
             assertEquals(0, budgetDAO.budgetFor('CC-018', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
 
             // 3. 修订重提 → 新方案成为当前方案；旧方案与旧流程不被覆盖
-            application.currentProposal.advanceForm.revise(employee, '补充事由后重提', 'CC-018', money(new BigDecimal('800')))
+            application.revise(employee, '补充事由后重提', 'CC-018', money(new BigDecimal('800')))
             assertTrue(advanceForm(application).isDraft)
             assertEquals(2, application.currentProposal.sequenceNo)
             assertFalse(application.currentProposal.getId() == firstProposal.getId())
-            assertEquals(firstApproval, approvalService.approvalOf(firstForm))
+            assertEquals(firstApproval, approvalService.approvalOf(firstProposal))
             assertTrue(firstApproval.activities.exists[it.comment == '事由不充分'])
             assertEquals(1, approvalService.approvalsOf(application).size)
 
             // 4. 新方案提交并批准 → 同一申请出现第二个流程，旧流程仍可按旧方案查询
             application.submit(employee, new Date())
             val secondProposal := application.currentProposal
-            val secondForm := secondProposal.advanceForm
-            val secondApproval := approvalService.approvalOf(secondForm)
+            val secondApproval := approvalService.approvalOf(secondProposal)
             secondApproval.pendingApproval_approve('同意')
             assertEquals(2, approvalService.approvalsOf(application).size)
-            assertEquals(firstApproval, approvalService.approvalOf(firstForm))
-            assertEquals(secondApproval, approvalService.approvalOf(secondForm))
+            assertEquals(firstApproval, approvalService.approvalOf(firstProposal))
+            assertEquals(secondApproval, approvalService.approvalOf(secondProposal))
         }
 
         // UC-01-01 步骤 7–9 + 借款时点：执行确认后即成立借款、开账户并登记流水；流水核对为事后证据（REV-EXP-54）。
@@ -479,14 +470,14 @@ package rmb.domain.authorder {
             seedFixtures('E010', 'CC-010', '6222-0010', '冯二', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-010', money(new BigDecimal('1000')))
             application.submit(employee, new Date())
-            advanceForm(application).approveAndActivate(new Date())
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            advanceForm(application).approve(application.currentProposal, new Date())
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
 
             // 2. 批准后只有待办理安排，尚无发放交易和往来账户
             assertNotNull(arrangement)
             assertTrue(arrangement.isPending)
             assertNull(disbursementDAO.findByApplication(application.getId()))
-            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(accountDAO.findByApplication(application.getId(), typeof(AdvanceApplication).getName()))
 
             // 3. 待办理时登记放款 → 应被拒绝；执行确认后登记 → 开立往来账户并登记备用金发放交易与欠款流水
             try {
@@ -498,7 +489,7 @@ package rmb.domain.authorder {
             arrangement.declare('出纳A', new Date())
             val account := applicationService.registerDisbursement(application, new Date())
             assertTrue(advanceForm(application).isDisbursed)
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertTrue(application.isDisbursed)
             assertTrue(account.isOpen)
             assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
@@ -539,20 +530,21 @@ package rmb.domain.authorder {
             seedFixtures('E011', 'CC-011', '6222-0011', '退款甲', new BigDecimal('5000'), 3, new BigDecimal('20000'), new BigDecimal('10000'))
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', 'CC-011', money(new BigDecimal('1000')))
             application.submit(employee, new Date())
-            advanceForm(application).approveAndActivate(new Date())
-            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            advanceForm(application).approve(application.currentProposal, new Date())
+            val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             assertEquals(1, caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundPendingCase',
+                'rmb.domain.fundexecution.FundArrangementCase',
                 typeof(FundArrangement).name, payment.getId()).size)
             // 付款安排不是退款，不建立借款人退款待办
             assertTrue(caseRuntime.activeTasks(
-                'rmb.domain.authorder.AdvanceRefundCase',
-                typeof(ExpenseApplication).name, application.getId()).isEmpty)
+                'rmb.domain.authorder.AdvanceApplicationCase',
+                typeof(AdvanceApplication).name, application.getId()).isEmpty)
 
             // 2. 出纳执行确认并登记放款 → 待办理销办；借款人仍无退款待办
             val paymentTask := caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundPendingCase',
+                'rmb.domain.fundexecution.FundArrangementCase',
                 typeof(FundArrangement).name, payment.getId()).head
+            assertEquals('ArrangementPendingTask', paymentTask.taskType)
             payment.declare('出纳A', new Date())
             applicationService.registerDisbursement(application, new Date())
             assertEquals(TSKTaskStatus.finished, paymentTask.status)
@@ -563,22 +555,24 @@ package rmb.domain.authorder {
             // 3. 发起退款结清 → 借款人出现退款待办（归属本人、尚在办理），退款安排不再产生出纳待办理
             val refund := settlementService.initiateRefund(application)
             val refundTask := caseRuntime.activeTasks(
-                'rmb.domain.authorder.AdvanceRefundCase',
-                typeof(ExpenseApplication).name, application.getId()).head
+                'rmb.domain.fundexecution.FundArrangementCase',
+                typeof(FundArrangement).name, refund.getId()).head
+            assertEquals('AdvanceRefundTask', refundTask.taskType)
             assertEquals(TSKTaskStatus.processing, refundTask.status)
             assertEquals(employee.getId(), ownerId(refundTask))
-            assertEquals('备用金退款待办理：出差调研', refundTask.description)
-            assertTrue(caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundPendingCase',
-                typeof(FundArrangement).name, refund.getId()).isEmpty)
+            assertEquals('备用金退款待办理：请在网银向公司转回欠款后声明已办理', refundTask.description)
+            assertEquals(1, caseRuntime.activeTasks('rmb.domain.fundexecution.FundArrangementCase',
+                typeof(FundArrangement).name, refund.getId()).size)
 
             // 4. 借款人声明「已办理」 → 退款待办结束、安排转入待匹配（出纳的匹配待办另建）
             settlementService.declareRefund(application, employee.name, new Date())
             assertEquals(TSKTaskStatus.finished, refundTask.status)
             assertTrue(refund.isDeclared)
-            assertEquals(1, caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundMatchingCase',
-                typeof(FundArrangement).name, refund.getId()).size)
+            val matchingTasks := caseRuntime.activeTasks(
+                'rmb.domain.fundexecution.FundArrangementCase',
+                typeof(FundArrangement).name, refund.getId())
+            assertEquals(1, matchingTasks.size)
+            assertEquals('ArrangementMatchingTask', matchingTasks.head.taskType)
 
             // 5. 重复声明 → 应被拒绝，待办与安排状态保持不变
             try {
@@ -596,21 +590,18 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E020', '直报甲')
             employeeDAO.updateReceivingAccount(employee.employeeId, '6222-0020', employee.name)
             val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-020')
-            assertNotNull(application.currentProposal.directForm)
-            assertTrue(application.currentProposal.directForm.isDraft)
-            assertTrue(application.currentProposal.form instanceof DirectApplicationForm)
-            assertEquals(application.currentProposal.directForm.getId(), application.currentProposal.form.getId())
+            assertNotNull(application)
+            assertTrue(application.isDraft)
             assertNull(application.currentProposal.budgetOccupancyRef)
 
             // 2. 提交 → 直接登记生效，无审批、无借款
             application.submit(employee, new Date())
             assertTrue(application.currentProposal.isFrozen)
-            assertTrue(application.currentProposal.directForm.isEffective)
+            assertTrue(application.isEffective)
             assertEquals(application.currentProposal.getId(), application.effectiveProposal.getId())
-            assertNull(application.currentProposal.advanceForm)
 
             // 3. 往来账户在申请生效时开立，余额为零
-            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName())
             assertNotNull(account)
             assertTrue(account.isOpen)
             assertEquals(ExpenseAccountSourceType.direct, account.sourceType)
@@ -628,11 +619,11 @@ package rmb.domain.authorder {
             val employee := employeeDAO.^create('E021', '直报乙')
             employeeDAO.updateReceivingAccount(employee.employeeId, '6222-0021', employee.name)
             val application := applicationService.createDirectApplication(employee, employee, '直报培训', 'CC-021')
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
 
             // 2. 作废 → 申请投影与直报形式均为已作废，留痕作废人、时间与原因
             application.abandon(employee, new Date(), '不再出差')
-            assertTrue(application.currentProposal.directForm.isAbandoned)
+            assertTrue(application.isAbandoned)
             assertEquals('直报乙', application.abandonedBy)
             assertEquals('不再出差', application.abandonReason)
             assertNotNull(application.abandonedAt)
@@ -644,17 +635,17 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             try {
-                application.currentProposal.directForm.editDraft(employee, '改个事由', 'CC-021')
+                application.editDraft(employee, '改个事由', 'CC-021')
                 fail('abandoned direct proposal should not be replaced')
             } catch (e : Exception) {
             }
-            assertFalse(application.currentProposal.directForm.isEffective)
-            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertFalse(application.isEffective)
+            assertNull(accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName()))
             assertEquals(0, approvalService.approvalsOf(application).size)
         }
 
-        private op advanceForm(application : ExpenseApplication) : AdvanceApplicationForm {
-            application.currentProposal.advanceForm
+        private op advanceForm(application : AdvanceApplication) : AdvanceApplication {
+            application
         }
 
         private op seedFixtures(employeeId : String, costCenter : String, accountNo : String, accountName : String,
@@ -700,8 +691,9 @@ package rmb.domain.authorder {
         }
 
         // 放款：出纳执行确认 → 登记放款（此时成立借款）；流水核对可按需另行发起。
-        private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ExpenseCurrentAccount {
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+        private op disburse(application : AdvanceApplication, bankRef : String,
+                companyAccount : String) : ExpenseCurrentAccount {
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             arrangement.declare('出纳A', new Date())
             applicationService.registerDisbursement(application, new Date())
         }

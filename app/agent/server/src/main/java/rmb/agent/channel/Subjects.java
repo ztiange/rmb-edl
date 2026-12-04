@@ -5,7 +5,7 @@ import org.springframework.stereotype.Component;
 
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.core.authorder.AdvanceApplicationCommands;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.organization.Employee;
 
 /**
@@ -33,7 +33,7 @@ public class Subjects {
     }
 
     // 本人备用金申请；他人或非备用金类别一律按不存在处理
-    public ExpenseApplication ownApplication(long id) {
+    public AdvanceApplication ownApplication(long id) {
         return applicationCommands.requireOwn(id, requireEmployee());
     }
 }

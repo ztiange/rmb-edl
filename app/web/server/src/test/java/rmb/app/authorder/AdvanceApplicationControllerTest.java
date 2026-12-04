@@ -31,10 +31,11 @@ import rmb.domain.Money;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationDAO;
 import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
-import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
@@ -64,7 +65,7 @@ class AdvanceApplicationControllerTest {
     private static final String BASE = "/api/authorder/advance-applications";
     private static final String APPROVAL_BASE = "/api/authorder/advance-approvals";
     private static final String ARRANGEMENT_BASE = "/api/fundexecution/arrangements/pending";
-    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.ExpenseApplication";
+    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.AdvanceApplication";
 
     @Autowired
     private WebApplicationContext webContext;
@@ -84,7 +85,7 @@ class AdvanceApplicationControllerTest {
     private DutyAssignmentDAO dutyDAO;
 
     @Autowired
-    private ExpenseApplicationDAO applicationDAO;
+    private AdvanceApplicationDAO applicationDAO;
 
     @Autowired
     private ExpenseApplicationApprovalService approvalService;
@@ -162,7 +163,7 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.status").value("pending"))
                 .andExpect(jsonPath("$.approvalOutcome").value("PENDING"));
         assertAmount("98800", available(costCenter));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
+        AdvanceApplication application = applicationDAO.findById(applicationId);
         assertTrue(Boolean.TRUE.equals(application.getCurrentProposal().isFrozen()));
 
         // 6. 审批工作台只呈现财务审批人负责的待办；批准只接受全额，金额不可由审批人调整
@@ -224,7 +225,7 @@ class AdvanceApplicationControllerTest {
         dutyDAO.assign(DutyCode.cashier, "A2002");
         long applicationId = createAndSubmit(applicant, "出差调研", costCenter, "1000");
         assertAmount("99000", available(costCenter));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
+        AdvanceApplication application = applicationDAO.findById(applicationId);
         long firstApprovalId = approvalIdOf(application);
 
         // 2. 驳回 → 本轮预算全额释放，申请退回可修改状态，原流程保留终态（V3 5.a–5.b）
@@ -251,7 +252,7 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.status").value("draft"))
                 .andExpect(jsonPath("$.amount").value(800))
                 .andExpect(jsonPath("$.purpose").value("出差调研（补充事由）"));
-        ExpenseApplication revised = applicationDAO.findById(applicationId);
+        AdvanceApplication revised = applicationDAO.findById(applicationId);
         assertEquals(2, revised.getProposals().size());
         assertEquals(1, sizeOf(approvalService.approvalsOf(revised)));
 
@@ -262,7 +263,7 @@ class AdvanceApplicationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("pending"));
         assertAmount("99200", available(costCenter));
-        ExpenseApplication resubmitted = applicationDAO.findById(applicationId);
+        AdvanceApplication resubmitted = applicationDAO.findById(applicationId);
         assertEquals(2, sizeOf(approvalService.approvalsOf(resubmitted)));
         long secondApprovalId = approvalIdOf(resubmitted);
         mockMvc.perform(post(APPROVAL_BASE + "/" + secondApprovalId + "/approve")
@@ -600,8 +601,7 @@ class AdvanceApplicationControllerTest {
     }
 
     private long approvalIdOf(ExpenseApplication application) {
-        ExpenseApplicationApproval approval = approvalService.approvalOf(application.getCurrentProposal()
-                .getAdvanceForm());
+        ExpenseApplicationApproval approval = approvalService.approvalOf(application.getCurrentProposal());
         assertNotNull(approval);
         return approval.getId();
     }

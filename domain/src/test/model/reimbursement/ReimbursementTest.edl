@@ -26,8 +26,9 @@ package rmb.domain.reimbursement {
     import rmb.domain.fundexecution.BankStatementDAO
     import rmb.domain.fundexecution.BankStatementImportService
     import rmb.domain.fundexecution.FundConfirmationService
-    import rmb.domain.authorder.AdvanceApplicationForm
     import rmb.domain.authorder.ExpenseApplication
+    import rmb.domain.authorder.AdvanceApplication
+    import rmb.domain.authorder.DirectApplication
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.external.QuotaRuleFixtureDAO
     import rmb.domain.external.BudgetFixtureDAO
@@ -127,7 +128,8 @@ package rmb.domain.reimbursement {
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420203', '0442', new BigDecimal('1000'))
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
-            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(),
+                typeof(DirectApplication).getName())
             assertNotNull(account)
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
 
@@ -162,8 +164,8 @@ package rmb.domain.reimbursement {
             val employee := employeeDAO.^create('E204', '赵六')
             seedEmployee(employee, 'CC-204', '6222-0204')
             val application := disbursedApplication(employee, new BigDecimal('1000'), 'CC-204', 'B-204L')
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
-            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertTrue(application.isDisbursed)
+            val account := accountDAO.findByApplication(application.getId(), typeof(AdvanceApplication).getName())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
 
             // 2. 登记消费 1000、准入票面 1000，创建借款报销单并装配、提交
@@ -180,8 +182,7 @@ package rmb.domain.reimbursement {
             assertNull(arrangementDAO.findBySource(rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
 
             // 4. 平账事件触设备用金形式经济结清
-            val form := application.effectiveProposal.advanceForm
-            assertTrue(form.isEconomicallySettled)
+            assertTrue(application.isEconomicallySettled)
         }
 
         // UC-02-02 消费>借款 + UC2-T6 冲完才补：认账冲减后余额<0 → 形成补付安排（差额＝消费−借款）；
@@ -191,7 +192,7 @@ package rmb.domain.reimbursement {
             val employee := employeeDAO.^create('E205', '钱七')
             seedEmployee(employee, 'CC-205', '6222-0205')
             val application := disbursedApplication(employee, new BigDecimal('1000'), 'CC-205', 'B-205L')
-            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(application.getId(), typeof(AdvanceApplication).getName())
 
             // 2. 登记消费 1500、准入票面 1500，创建借款报销单并装配、提交
             val rebOrder := reimbursementService.createOrder(employee, application)
@@ -204,9 +205,9 @@ package rmb.domain.reimbursement {
             approveOrder(rebOrder)
             assertTrue(rebOrder.isEffective)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-500')))
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
-            assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
-            val arrangement := arrangementDAO.findSupplementBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertTrue(application.isDisbursed)
+            assertFalse(application.isEconomicallySettled)
+            val arrangement := arrangementDAO.findSupplementBySource(application.getId(), typeof(AdvanceApplication).getName())
             assertNotNull(arrangement)
             assertEquals(0, arrangement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-0205', arrangement.counterpartyAccount)
@@ -217,7 +218,7 @@ package rmb.domain.reimbursement {
             matchArrangement(arrangement, 'B-205S', 'COMPANY-001')
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
-            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertTrue(application.isEconomicallySettled)
         }
 
         // UC-02-02 V5 分次中间张：消费<备用金，认账冲减后余额>0（员工仍欠）→ 报销单认账即结清，
@@ -227,7 +228,7 @@ package rmb.domain.reimbursement {
             val employee := employeeDAO.^create('E206', '孙八')
             seedEmployee(employee, 'CC-206', '6222-0206')
             val application := disbursedApplication(employee, new BigDecimal('5000'), 'CC-206', 'B-206L')
-            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(application.getId(), typeof(AdvanceApplication).getName())
 
             // 2. 登记消费 1867、准入票面 1867，创建借款报销单并装配、提交
             val rebOrder := reimbursementService.createOrder(employee, application)
@@ -243,8 +244,8 @@ package rmb.domain.reimbursement {
             assertNull(arrangementDAO.findBySource(rebOrder.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
 
             // 4. 备用金形式未经济结清（员工仍欠 3133），仍处已放款态
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
-            assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertTrue(application.isDisbursed)
+            assertFalse(application.isEconomicallySettled)
         }
 
         // 草稿征召即形成票据占用，提交保持占用且准入事实不变（UC-02-02 §7.1）。
@@ -341,8 +342,8 @@ package rmb.domain.reimbursement {
             val employee := employeeDAO.^create('E301', '旅程甲')
             seedEmployee(employee, 'CC-301', '6222-0301')
             val application := disbursedApplication(employee, new BigDecimal('5000'), 'CC-301', 'B-301L')
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
-            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            assertTrue(application.isDisbursed)
+            val account := accountDAO.findByApplication(application.getId(), typeof(AdvanceApplication).getName())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('5000')))
 
             // 2. 报销1：登记四笔消费并准入五张票据（E3 一明细多票 P3+P4），组单提交批准
@@ -367,7 +368,7 @@ package rmb.domain.reimbursement {
             assertTrue(order1.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('3133')))
             assertNull(arrangementDAO.findBySource(order1.getId(), 'rmb.domain.reimbursement.ReimbursementOrder'))
-            assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertFalse(application.isEconomicallySettled)
             assertEquals(0, consumptionDAO.findByRef('REIMB-' + order1.getId() + '-1').amount.amount.compareTo(new BigDecimal('1867')))
 
             // 4. 报销2：同一备用金申请再建报销单，本单内登记消费 680 → 余额 2453>0，仍中间张
@@ -379,7 +380,7 @@ package rmb.domain.reimbursement {
             approveOrder(order2)
             assertTrue(order2.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('2453')))
-            assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertFalse(application.isEconomicallySettled)
 
             // 5. 报销3：本单内登记消费 2800 > 剩余备用金 2453 → 冲减后余额 -347（公司欠）→ 补付安排 347
             val p7 := admitInvoice(employee, InvoiceForm.taxInvoice, '04430007', '0443', new BigDecimal('2800'))
@@ -391,7 +392,7 @@ package rmb.domain.reimbursement {
             assertTrue(order3.isEffective)
             assertFalse(order3.isSettled)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('-347')))
-            val supplement := arrangementDAO.findSupplementBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val supplement := arrangementDAO.findSupplementBySource(application.getId(), typeof(AdvanceApplication).getName())
             assertNotNull(supplement)
             assertEquals(FundDirection.payment, supplement.fundDirection)
             assertEquals(0, supplement.amount.amount.compareTo(new BigDecimal('347')))
@@ -406,7 +407,7 @@ package rmb.domain.reimbursement {
             assertTrue(order3.isSettled)
 
             // 7. 完成态：备用金形式经济结清（平账事件触发，T11），三张报销单均结清，预算累计消耗 5347
-            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertTrue(application.isEconomicallySettled)
             assertTrue(order1.isSettled)
             assertTrue(order2.isSettled)
             assertTrue(order3.isSettled)
@@ -556,28 +557,28 @@ package rmb.domain.reimbursement {
 
         // 成立并放款一笔备用金（UC-01-01 全流程）：申请→受理→批准→放款登记，返回已放款费用申请。
         // 本测试只关心放款后的资金与报销事实，审批由职责指定的固定审批人承担（UC-11-05）。
-        private op disbursedApplication(employee : Employee, amount : BigDecimal, costCenter : String, bankRef : String) : ExpenseApplication {
+        private op disbursedApplication(employee : Employee, amount : BigDecimal, costCenter : String,
+                bankRef : String) : AdvanceApplication {
             ensureFinanceApprover()
             val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, money(amount))
             application.submit(employee, new Date())
-            val form := application.currentProposal.advanceForm
-            form.approveAndActivate(new Date())
+            application.approve(application.currentProposal, new Date())
             disburse(application, bankRef, 'COMPANY-001')
             application
         }
 
         // 备用金放款：出纳执行确认 → 登记放款（此时开立往来账户并登记发放交易）；随后流水核对。
-        private op disburse(application : ExpenseApplication, bankRef : String, companyAccount : String) : ExpenseCurrentAccount {
-            val arrangement := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
-            val form := application.effectiveProposal.advanceForm
+        private op disburse(application : AdvanceApplication, bankRef : String,
+                companyAccount : String) : ExpenseCurrentAccount {
+            val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             arrangement.declare('出纳A', new Date())
             val account := applicationService.registerDisbursement(application, new Date())
             val row := new BankStatementRow
             row.setBankRef(bankRef)
-            row.setCounterpartyAccount(form.receivingAccount.accountNo)
+            row.setCounterpartyAccount(application.effectiveProposal.receivingAccount.accountNo)
             row.setCounterpartyName('员工')
             row.setFundDirection(arrangement.fundDirection)
-            row.setAmount(money(form.amount.amount))
+            row.setAmount(money(application.effectiveProposal.amount.amount))
             row.setOccurredAt(new Date())
             row.setRawContent(bankRef)
             statementImportService.importRows('cmb-loan.csv', companyAccount, '出纳A', new Date(), newArrayList(row))

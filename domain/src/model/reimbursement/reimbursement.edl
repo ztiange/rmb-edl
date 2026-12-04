@@ -7,6 +7,7 @@ package rmb.domain.reimbursement {
     import java.util.Date
     import java.util.Set
     import rmb.domain.Money
+    import rmb.domain.authorder.AdvanceApplication
     import rmb.domain.authorder.port.EmployeeProfilePort
     import rmb.domain.authorder.port.EmployeeReceivingAccount
     import rmb.domain.common.ApplicantRef
@@ -15,6 +16,7 @@ package rmb.domain.reimbursement {
     import rmb.domain.organization.Employee
     import rmb.domain.organization.ICostCenterCatalog
     import rmb.domain.reimbursement.port.ClaimOccupationPort
+    import rmb.domain.caseplan.port.CaseTaskRefreshPort
     import static com.uniquesoft.uidl.validation.Validates.*
 
     // 报销跨边界只读取凭证身份及后续匹配所需参考：金额、币种、开票日期。
@@ -146,6 +148,7 @@ package rmb.domain.reimbursement {
         settledAt : Date
 
         inject claimPort : ClaimOccupationPort
+        inject caseTaskRefresh : CaseTaskRefreshPort
         inject costCenterCatalog : ICostCenterCatalog
 
         // 报销单已提交审批：材料冻结，进入待审批；驳回后重提按新轮次计。
@@ -312,6 +315,11 @@ package rmb.domain.reimbursement {
                 }
             }
             this.abandon(operator.name, abandonedAt, reason)
+            if (this.sourceApplication !== null
+                    && this.sourceApplication.getSource() == typeof(AdvanceApplication).getName()) {
+                val application := ref-resolve this.sourceApplication as AdvanceApplication
+                caseTaskRefresh.refresh(application)
+            }
         }
 
         // 金额是嵌入值对象，装配明细时复制一份，避免同一实例被明细与调用方共享。

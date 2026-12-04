@@ -24,7 +24,7 @@ import rmb.app.core.authorder.AdvanceSettlementCommands;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
 import rmb.app.core.workflow.TaskCenter;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.integration.AdvanceSettlementService;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
@@ -43,7 +43,7 @@ import rmb.domain.organization.Employee;
 @RequestMapping("/api/agent/advance-settlements")
 public class AdvanceSettlementController {
 
-    private static final String SOURCE = ExpenseApplication.class.getName();
+    private static final String SOURCE = AdvanceApplication.class.getName();
 
     @Autowired
     private Subjects subjects;
@@ -77,8 +77,8 @@ public class AdvanceSettlementController {
     public Facts.RefundSettlementList list() {
         subjects.requireEmployee();
         List<Facts.RefundSettlement> items = new ArrayList<>();
-        for (TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myRefundSettlements()) {
-            ExpenseApplication application = task.target();
+        for (TaskCenter.EntityTask<AdvanceApplication> task : taskCenter.myRefundSettlements()) {
+            AdvanceApplication application = task.target();
             FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(), SOURCE);
             if (refund == null || !Boolean.TRUE.equals(refund.isPending())) {
                 continue;
@@ -94,7 +94,7 @@ public class AdvanceSettlementController {
     @Transactional(readOnly = true)
     public Facts.RefundSettlementDetail detail(@PathVariable long applicationId) {
         subjects.requireEmployee();
-        ExpenseApplication application = subjects.ownApplication(applicationId);
+        AdvanceApplication application = subjects.ownApplication(applicationId);
         return new Facts.RefundSettlementDetail(java.time.Instant.now().toString(),
                 facts.of(application, refundOf(application), null));
     }
@@ -107,7 +107,7 @@ public class AdvanceSettlementController {
     @Transactional
     public Facts.RefundSettlementDetail initiateRefund(@PathVariable long applicationId, HttpServletRequest request) {
         Employee employee = subjects.requireEmployee();
-        ExpenseApplication application = subjects.ownApplication(applicationId);
+        AdvanceApplication application = subjects.ownApplication(applicationId);
         ExpenseCurrentAccount account = accountDAO.findByApplication(applicationId, SOURCE);
         // 摘要必须在事实成立前给出，不可退的情形先拒绝，避免 428 里出现 0.00 的应退金额
         requireRefundable(application, account);
@@ -122,7 +122,7 @@ public class AdvanceSettlementController {
                 facts.of(application, refund, null));
     }
 
-    private void requireRefundable(ExpenseApplication application, ExpenseCurrentAccount account) {
+    private void requireRefundable(AdvanceApplication application, ExpenseCurrentAccount account) {
         if (account == null || account.getBalance() == null || account.getBalance().getAmount().signum() <= 0) {
             throw ApiRejection.badRequest("REFUND_NOT_AVAILABLE", "当前没有可退余额，不能发起退款结清");
         }
@@ -146,7 +146,7 @@ public class AdvanceSettlementController {
     @Transactional
     public Facts.RefundSettlementDetail declare(@PathVariable long applicationId, HttpServletRequest request) {
         Employee employee = subjects.requireEmployee();
-        ExpenseApplication application = subjects.ownApplication(applicationId);
+        AdvanceApplication application = subjects.ownApplication(applicationId);
         FundArrangement refund = refundOf(application);
         if (refund == null) {
             throw ApiRejection.badRequest("REFUND_ARRANGEMENT_NOT_FOUND", "尚未发起退款结清，不能声明已办理");
@@ -167,7 +167,7 @@ public class AdvanceSettlementController {
                 facts.of(application, refreshed, null));
     }
 
-    private FundArrangement refundOf(ExpenseApplication application) {
+    private FundArrangement refundOf(AdvanceApplication application) {
         FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(), SOURCE);
         if (refund == null) {
             throw ApiRejection.notFound("REFUND_ARRANGEMENT_NOT_FOUND", "备用金退款安排不存在");

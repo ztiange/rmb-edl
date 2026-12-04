@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.math.BigDecimal;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,13 +27,32 @@ import org.springframework.context.support.PropertySourcesPlaceholderConfigurer;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.orm.jpa.SharedEntityManagerCreator;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import edu.fudan.langlab.domain.caseplan.CaseTaskExtension;
+import edu.fudan.langlab.domain.caseplan.CaseTaskRuntime;
 import edu.fudan.langlab.domain.updater.IUpgrader;
 import edu.fudan.langlab.domain.updater.UpdateServie;
 import edu.fudan.langlab.domain.updater.UpgradeApplicationListener;
+import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef;
+import jakarta.persistence.EntityManagerFactory;
 import rmb.app.auth.SessionSystemUserService;
+import rmb.domain.Money;
 import rmb.domain.accessctl.ActionDAO;
 import rmb.domain.accessctl.RoleDAO;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationDAO;
+import rmb.domain.fundexecution.FundArrangement;
+import rmb.domain.fundexecution.FundArrangementCase;
+import rmb.domain.fundexecution.FundArrangementDAO;
+import rmb.domain.fundexecution.FundDirection;
+import rmb.domain.fundexecution.FundPurpose;
+import rmb.domain.fundexecution.FundSourceRef;
+import rmb.domain.organization.Employee;
+import rmb.domain.organization.EmployeeDAO;
+import rmb.domain.organization.integration.ApplicantRefFromEmployee;
 
 class UpgradeChainIntegrationTest {
 
@@ -45,10 +66,12 @@ class UpgradeChainIntegrationTest {
             "rmb.domain.accessctl.SeedFundConfirmationCatalog",
             "rmb.domain.accessctl.SeedReimbursementApprovalCatalog",
             "rmb.domain.accessctl.SeedAdvanceSettlementCatalog",
-            "rmb.domain.accessctl.SeedAdvanceFilingCatalog");
+            "rmb.domain.accessctl.SeedAdvanceFilingCatalog",
+            "rmb.domain.fundexecution.MergeFundArrangementCases",
+            "rmb.domain.fundexecution.MoveAdvanceRefundTasks");
 
-    private static final String TARGET_VERSION = "V_0_10";
-    private static final int TARGET_STEPS = 21;
+    private static final String TARGET_VERSION = "V_0_12";
+    private static final int TARGET_STEPS = 23;
 
     @Test
     void freshDatabaseReachesTargetAndRepeatedRefreshDoesNotReplay() {
@@ -81,6 +104,120 @@ class UpgradeChainIntegrationTest {
             assertEquals(TARGET_STEPS, historyIds(jdbc(url)).size());
             assertTrue(historyIds(jdbc(url)).containsAll(previousHistory));
             assertCatalog(context);
+        }
+    }
+
+    @Test
+    void movesExistingFundTasksToMergedCaseWithoutReissuingThem() {
+        String url = databaseUrl();
+        preparePrefix(url, 10);
+        String hostType = FundArrangement.class.getName();
+        String mergedCase = FundArrangementCase.class.getName();
+        String pendingCase = "rmb.domain.fundexecution.FundPendingCase";
+        String matchingCase = "rmb.domain.fundexecution.FundMatchingCase";
+        String pendingTask = "ArrangementPendingTask";
+        String matchingTask = "ArrangementMatchingTask";
+        long paymentId = 101L;
+        long refundId = 102L;
+        var owner = WorkflowParticipantRef.of(1L, Employee.class.getName());
+        List<Long> taskIds;
+        try (var context = openContext(url, false, true)) {
+            var runtime = context.getBean(CaseTaskRuntime.class);
+            var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            taskIds = transaction.execute(status -> List.of(
+                    runtime.ensureTask(pendingCase, hostType, paymentId, pendingTask,
+                            "资金安排待办理", "出纳待办理", "", null, owner, false, pendingCase).getId(),
+                    runtime.ensureTask(matchingCase, hostType, refundId, matchingTask,
+                            "资金安排待匹配", "待匹配银行流水", "", null, owner, false, matchingCase).getId()));
+        }
+
+        try (var context = openContext(url, false, false)) {
+            assertEquals(TARGET_VERSION, version(jdbc(url)));
+            var runtime = context.getBean(CaseTaskRuntime.class);
+            var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            transaction.executeWithoutResult(status -> {
+                assertTrue(runtime.activeTasks(pendingCase, hostType, paymentId).isEmpty());
+                assertTrue(runtime.activeTasks(matchingCase, hostType, refundId).isEmpty());
+                assertEquals(taskIds.get(0), runtime.ensureTask(mergedCase, hostType, paymentId, pendingTask,
+                        "资金安排待办理", "出纳待办理", "", null, owner, false, mergedCase).getId());
+                var tasks = runtime.activeTasks(mergedCase, hostType, refundId);
+                assertEquals(1, tasks.size());
+                assertEquals(taskIds.get(1), tasks.getFirst().getId());
+                var extension = (CaseTaskExtension) tasks.getFirst().getExtension();
+                assertEquals(mergedCase, extension.getCaseName());
+                assertEquals(mergedCase, extension.getHandlerType());
+                assertEquals(mergedCase + "|" + hostType + "|" + refundId + "|" + matchingTask + "|1",
+                        extension.getExecutionKey());
+                runtime.closeTask(mergedCase, hostType, refundId, matchingTask);
+                assertTrue(runtime.activeTasks(mergedCase, hostType, refundId).isEmpty());
+            });
+        }
+    }
+
+    @Test
+    void movesInProgressRefundTaskFromApplicationToArrangement() {
+        String url = databaseUrl();
+        preparePrefix(url, 11);
+        String oldCase = "rmb.domain.authorder.AdvanceApplicationCase";
+        String newCase = FundArrangementCase.class.getName();
+        String applicationType = AdvanceApplication.class.getName();
+        String arrangementType = FundArrangement.class.getName();
+        String declaration = "AdvanceRefundTask";
+        record RefundFixture(Long applicationId, Long arrangementId, Long taskId, String slotKey) {}
+        RefundFixture fixture;
+        try (var context = openContext(url, false, true)) {
+            var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            fixture = transaction.execute(status -> {
+                var employee = context.getBean(EmployeeDAO.class).create("U-RF-01", "借款员工");
+                var application = context.getBean(AdvanceApplicationDAO.class)
+                        .create(ApplicantRefFromEmployee.toRef(employee));
+                Money balance = new Money();
+                balance.setAmount(new BigDecimal("350"));
+                balance.setCurrency("CNY");
+                var arrangement = context.getBean(FundArrangementDAO.class).create(
+                        FundSourceRef.of(application.getId(), applicationType), FundDirection.refund,
+                        "6222-U-RF-01", balance, new Date(), FundPurpose.refund);
+                var task = context.getBean(CaseTaskRuntime.class)
+                        .activeTasks(newCase, arrangementType, arrangement.getId()).getFirst();
+                var extension = (CaseTaskExtension) task.getExtension();
+                return new RefundFixture(application.getId(), arrangement.getId(), task.getId(), extension.getSlotKey());
+            });
+            // 模拟 V_0_11 的任务记录，资金安排仍引用原申请。
+            var entityManager = SharedEntityManagerCreator.createSharedEntityManager(
+                    context.getBean(EntityManagerFactory.class));
+            String oldKey = oldCase + "|" + applicationType + "|" + fixture.applicationId() + "|" + declaration;
+            transaction.executeWithoutResult(status -> {
+                assertEquals(1, entityManager.createQuery("""
+                        update CaseTaskSlot set caseName = :route, hostType = :host, hostId = :id, slotKey = :key
+                         where slotKey = :currentKey
+                        """).setParameter("route", oldCase).setParameter("host", applicationType)
+                        .setParameter("id", fixture.applicationId()).setParameter("key", oldKey)
+                        .setParameter("currentKey", fixture.slotKey()).executeUpdate());
+                assertEquals(1, entityManager.createQuery("""
+                        update CaseTaskExtension set caseName = :route, hostType = :host, hostId = :id,
+                               slotKey = :key, targetType = :host, targetId = :id, handlerType = :route,
+                               executionKey = :executionKey where slotKey = :currentKey
+                        """).setParameter("route", oldCase).setParameter("host", applicationType)
+                        .setParameter("id", fixture.applicationId()).setParameter("key", oldKey)
+                        .setParameter("executionKey", oldKey + "|1")
+                        .setParameter("currentKey", fixture.slotKey()).executeUpdate());
+            });
+        }
+
+        try (var context = openContext(url, false, false)) {
+            var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            var runtime = context.getBean(CaseTaskRuntime.class);
+            transaction.executeWithoutResult(status -> {
+                assertTrue(runtime.activeTasks(oldCase, applicationType, fixture.applicationId()).stream()
+                        .noneMatch(task -> declaration.equals(task.getTaskType())));
+                var tasks = runtime.activeTasks(newCase, arrangementType, fixture.arrangementId());
+                assertEquals(1, tasks.size());
+                assertEquals(fixture.taskId(), tasks.getFirst().getId());
+                var extension = (CaseTaskExtension) tasks.getFirst().getExtension();
+                assertEquals(fixture.arrangementId(), extension.getTargetId());
+                assertEquals(arrangementType, extension.getTargetType());
+                assertEquals(fixture.slotKey() + "|1", extension.getExecutionKey());
+            });
         }
     }
 
@@ -134,15 +271,15 @@ class UpgradeChainIntegrationTest {
     void unknownVersionRefusesStartupWithoutRunningUpgrades() {
         String url = databaseUrl();
         preparePrefix(url, 3);
-        jdbc(url).update("update upsystemupdatestatus set curVersion = ?", "V_0_11");
+        jdbc(url).update("update upsystemupdatestatus set curVersion = ?", "V_0_13");
         List<String> previousHistory = historyIds(jdbc(url));
 
         try (var context = configuredContext(url, false, false)) {
             RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
-            assertTrue(hasMessage(failure, "Unsupported database upgrade version V_0_11"));
+            assertTrue(hasMessage(failure, "Unsupported database upgrade version V_0_13"));
         }
 
-        assertEquals("V_0_11", version(jdbc(url)));
+        assertEquals("V_0_13", version(jdbc(url)));
         assertEquals(previousHistory, historyIds(jdbc(url)));
         try (var inspection = openContext(url, false, true)) {
             assertNull(inspection.getBean(ActionDAO.class).findAction("duty", "configureDuty"));
@@ -166,10 +303,13 @@ class UpgradeChainIntegrationTest {
 
     private void preparePrefix(String url, int completed) {
         try (var context = openContext(url, true, true)) {
-            context.getBean(UpdateServie.class).getSystemUpdateStatus();
-            for (int i = 0; i < completed; i++) {
-                context.getBean(UPGRADERS.get(i), IUpgrader.class).doUpgrade();
-            }
+            var transaction = new TransactionTemplate(context.getBean(PlatformTransactionManager.class));
+            transaction.executeWithoutResult(status -> {
+                context.getBean(UpdateServie.class).getSystemUpdateStatus();
+                for (int i = 0; i < completed; i++) {
+                    context.getBean(UPGRADERS.get(i), IUpgrader.class).doUpgrade();
+                }
+            });
         }
         assertEquals("V_0_" + completed, version(jdbc(url)));
     }

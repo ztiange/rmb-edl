@@ -32,7 +32,7 @@ import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.integration.ExpenseApplicationService;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
@@ -243,7 +243,7 @@ class AgentApiTest {
         Money money = new Money();
         money.setAmount(new BigDecimal(amount));
         money.setCurrency("CNY");
-        ExpenseApplication application = applicationService.createAdvanceApplication(
+        AdvanceApplication application = applicationService.createAdvanceApplication(
                 employee, employee, purpose, COST_CENTER, money);
         return application.getId();
     }

@@ -7,7 +7,8 @@ package rmb.domain.reimbursement {
     import rmb.domain.organization.EmployeeDAO
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
-    import rmb.domain.authorder.ExpenseApplicationDAO
+    import rmb.domain.authorder.DirectApplication
+    import rmb.domain.authorder.DirectApplicationDAO
     import rmb.domain.evidence.CompanyRegistrationDAO
     import rmb.domain.evidence.Invoice
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
@@ -37,7 +38,7 @@ package rmb.domain.reimbursement {
         inject evidenceService : ReimbursementEvidenceService
         inject lineDAO : ReimbursementLineDAO
         inject accountDAO : ExpenseCurrentAccountDAO
-        inject applicationDAO : ExpenseApplicationDAO
+        inject applicationDAO : DirectApplicationDAO
         inject dutyDAO : DutyAssignmentDAO
         inject approvalService : ReimbursementApprovalService
 
@@ -64,9 +65,9 @@ package rmb.domain.reimbursement {
             assertTrue(rebOrder.isSubmitted)
             assertNotNull(rebOrder.sourceApplication)
             val application := applicationDAO.findById(rebOrder.sourceApplication.getId())
-            assertTrue(application.effectiveProposal.directForm.isEffective)
+            assertTrue(application.isEffective)
             assertEquals('直报住宿', application.effectiveProposal.purpose)
-            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), typeof(DirectApplication).getName())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
 
             // 4. 材料冻结、征召占用保留

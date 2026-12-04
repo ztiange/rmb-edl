@@ -9,9 +9,8 @@ import org.springframework.stereotype.Component;
 
 import rmb.app.common.ApiRejection;
 import rmb.domain.Money;
-import rmb.domain.authorder.ExpenseApplication;
-import rmb.domain.authorder.ExpenseApplicationCategory;
-import rmb.domain.authorder.ExpenseApplicationDAO;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationDAO;
 import rmb.domain.authorder.integration.ExpenseApplicationService;
 import rmb.domain.organization.Employee;
 
@@ -31,13 +30,13 @@ public class AdvanceApplicationCommands {
     private static final String EMPLOYEE_SOURCE = "rmb.domain.organization.Employee";
 
     @Autowired
-    private ExpenseApplicationDAO applicationDAO;
+    private AdvanceApplicationDAO applicationDAO;
 
     @Autowired
     private ExpenseApplicationService applicationService;
 
     // 新建草稿：步骤 1–2，事由、费用归属与金额必填，收款账户由员工档案快照取得（V7）
-    public ExpenseApplication create(Employee employee, String purpose, String costCenter, BigDecimal amount) {
+    public AdvanceApplication create(Employee employee, String purpose, String costCenter, BigDecimal amount) {
         String materialPurpose = trim(purpose);
         String materialCostCenter = trim(costCenter);
         requireMaterial(materialPurpose, materialCostCenter, amount);
@@ -45,49 +44,46 @@ public class AdvanceApplicationCommands {
                 money(amount));
     }
 
-    // 修改草稿：整单替换当前方案内容，方案身份保持不变（V1）
-    public ExpenseApplication update(Employee employee, long id, String purpose, String costCenter,
+    // 修改草稿：更新当前提交轮次内容，申请与轮次身份均保持不变（V1）
+    public AdvanceApplication update(Employee employee, long id, String purpose, String costCenter,
             BigDecimal amount) {
-        ExpenseApplication application = requireOwn(id, employee);
+        AdvanceApplication application = requireOwn(id, employee);
         String materialPurpose = trim(purpose);
         String materialCostCenter = trim(costCenter);
         requireMaterial(materialPurpose, materialCostCenter, amount);
-        application.getCurrentProposal().getAdvanceForm().editDraft(employee, materialPurpose, materialCostCenter,
-                money(amount));
+        application.editDraft(employee, materialPurpose, materialCostCenter, money(amount));
         return application;
     }
 
     // 提交受理：额度与预算门禁通过后冻结方案，并同步建立审批流程与待办（步骤 3–4、V5、V7）
-    public ExpenseApplication submit(Employee employee, long id) {
-        ExpenseApplication application = requireOwn(id, employee);
+    public AdvanceApplication submit(Employee employee, long id) {
+        AdvanceApplication application = requireOwn(id, employee);
         application.submit(employee, new Date());
         return application;
     }
 
-    // 驳回后修订：复制业务内容建立新方案与新技术形式，旧方案与旧流程保留（V3）
-    public ExpenseApplication revise(Employee employee, long id, String purpose, String costCenter,
+    // 驳回后修订：同一申请建立下一提交轮次，旧轮次与旧流程保留（V3）
+    public AdvanceApplication revise(Employee employee, long id, String purpose, String costCenter,
             BigDecimal amount) {
-        ExpenseApplication application = requireOwn(id, employee);
+        AdvanceApplication application = requireOwn(id, employee);
         String materialPurpose = trim(purpose);
         String materialCostCenter = trim(costCenter);
         requireMaterial(materialPurpose, materialCostCenter, amount);
-        application.getCurrentProposal().getAdvanceForm().revise(employee, materialPurpose, materialCostCenter,
-                money(amount));
+        application.revise(employee, materialPurpose, materialCostCenter, money(amount));
         return application;
     }
 
     // 作废草稿：留痕放弃申请，留痕不可再提交，另起新申请（V2）
-    public ExpenseApplication abandon(Employee employee, long id, String reason) {
-        ExpenseApplication application = requireOwn(id, employee);
+    public AdvanceApplication abandon(Employee employee, long id, String reason) {
+        AdvanceApplication application = requireOwn(id, employee);
         application.abandon(employee, new Date(), trim(reason));
         return application;
     }
 
-    // 非本人或非备用金类别的申请按不存在处理：不暴露他人在办单据的存在性（REV-EXP-13）
-    public ExpenseApplication requireOwn(long id, Employee employee) {
-        ExpenseApplication application = applicationDAO.findById(id);
-        if (application == null || application.getCategory() != ExpenseApplicationCategory.advance
-                || application.getApplicant() == null
+    // 非本人备用金申请按不存在处理：不暴露他人在办单据的存在性（REV-EXP-13）
+    public AdvanceApplication requireOwn(long id, Employee employee) {
+        AdvanceApplication application = applicationDAO.findById(id);
+        if (application == null || application.getApplicant() == null
                 || !Objects.equals(application.getApplicant().getId(), employee.getId())
                 || !EMPLOYEE_SOURCE.equals(application.getApplicant().getSource())) {
             throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "费用申请不存在");

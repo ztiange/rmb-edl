@@ -48,7 +48,7 @@ Java 自动构建开启时会重新编译；仍有旧 Java 诊断时，执行 **
 - 使用 Eclipse 的 65 个依赖 jar 编译命令行生成的主源码与测试源码，`javac` exit 0。
 - Eclipse 加载配置并 Clean 重建后，清除旧 Xtext builder 留下的 466 条错误标记；再次 Clean 重建没有恢复错误。
 - Problems 面板显示 **0 errors、132 warnings**；没有修改警告级别或 Problems 过滤器。
-- 重新打开 `authorder.edl`，高亮正常，无重复类型红叉；主源码与测试源码均已输出 `.class`，两个输出目录都没有 trace 文件。
+- 重新打开 `expense-application.edl`，高亮正常，无重复类型红叉；主源码与测试源码均已输出 `.class`，两个输出目录都没有 trace 文件。
 
 <details>
 <summary>历史配置与排查记录（不作为当前配置步骤）</summary>

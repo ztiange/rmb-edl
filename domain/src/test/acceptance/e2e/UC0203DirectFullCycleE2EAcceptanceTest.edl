@@ -21,6 +21,7 @@ package rmb.domain.authorder {
     import rmb.domain.organization.integration.WorkflowParticipantFromEmployee
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.authorder.DirectApplication
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceDAO
     import rmb.domain.evidence.InvoiceAdmissionService
@@ -137,7 +138,7 @@ package rmb.domain.authorder {
             reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertNotNull(rebOrder.sourceApplication)
-            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), typeof(DirectApplication).getName())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertEquals(TSKTaskStatus.finished, draftTask.status)
             assertTrue(myTasks(employee).isEmpty)

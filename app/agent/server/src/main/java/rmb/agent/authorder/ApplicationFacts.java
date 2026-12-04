@@ -7,9 +7,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import rmb.app.support.AdvanceApplicationStatus;
-import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
@@ -31,27 +30,26 @@ public class ApplicationFacts {
     @Autowired
     private ExpenseCurrentAccountDAO accountDAO;
 
-    public Facts.Application of(ExpenseApplication application) {
+    public Facts.Application of(AdvanceApplication application) {
         ApplicationProposal proposal = application.getCurrentProposal();
-        AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
-        ExpenseApplicationApproval approval = form == null ? null : approvalService.approvalOf(form);
-        BigDecimal amount = form == null || form.getAmount() == null ? null : form.getAmount().getAmount();
+        ExpenseApplicationApproval approval = proposal == null ? null : approvalService.approvalOf(proposal);
+        BigDecimal amount = proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getAmount();
         ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(),
-                ExpenseApplication.class.getName());
+                AdvanceApplication.class.getName());
         return new Facts.Application(
                 application.getId(),
                 proposal == null ? null : proposal.getPurpose(),
                 proposal == null ? null : proposal.getCostCenter(),
                 proposal == null ? null : proposal.getCostCenterName(),
                 amount == null ? null : amount.toPlainString(),
-                form == null || form.getAmount() == null ? null : form.getAmount().getCurrency(),
+                proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getCurrency(),
                 account == null || account.getBalance() == null ? null
                         : account.getBalance().getAmount().toPlainString(),
-                AdvanceApplicationStatus.of(application, form),
-                form == null || form.getReceivingAccount() == null ? null
-                        : form.getReceivingAccount().getAccountNo(),
-                form == null || form.getReceivingAccount() == null ? null
-                        : form.getReceivingAccount().getAccountName(),
+                AdvanceApplicationStatus.of(application),
+                proposal == null || proposal.getReceivingAccount() == null ? null
+                        : proposal.getReceivingAccount().getAccountNo(),
+                proposal == null || proposal.getReceivingAccount() == null ? null
+                        : proposal.getReceivingAccount().getAccountName(),
                 iso(proposal == null ? null : proposal.getDraftedAt()),
                 iso(proposal == null ? null : proposal.getSubmittedAt()),
                 iso(application.getEffectiveAt()),

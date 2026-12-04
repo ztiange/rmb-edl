@@ -24,11 +24,9 @@ import rmb.app.common.ApiRejection;
 import rmb.app.core.authorder.AdvanceSettlementCommands;
 import rmb.app.core.workflow.TaskCenter;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.authorder.AdvanceApplicationForm;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationCriteria;
 import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
-import rmb.domain.authorder.ExpenseApplicationCategory;
-import rmb.domain.authorder.ExpenseApplicationCriteria;
 import rmb.domain.authorder.integration.AdvanceSettlementService;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
@@ -108,19 +106,17 @@ public class AdvanceSettlementController {
     public Map<String, Object> list() {
         Employee employee = currentEmployee();
         boolean all = canSettleAny();
-        ExpenseApplicationCriteria criteria = objectFactory.createQueryCriteria(ExpenseApplicationCriteria.class);
-        criteria.setCategory(ExpenseApplicationCategory.advance);
+        AdvanceApplicationCriteria criteria = objectFactory.createQueryCriteria(AdvanceApplicationCriteria.class);
         if (!all) {
             criteria.setApplicantId(employee.getId());
         }
         criteria.addDESC("id");
         List<AdvanceSettlementDto> items = new ArrayList<>();
-        for (ExpenseApplication application : criteria.list()) {
-            AdvanceApplicationForm form = formOf(application);
-            if (form == null || !isSettleable(form)) {
+        for (AdvanceApplication application : criteria.list()) {
+            if (!isSettleable(application)) {
                 continue;
             }
-            items.add(toDto(application, form, employee));
+            items.add(toDto(application, employee));
         }
         return Map.of("items", items, "total", items.size());
     }
@@ -142,10 +138,9 @@ public class AdvanceSettlementController {
     public Map<String, Object> refundTasks() {
         currentEmployee();
         List<AdvanceRefundTaskDto> items = new ArrayList<>();
-        for (TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myRefundSettlements()) {
-            ExpenseApplication application = task.target();
-            AdvanceApplicationForm form = formOf(application);
-            if (form == null || !isSettleable(form)) {
+        for (TaskCenter.EntityTask<AdvanceApplication> task : taskCenter.myRefundSettlements()) {
+            AdvanceApplication application = task.target();
+            if (!isSettleable(application)) {
                 continue;
             }
             FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(), sourceOf(application));
@@ -177,9 +172,9 @@ public class AdvanceSettlementController {
     @Transactional
     public AdvanceSettlementDto initiateRefund(@PathVariable long applicationId) {
         Employee employee = currentEmployee();
-        ExpenseApplication application = requireApplication(applicationId, employee);
+        AdvanceApplication application = requireApplication(applicationId, employee);
         settlementCommands.initiateRefund(application);
-        return toDto(application, formOf(application), employee);
+        return toDto(application, employee);
     }
 
     // 步骤 5：退款办理由借款员工本人声明「已办理」；财务可代发起但不代声明。
@@ -189,7 +184,7 @@ public class AdvanceSettlementController {
     @Transactional
     public AdvanceSettlementDto declare(@PathVariable long applicationId) {
         Employee employee = currentEmployee();
-        ExpenseApplication application = requireApplication(applicationId, employee);
+        AdvanceApplication application = requireApplication(applicationId, employee);
         if (!isOwner(application, employee)) {
             throw ApiRejection.forbidden("REFUND_DECLARATION_BY_OWNER_ONLY", "退款办理声明须由借款员工本人办理");
         }
@@ -201,7 +196,7 @@ public class AdvanceSettlementController {
             throw ApiRejection.badRequest("REFUND_ARRANGEMENT_DECLARED", "退款安排已声明或已匹配，不能重复声明");
         }
         settlementService.declareRefund(application, employee.getName(), new Date());
-        return toDto(application, formOf(application), employee);
+        return toDto(application, employee);
     }
 
     private Employee currentEmployee() {
@@ -214,10 +209,9 @@ public class AdvanceSettlementController {
     }
 
     // 非本人且无代发起权限按不存在处理：不暴露他人借款的存在性
-    private ExpenseApplication requireApplication(long applicationId, Employee employee) {
-        ExpenseApplication application = objectFactory.get(ExpenseApplication.class, applicationId);
-        if (application == null || application.getCategory() != ExpenseApplicationCategory.advance
-                || (formOf(application) == null)) {
+    private AdvanceApplication requireApplication(long applicationId, Employee employee) {
+        AdvanceApplication application = objectFactory.get(AdvanceApplication.class, applicationId);
+        if (application == null) {
             throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "备用金申请不存在");
         }
         if (!isOwner(application, employee) && !canSettleAny()) {
@@ -226,14 +220,14 @@ public class AdvanceSettlementController {
         return application;
     }
 
-    private boolean isOwner(ExpenseApplication application, Employee employee) {
+    private boolean isOwner(AdvanceApplication application, Employee employee) {
         return application.getApplicant() != null
                 && Objects.equals(application.getApplicant().getId(), employee.getId())
                 && "rmb.domain.organization.Employee".equals(application.getApplicant().getSource());
     }
 
     // 申请人 ref 存的是员工档案主键而非工号；页面展示与核对须用工号
-    private String applicantEmployeeIdOf(ExpenseApplication application) {
+    private String applicantEmployeeIdOf(AdvanceApplication application) {
         if (application.getApplicant() == null || !"rmb.domain.organization.Employee"
                 .equals(application.getApplicant().getSource())) {
             return null;
@@ -242,17 +236,15 @@ public class AdvanceSettlementController {
         return applicant == null ? null : applicant.getEmployeeId();
     }
 
-    private AdvanceApplicationForm formOf(ExpenseApplication application) {
-        return application.getEffectiveProposal() == null ? null
-                : application.getEffectiveProposal().getAdvanceForm();
+    private boolean isSettleable(AdvanceApplication advance) {
+        return Boolean.TRUE.equals(advance.isDisbursed())
+                || Boolean.TRUE.equals(advance.isRefundRequested())
+                || Boolean.TRUE.equals(advance.isRefundDeclared())
+                || Boolean.TRUE.equals(advance.isEconomicallySettled());
     }
 
-    private boolean isSettleable(AdvanceApplicationForm form) {
-        return Boolean.TRUE.equals(form.isDisbursed()) || Boolean.TRUE.equals(form.isEconomicallySettled());
-    }
-
-    private String sourceOf(ExpenseApplication application) {
-        return ExpenseApplication.class.getName();
+    private String sourceOf(AdvanceApplication application) {
+        return AdvanceApplication.class.getName();
     }
 
     private String firstCompanyAccount() {
@@ -272,34 +264,35 @@ public class AdvanceSettlementController {
         return value == null || value.trim().isEmpty() ? null : value.trim();
     }
 
-    private AdvanceSettlementDto toDto(ExpenseApplication application, AdvanceApplicationForm form,
-            Employee employee) {
-        boolean owner = isOwner(application, employee);
-        boolean settled = Boolean.TRUE.equals(form.isEconomicallySettled());
-        ApplicationProposal proposal = application.getEffectiveProposal();
-        ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(), sourceOf(application));
+    private AdvanceSettlementDto toDto(AdvanceApplication advance, Employee employee) {
+        boolean owner = isOwner(advance, employee);
+        boolean settled = Boolean.TRUE.equals(advance.isEconomicallySettled());
+        ApplicationProposal proposal = advance.getEffectiveProposal();
+        ExpenseCurrentAccount account = accountDAO.findByApplication(advance.getId(), sourceOf(advance));
         BigDecimal balance = account == null || account.getBalance() == null ? null
                 : account.getBalance().getAmount();
         String direction = directionOf(balance);
-        FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(), sourceOf(application));
-        FundArrangement supplement = arrangementDAO.findSupplementBySource(application.getId(),
-                sourceOf(application));
+        FundArrangement refund = arrangementDAO.findRefundBySource(advance.getId(), sourceOf(advance));
+        FundArrangement supplement = arrangementDAO.findSupplementBySource(advance.getId(),
+                sourceOf(advance));
         return new AdvanceSettlementDto(
-                application.getId(),
-                applicantEmployeeIdOf(application),
-                application.getApplicant() == null ? null : application.getApplicant().getName(),
+                advance.getId(),
+                applicantEmployeeIdOf(advance),
+                advance.getApplicant() == null ? null : advance.getApplicant().getName(),
                 proposal == null ? null : proposal.getPurpose(),
                 proposal == null ? null : proposal.getCostCenter(),
                 proposal == null ? null : proposal.getCostCenterName(),
-                form.getAmount() == null ? null : form.getAmount().getAmount(),
-                form.getAmount() == null ? null : form.getAmount().getCurrency(),
+                proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getAmount(),
+                proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getCurrency(),
                 balance,
                 direction,
                 directionLabelOf(direction),
                 settled ? "settled" : "disbursed",
                 settled ? "经济结清" : "已放款",
-                form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountNo(),
-                form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountName(),
+                proposal == null || proposal.getReceivingAccount() == null ? null
+                        : proposal.getReceivingAccount().getAccountNo(),
+                proposal == null || proposal.getReceivingAccount() == null ? null
+                        : proposal.getReceivingAccount().getAccountName(),
                 refund == null ? null : refund.getId(),
                 refund == null || refund.getAmount() == null ? null : refund.getAmount().getAmount(),
                 refund == null ? null : statusOf(refund),

@@ -31,10 +31,10 @@ import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationDAO;
 import rmb.domain.authorder.DisbursementTransactionDAO;
-import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
-import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.external.BudgetFixtureDAO;
@@ -74,7 +74,7 @@ class FundConfirmationControllerTest {
     private static final String APPROVAL_BASE = "/api/authorder/advance-approvals";
     private static final String ARRANGEMENT_BASE = "/api/fundexecution/arrangements";
     private static final String MATCH_BASE = "/api/fundexecution/matches";
-    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.ExpenseApplication";
+    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.AdvanceApplication";
     private static final String COMPANY_ACCOUNT = "COMPANY-CONFIRM";
     private static final String COST_CENTER = "CC-CONFIRM";
 
@@ -96,7 +96,7 @@ class FundConfirmationControllerTest {
     private DutyAssignmentDAO dutyDAO;
 
     @Autowired
-    private ExpenseApplicationDAO applicationDAO;
+    private AdvanceApplicationDAO applicationDAO;
 
     @Autowired
     private ExpenseApplicationApprovalService approvalService;
@@ -175,8 +175,8 @@ class FundConfirmationControllerTest {
                 .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].amount").value(1000))
                 .andExpect(jsonPath("$.items[0].fundDirection").value("payment"));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
-        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
+        AdvanceApplication application = applicationDAO.findById(applicationId);
+        assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
         assertNotNull(disbursementDAO.findByApplication(applicationId));
         ExpenseCurrentAccount account = accountDAO.findByApplication(applicationId, APPLICATION_SOURCE);
         assertNotNull(account);
@@ -213,7 +213,7 @@ class FundConfirmationControllerTest {
                 .andExpect(jsonPath("$.total").value(0));
 
         // 7. 流水核对不改变已登记的放款、往来余额与申请状态（REV-EXP-54）
-        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
+        assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
         assertAmount("1000", account.getBalance().getAmount());
 
         // 8. 付款匹配不作为收付登记依据：有解除权限即可整组解除，放款与余额不变（V7、§7.3）
@@ -352,8 +352,8 @@ class FundConfirmationControllerTest {
                         .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("pending"));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
-        long approvalId = approvalService.approvalOf(application.getCurrentProposal().getAdvanceForm()).getId();
+        AdvanceApplication application = applicationDAO.findById(applicationId);
+        long approvalId = approvalService.approvalOf(application.getCurrentProposal()).getId();
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(approver)
                         .header(CSRF_HEADER, CSRF_VALUE)

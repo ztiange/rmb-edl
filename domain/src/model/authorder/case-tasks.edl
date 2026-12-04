@@ -3,32 +3,23 @@ package rmb.domain.authorder {
     import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.organization.Employee
 
-    // 费用申请是稳定 Case 宿主，当前形式是可替换的状态所有者。
-    // 修订更换形式时仍沿用申请身份，旧形式的待办由同一 Case 实例结算。
-    case AdvanceApplicationCase for ExpenseApplication application
-        where application.category == ExpenseApplicationCategory.advance
-            && application.currentProposal !== null
-            && application.currentProposal.advanceForm !== null
-        lifecycle application.currentProposal.advanceForm.Lifecycle {
+    // 备用金申请自身同时是 Case 宿主和任务目标，不经过联合申请再分派。
+    case AdvanceApplicationCase for AdvanceApplication advance
+        lifecycle advance.Lifecycle {
 
         task AdvanceDraftTask "备用金申请待提交" {
-            target application
+            target advance
             owner ref-build WorkflowParticipantRef(
-                ref-resolve application.applicant as Employee)
+                ref-resolve advance.applicant as Employee)
             description {
-                if (application.currentProposal === null
-                        || application.currentProposal.purpose === null) {
-                    '备用金申请草稿待填写并提交'
-                } else {
-                    '备用金申请草稿待提交：' + application.currentProposal.purpose
-                }
+                '备用金申请草稿待填写并提交'
             }
         }
 
         task AdvanceRevisionTask "备用金申请被驳回待修改" {
-            target application
+            target advance
             owner ref-build WorkflowParticipantRef(
-                ref-resolve application.applicant as Employee)
+                ref-resolve advance.applicant as Employee)
             description {
                 '备用金申请被驳回，修改后重新提交'
             }
@@ -38,7 +29,7 @@ package rmb.domain.authorder {
         state draft => activate AdvanceDraftTask
         // 待审批：交由审批工作流处理，不产生 Case 人工任务。
         state pending => handled by workflow ExpenseApplicationApproval(
-            form = application.currentProposal.advanceForm
+            proposal = advance.currentProposal
         ) at pendingApproval
         // 已驳回：待员工修改后重新提交。
         state rejected => activate AdvanceRevisionTask
@@ -46,36 +37,13 @@ package rmb.domain.authorder {
         state awaitingFund => quiescent
         // 已放款：无人工待办，等待经济结清。
         state disbursed => quiescent
+        // 退款办理和匹配由资金安排 Case 分派。
+        state refundRequested => quiescent
+        // 退款已办理：等待流水登记后经济结清。
+        state refundDeclared => quiescent
         // 经济结清：终态。
         state economicallySettled => end
         // 已作废：终态。
         state abandoned => end
-    }
-
-    // 退款待办理由独立退款生命周期驱动；负责人始终按申请单上的借款人解析。
-    case AdvanceRefundCase for ExpenseApplication application
-        where application.category == ExpenseApplicationCategory.advance
-        lifecycle application.RefundLifecycle {
-
-        task AdvanceRefundTask "备用金退款待办理" {
-            target application
-            owner ref-build WorkflowParticipantRef(
-                ref-resolve application.applicant as Employee)
-            description {
-                if (application.currentProposal === null
-                        || application.currentProposal.purpose === null) {
-                    '备用金退款待办理：请在网银向公司转回欠款后声明已办理'
-                } else {
-                    '备用金退款待办理：' + application.currentProposal.purpose
-                }
-            }
-        }
-
-        // 未成立退款安排：无待办。
-        state notRequested => quiescent
-        // 退款待办理：为借款人激活退款任务。
-        state requested => activate AdvanceRefundTask
-        // 退款已办理：终态。
-        state declared => end
     }
 }

@@ -160,19 +160,19 @@ public class ApprovalController {
     }
 
     Facts.Approval factOf(ExpenseApplicationApproval approval) {
-        ExpenseApplication application = approval.getForm() == null ? null : approval.getForm().getApplication();
-        ApplicationProposal proposal = application == null ? null : application.getCurrentProposal();
+        ApplicationProposal proposal = approval.getProposal();
+        ExpenseApplication application = proposal == null ? null : proposal.getApplication();
         String purpose = approval.getPurpose() != null ? approval.getPurpose()
                 : proposal == null ? null : proposal.getPurpose();
         String costCenter = approval.getCostCenter() != null ? approval.getCostCenter()
                 : proposal == null ? null : proposal.getCostCenter();
         String costCenterName = proposal == null ? null : proposal.getCostCenterName();
         BigDecimal amount = approval.getAmount() != null ? approval.getAmount()
-                : approval.getForm() == null || approval.getForm().getAmount() == null ? null
-                        : approval.getForm().getAmount().getAmount();
+                : proposal == null || proposal.getAmount() == null ? null
+                        : proposal.getAmount().getAmount();
         String currency = approval.getCurrency() != null ? approval.getCurrency()
-                : approval.getForm() == null || approval.getForm().getAmount() == null ? null
-                        : approval.getForm().getAmount().getCurrency();
+                : proposal == null || proposal.getAmount() == null ? null
+                        : proposal.getAmount().getCurrency();
         Integer roundNo = approval.getRoundNo() != null ? approval.getRoundNo()
                 : proposal == null ? null : proposal.getSequenceNo();
         String submittedAt = approval.getSubmittedAt() != null ? approval.getSubmittedAt().toInstant().toString()

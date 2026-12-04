@@ -14,11 +14,8 @@ import rmb.app.auth.Permissions;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
-import rmb.domain.authorder.ExpenseApplicationCategory;
-import rmb.domain.authorder.ExpenseApplicationCriteria;
-import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
@@ -51,9 +48,6 @@ public class WorkController {
 
     @Autowired
     private AccountDAO accountDAO;
-
-    @Autowired
-    private ExpenseApplicationDAO applicationDAO;
 
     @Autowired
     private FundArrangementDAO arrangementDAO;
@@ -101,10 +95,34 @@ public class WorkController {
         items.addAll(applicationWork(accountId, employee));
         items.addAll(filingWork(accountId, employee));
         items.addAll(advanceFilingWork(accountId, employee));
+        items.addAll(advanceBalanceWork(accountId));
         items.addAll(approvalWork(accountId));
         items.addAll(arrangementWork(accountId));
         items.addAll(refundWork(accountId));
         return new Facts.Work(java.time.Instant.now().toString(), items);
+    }
+
+    // 备用金余额二选一：申请本身没有活动报销、没有退款安排时，承担员工侧任务驱动入口。
+    private List<Facts.WorkItem> advanceBalanceWork(String accountId) {
+        List<Facts.WorkItem> items = new ArrayList<>();
+        boolean canFile = allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE);
+        boolean canSettle = allowed(accountId, Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE);
+        if (!canFile && !canSettle) {
+            return items;
+        }
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<AdvanceApplication> task
+                : taskCenter.myAdvanceBalanceOptions()) {
+            AdvanceApplication application = task.target();
+            Facts.Application fact = applicationFacts.of(application);
+            Facts.Actions available = actions.forAdvanceBalance(application);
+            if (available.actions().isEmpty()) {
+                continue;
+            }
+            items.add(new Facts.WorkItem(task.task().getId(), taskCenter.taskTypeOf(task.task()),
+                    "advanceBalance", application.getId(), fact.purpose(), "pending",
+                    fact.amount(), fact.currency(), available));
+        }
+        return items;
     }
 
     // 员工侧：只有草稿与已驳回才「有事可办」，其余状态在 detail 里给出卡点原因
@@ -113,8 +131,8 @@ public class WorkController {
         if (!allowed(accountId, Permissions.AUTHORDER, Permissions.APPLY_ADVANCE)) {
             return items;
         }
-        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myAdvanceApplications()) {
-            ExpenseApplication application = task.target();
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<AdvanceApplication> task : taskCenter.myAdvanceApplications()) {
+            AdvanceApplication application = task.target();
             Facts.Application fact = applicationFacts.of(application);
             Facts.Actions available = actions.forApplication(application);
             if (available.actions().isEmpty()) {
@@ -240,10 +258,10 @@ public class WorkController {
         if (!allowed(accountId, Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE)) {
             return items;
         }
-        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myRefundSettlements()) {
-            ExpenseApplication application = task.target();
+        for (rmb.app.core.workflow.TaskCenter.EntityTask<AdvanceApplication> task : taskCenter.myRefundSettlements()) {
+            AdvanceApplication application = task.target();
             FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(),
-                    ExpenseApplication.class.getName());
+                    AdvanceApplication.class.getName());
             if (refund == null || !Boolean.TRUE.equals(refund.isPending())) {
                 continue;
             }

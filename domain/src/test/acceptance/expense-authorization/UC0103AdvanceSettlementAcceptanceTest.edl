@@ -15,6 +15,7 @@ package rmb.domain.authorder {
     import rmb.domain.organization.integration.WorkflowParticipantFromEmployee
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.authorder.AdvanceApplication
     import rmb.domain.authorder.integration.AdvanceSettlementService
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService
@@ -89,9 +90,9 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '出差调研', 'CC-UC0103', money(new BigDecimal('1000')))
             application.submit(applicant, new Date())
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
-            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             payment.declare('验收出纳', new Date())
             val account := applicationService.registerDisbursement(application, new Date())
             matchPayment(payment, 'B-UC0103-PAY')
@@ -113,8 +114,9 @@ package rmb.domain.authorder {
             val refundTask := takeTask(applicant, 'AdvanceRefundTask')
             assertEquals(TSKTaskStatus.processing, refundTask.status)
             assertEquals(applicant.getId(), ownerId(refundTask))
-            assertEquals(application.getId(), (refundTask.extension as CaseTaskExtension).targetId)
-            assertEquals('备用金退款待办理：出差调研', refundTask.description)
+            assertEquals(refundArrangement.getId(), (refundTask.extension as CaseTaskExtension).hostId)
+            assertEquals(refundArrangement.getId(), (refundTask.extension as CaseTaskExtension).targetId)
+            assertEquals('备用金退款待办理：请在网银向公司转回欠款后声明已办理', refundTask.description)
             assertTrue(myTasks(approver).isEmpty)
 
             // 4.b 借款人声明「已办理」→ 退款待办结束，安排转入待匹配，出纳得到匹配待办
@@ -139,7 +141,7 @@ package rmb.domain.authorder {
             assertEquals(refundTransaction.getId(), settledAccount.entries.get(1).transaction.getId())
             assertEquals(refundTransaction, settledAccount.entries.get(1).transaction)
             assertTrue(settledAccount.entries.get(1).transaction instanceof RefundTransaction)
-            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertTrue(application.isEconomicallySettled)
 
             // 6. 结清后再发起退款或重复登记 → 应被拒绝，余额与交易事实不变
             try {
@@ -174,9 +176,9 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '补付验收', 'CC-UC0103S', money(new BigDecimal('1000')))
             application.submit(applicant, new Date())
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
-            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             payment.declare('验收出纳', new Date())
             val account := applicationService.registerDisbursement(application, new Date())
             matchPayment(payment, 'B-UC0103S-PAY')
@@ -200,7 +202,7 @@ package rmb.domain.authorder {
             assertEquals(recognition, account.entries.get(1).transaction)
             assertTrue(account.entries.get(1).transaction instanceof RecognitionTransaction)
             val supplementArrangement := arrangementDAO.findSupplementBySource(
-                application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+                application.getId(), typeof(AdvanceApplication).getName())
             assertNotNull(supplementArrangement)
             assertEquals(0, supplementArrangement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-UC0103S', supplementArrangement.counterpartyAccount)
@@ -211,7 +213,7 @@ package rmb.domain.authorder {
             matchPayment(supplementArrangement, 'B-UC0103S-SUPPLEMENT')
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
-            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertTrue(application.isEconomicallySettled)
             assertEquals(3, settledAccount.entries.size)
             val supplements := supplementDAO.listForApplication(application.getId())
             assertEquals(1, supplements.size)
@@ -222,7 +224,7 @@ package rmb.domain.authorder {
             assertTrue(settledAccount.entries.get(2).transaction instanceof SupplementTransaction)
         }
 
-        // 部分报销后退还余款：退款安排金额取剩余欠款，退款确认后借款经济结清（UC-01-03 V1）。
+        // 放款后余额驱动一个二选一待办：可继续开下一张报销单，也可在空闲时发起退款结清（UC-01-03 V1、UC-02-02）。
         test-op refundsRemainingBalanceAfterPartialReimbursement() : void {
             // 1. 准备并放款 1000 元备用金 → 往来余额 1000
             val applicant := employeeDAO.^create('UC0103-PARTIAL', '部分报销人')
@@ -237,16 +239,22 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '部分报销后退余款', 'CC-UC0103P', money(new BigDecimal('1000')))
             application.submit(applicant, new Date())
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
-            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             payment.declare('验收出纳', new Date())
             val account := applicationService.registerDisbursement(application, new Date())
             matchPayment(payment, 'B-UC0103P-PAY')
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
 
-            // 2. 报销 600 元 → 认账后余额 400，本张报销结清、备用金仍未结清
+            // 2. 刚放款、尚无活动报销时，借款人收到一个“继续报销或发起结清”待办；开始报销后该待办结束
+            val firstBalanceTask := takeTask(applicant, 'AdvanceBalanceTask')
+            assertEquals(application.getId(), (firstBalanceTask.extension as CaseTaskExtension).targetId)
+            assertEquals(applicant.getId(), ownerId(firstBalanceTask))
+            assertEquals('备用金仍有余额：继续报销或发起结清', firstBalanceTask.description)
             val rebOrder := reimbursementService.createOrder(applicant, application)
+            assertEquals(TSKTaskStatus.finished, firstBalanceTask.status)
+            takeTask(applicant, 'FilingDraftTask')
             val entry := registerEntry(rebOrder, new BigDecimal('600'))
             val invoice := admitInvoice(applicant, '04430104', '0443', new BigDecimal('600'))
             addLineWithEvidences(applicant, rebOrder, entry, newArrayList(invoice))
@@ -254,21 +262,35 @@ package rmb.domain.authorder {
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('400')))
             assertTrue(rebOrder.isSettled)
-            assertFalse(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertFalse(application.isEconomicallySettled)
 
-            // 3. 从原申请发起剩余欠款退款并办理、匹配 → 登记后退款余额归零、借款经济结清
+            // 3. 本张报销结清但余额仍为正，二选一待办重新出现；继续报销则关闭待办并建立同源下一张单
+            val secondBalanceTask := takeTask(applicant, 'AdvanceBalanceTask')
+            val secondOrder := reimbursementService.createOrder(applicant, application)
+            assertEquals(application.getId(), secondOrder.sourceApplication.getId())
+            assertEquals(TSKTaskStatus.finished, secondBalanceTask.status)
+            val secondFilingTask := takeTask(applicant, 'FilingDraftTask')
+            assertEquals(secondOrder.getId(), (secondFilingTask.extension as CaseTaskExtension).targetId)
+
+            // 4. 作废下一张空白草稿后，二选一待办再次成立，此时选择退款结清
+            secondOrder.abandonBy(applicant, '改走余额结清')
+            assertEquals(TSKTaskStatus.finished, secondFilingTask.status)
+            val refundChoiceTask := takeTask(applicant, 'AdvanceBalanceTask')
             val refund := settlementInitiateService.initiateRefund(application)
             assertEquals(0, refund.amount.amount.compareTo(new BigDecimal('400')))
-            assertEquals(TSKTaskStatus.processing, takeTask(applicant, 'AdvanceRefundTask').status)
+            assertEquals(TSKTaskStatus.finished, refundChoiceTask.status)
             val partialRefundTask := takeTask(applicant, 'AdvanceRefundTask')
+            assertEquals(TSKTaskStatus.processing, partialRefundTask.status)
             settlementInitiateService.declareRefund(application, applicant.name, new Date())
             assertEquals(TSKTaskStatus.finished, partialRefundTask.status)
             matchRefund(refund, 'B-UC0103P-REFUND')
             transactionService.registerRefund(application, String.valueOf(refund.matchGroup.getId()),
                 new Date(), refund.amount)
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
-            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertTrue(application.isEconomicallySettled)
             assertTrue(rebOrder.isSettled)
+            assertTrue(secondOrder.isAbandoned)
+            assertTrue(myTasks(applicant).isEmpty)
         }
 
         // 零余额平账：报销认账恰好冲平借款，报销单认账即结清，不形成收付安排（UC-01-03 V3）。
@@ -286,9 +308,9 @@ package rmb.domain.authorder {
             val application := applicationService.createAdvanceApplication(applicant, applicant,
                 '零余额平账', 'CC-UC0103B', money(new BigDecimal('1000')))
             application.submit(applicant, new Date())
-            val approval := approvalService.approvalOf(application.currentProposal.advanceForm)
+            val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
-            val payment := arrangementDAO.findBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             payment.declare('验收出纳', new Date())
             val account := applicationService.registerDisbursement(application, new Date())
             matchPayment(payment, 'B-UC0103B-PAY')
@@ -302,9 +324,9 @@ package rmb.domain.authorder {
             rebOrder.approve('验收审批人', new Date())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
-            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
-            assertNull(arrangementDAO.findRefundBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
-            assertNull(arrangementDAO.findSupplementBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertTrue(application.isEconomicallySettled)
+            assertNull(arrangementDAO.findRefundBySource(application.getId(), typeof(AdvanceApplication).getName()))
+            assertNull(arrangementDAO.findSupplementBySource(application.getId(), typeof(AdvanceApplication).getName()))
 
             // 3. 已结清申请再发起退款 → 应被拒绝，不形成新安排
             try {
@@ -312,7 +334,7 @@ package rmb.domain.authorder {
                 fail('settled advance should not initiate refund')
             } catch (e : Exception) {
             }
-            assertNull(arrangementDAO.findRefundBySource(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(arrangementDAO.findRefundBySource(application.getId(), typeof(AdvanceApplication).getName()))
         }
 
         // ---- 任务驱动取数：与页面待办、助手 /api/agent/work 同读任务表（REV-EXP-53） ----

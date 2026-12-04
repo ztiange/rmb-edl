@@ -6,9 +6,10 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import rmb.app.common.ApiRejection;
-import rmb.domain.authorder.ExpenseApplication;
-import rmb.domain.authorder.ExpenseApplicationCategory;
-import rmb.domain.authorder.ExpenseApplicationDAO;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationDAO;
+import rmb.domain.authorder.DirectApplication;
+import rmb.domain.authorder.DirectApplicationDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.reimbursement.ReimbursementOrder;
 import rmb.domain.reimbursement.ReimbursementOrderDAO;
@@ -29,7 +30,10 @@ public class FilingAccess {
     private ReimbursementOrderDAO orderDAO;
 
     @Autowired
-    private ExpenseApplicationDAO applicationDAO;
+    private AdvanceApplicationDAO advanceApplicationDAO;
+
+    @Autowired
+    private DirectApplicationDAO directApplicationDAO;
 
     // 消费登记只要求单据本人，直报与备用金填报均可承载本单消费。
     public ReimbursementOrder requireOwn(long id, Employee employee) {
@@ -59,10 +63,9 @@ public class FilingAccess {
     }
 
     // 可关联的备用金申请：本人 + 备用金类别
-    public ExpenseApplication requireOwnApplication(Long applicationId, Employee employee) {
-        ExpenseApplication application = applicationId == null ? null : applicationDAO.findById(applicationId);
-        if (application == null || application.getCategory() != ExpenseApplicationCategory.advance
-                || application.getApplicant() == null
+    public AdvanceApplication requireOwnApplication(Long applicationId, Employee employee) {
+        AdvanceApplication application = applicationId == null ? null : advanceApplicationDAO.findById(applicationId);
+        if (application == null || application.getApplicant() == null
                 || !Objects.equals(application.getApplicant().getId(), employee.getId())
                 || !EMPLOYEE_SOURCE.equals(application.getApplicant().getSource())) {
             throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "备用金申请不存在");
@@ -71,10 +74,9 @@ public class FilingAccess {
     }
 
     // 可关联的直报申请（补报或作废后重建的引用对象）：本人 + 直报类别；非本人或非直报按不存在处理
-    public ExpenseApplication requireOwnDirectApplication(Long applicationId, Employee employee) {
-        ExpenseApplication application = applicationId == null ? null : applicationDAO.findById(applicationId);
-        if (application == null || application.getCategory() != ExpenseApplicationCategory.direct
-                || application.getApplicant() == null
+    public DirectApplication requireOwnDirectApplication(Long applicationId, Employee employee) {
+        DirectApplication application = applicationId == null ? null : directApplicationDAO.findById(applicationId);
+        if (application == null || application.getApplicant() == null
                 || !Objects.equals(application.getApplicant().getId(), employee.getId())
                 || !EMPLOYEE_SOURCE.equals(application.getApplicant().getSource())) {
             throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "直报申请不存在");

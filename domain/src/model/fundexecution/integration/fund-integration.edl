@@ -1,20 +1,36 @@
 package rmb.domain.fundexecution.integration {
 
-    import rmb.domain.authorder.ExpenseApplication
-    import rmb.domain.authorder.ExpenseApplicationCategory
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
+    import rmb.domain.authorder.AdvanceApplication
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
     import rmb.domain.fundexecution.FundPurpose
     import rmb.domain.fundexecution.FundSourceRef
+    import rmb.domain.fundexecution.RefundParticipantResolver
     import rmb.domain.Money
+    import rmb.domain.organization.Employee
     import static com.uniquesoft.uidl.validation.Validates.*
 
     // 生效的备用金费用申请单作为首次放款来源；资金安排不等同于付款事实。
     // 批准事件先于生效指针写入触发，来源快照取当前已冻结方案。
-    ref-binding FundSourceRefFromExpenseApplication for FundSourceRef {
-        from ExpenseApplication {
+    ref-binding FundSourceRefFromAdvanceApplication for FundSourceRef {
+        from AdvanceApplication {
             description : currentProposal.purpose
+        }
+    }
+
+    service AdvanceRefundParticipantResolver implements RefundParticipantResolver {
+        op borrowerOf(source : FundSourceRef) : WorkflowParticipantRef {
+            val application := ref-resolve source as AdvanceApplication
+            Assert(application !== null, '退款安排须引用备用金申请')
+            val borrower := ref-resolve application.applicant as Employee
+            Assert(borrower !== null, '借款员工档案不存在')
+            ref-build WorkflowParticipantRef(borrower)
+        }
+
+        op toProxy() : Object {
+            null
         }
     }
 
@@ -26,29 +42,25 @@ package rmb.domain.fundexecution.integration {
     service CashAdvanceFundService {
         inject fundArrangementDAO : FundArrangementDAO
 
-        op arrangeRefund(application : ExpenseApplication, amount : Money) : FundArrangement {
-            Assert(application !== null && application.category == ExpenseApplicationCategory.advance,
-                '只有备用金申请可形成退款安排')
+        op arrangeRefund(application : AdvanceApplication, amount : Money) : FundArrangement {
+            Assert(application !== null, '备用金申请不能为空')
             val proposal := application.effectiveProposal
-            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
-                '备用金尚未放款，不能形成退款安排')
+            Assert(proposal !== null && application.isDisbursed, '备用金尚未放款，不能形成退款安排')
             Assert(amount !== null && amount.amount.signum() > 0, '退款金额必须为正')
-            val refundAccount := proposal.advanceForm.receivingAccount
+            val refundAccount := proposal.receivingAccount
             Assert(refundAccount !== null && refundAccount.accountNo.trim.length > 0, '退款对方账号不能为空')
             fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.refund,
                 refundAccount.accountNo, copy(amount), new Date(), FundPurpose.refund)
         }
 
         // UC-01-03 V2：备用金认账后差额补付以原费用申请为业务来源，收款账号沿生效方案。
-        op arrangeSupplement(application : ExpenseApplication, amount : Money) : FundArrangement {
-            Assert(application !== null && application.category == ExpenseApplicationCategory.advance,
-                '只有备用金申请可形成差额补付安排')
+        op arrangeSupplement(application : AdvanceApplication, amount : Money) : FundArrangement {
+            Assert(application !== null, '备用金申请不能为空')
             val proposal := application.effectiveProposal
-            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isDisbursed,
-                '备用金尚未放款，不能形成差额补付安排')
+            Assert(proposal !== null && application.isDisbursed, '备用金尚未放款，不能形成差额补付安排')
             Assert(amount !== null && amount.amount.signum() > 0, '补付金额必须为正')
             fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.payment,
-                proposal.advanceForm.receivingAccount.accountNo, copy(amount), new Date(), FundPurpose.supplement)
+                proposal.receivingAccount.accountNo, copy(amount), new Date(), FundPurpose.supplement)
         }
 
         // 安排各自持有嵌入金额，避免同一个 Money 实例被多个实体共享。
@@ -64,16 +76,16 @@ package rmb.domain.fundexecution.integration {
     service ExpenseApplicationFundService {
         inject fundArrangementDAO : FundArrangementDAO
 
-        op arrangeAdvancePayment(application : ExpenseApplication) : FundArrangement {
-            Assert(application !== null, '费用申请不能为空')
+        op arrangeAdvancePayment(application : AdvanceApplication) : FundArrangement {
+            Assert(application !== null, '备用金申请不能为空')
             val proposal := application.currentProposal
-            Assert(proposal !== null && proposal.advanceForm !== null && proposal.advanceForm.isAwaitingFund,
-                '只有已生效待放款的备用金形式可形成放款安排')
-            val form := proposal.advanceForm
-            Assert(form.receivingAccount !== null && form.receivingAccount.accountNo.trim.length > 0, '收款账号不能为空')
-            Assert(form.amount !== null && form.amount.amount.signum() > 0, '放款金额必须为正')
+            Assert(proposal !== null && application.isAwaitingFund,
+                '只有已生效待放款的备用金申请可形成放款安排')
+            Assert(proposal.receivingAccount !== null
+                && proposal.receivingAccount.accountNo.trim.length > 0, '收款账号不能为空')
+            Assert(proposal.amount !== null && proposal.amount.amount.signum() > 0, '放款金额必须为正')
             fundArrangementDAO.^create(ref-build FundSourceRef(application), FundDirection.payment,
-                form.receivingAccount.accountNo, copy(form.amount), new Date(), FundPurpose.disbursement)
+                proposal.receivingAccount.accountNo, copy(proposal.amount), new Date(), FundPurpose.disbursement)
         }
 
         private op copy(amount : Money) : Money {

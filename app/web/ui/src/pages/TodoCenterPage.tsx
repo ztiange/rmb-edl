@@ -41,6 +41,7 @@ import {
 import { useAuth } from '../auth/AuthContext';
 import { PERM } from '../auth/permissions';
 import FilingDetailDrawer from '../components/FilingDetailDrawer';
+import { advanceFilingsApi } from '../api/reimbursement';
 import { errorText, formatDate, formatElapsed, formatMoney } from '../utils/format';
 
 type Category = 'approval' | 'arrangement' | 'match' | 'refund' | 'employee';
@@ -93,6 +94,7 @@ const EMPLOYEE_TODO: Record<
   advanceApplication: { subject: '备用金申请', route: '/authorder/advance-applications' },
   directFiling: { subject: '直报填报', route: '/reimbursement/direct-filings' },
   advanceFiling: { subject: '备用金填报', route: '/reimbursement/advance-filings' },
+  advanceBalance: { subject: '备用金余额', route: '/reimbursement/advance-filings' },
 };
 
 // 资金类待办的明细抽屉：卡片只列关键字段，抽屉补全来源、方向、账户与形成/声明时间；
@@ -218,8 +220,9 @@ export default function TodoCenterPage() {
   const fundEnabled = can(PERM.handleArrangement);
   // 备用金退款待办归借款员工本人：持有结清权限的员工才可能有这类待办
   const refundEnabled = can(PERM.settleAdvance);
-  // 员工侧待办：申请、直报填报与备用金填报三类办理权限任一即可
-  const employeeEnabled = can(PERM.applyAdvance) || can(PERM.fileDirect) || can(PERM.fileAdvance);
+  // 员工侧待办：申请、直报填报、备用金填报与余额二选一办理权限任一即可
+  const employeeEnabled =
+    can(PERM.applyAdvance) || can(PERM.fileDirect) || can(PERM.fileAdvance) || can(PERM.settleAdvance);
 
   const [filter, setFilter] = useState<'all' | Category>('all');
   const [decision, setDecision] = useState<{ action: TaskAction; record: ApprovalTask } | null>(null);
@@ -287,6 +290,24 @@ export default function TodoCenterPage() {
     mutationFn: (applicationId: number) => advanceSettlementsApi.declare(applicationId),
     onSuccess: async () => {
       message.success('已声明退款已办理，等待出纳核对到账');
+      await refreshTodo();
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  const createAdvanceFilingMutation = useMutation({
+    mutationFn: (applicationId: number) => advanceFilingsApi.create({ applicationId }),
+    onSuccess: async (created) => {
+      await refreshTodo();
+      navigate(`/reimbursement/advance-filings/${created.id}`);
+    },
+    onError: (error) => message.error(errorText(error)),
+  });
+
+  const initiateRefundMutation = useMutation({
+    mutationFn: (applicationId: number) => advanceSettlementsApi.initiateRefund(applicationId),
+    onSuccess: async () => {
+      message.success('已发起结清退款，等待本人完成退款并声明');
       await refreshTodo();
     },
     onError: (error) => message.error(errorText(error)),
@@ -494,6 +515,49 @@ export default function TodoCenterPage() {
     if (entry.category === 'employee') {
       const record = entry.record;
       const todo = EMPLOYEE_TODO[record.objectType] ?? { subject: '员工待办', route: '/' };
+      const balanceActions = record.objectType === 'advanceBalance'
+        ? [
+            ...(can(PERM.fileAdvance)
+              ? [
+                  <Button
+                    key="continueFiling"
+                    size="small"
+                    type="primary"
+                    loading={
+                      createAdvanceFilingMutation.isPending
+                      && createAdvanceFilingMutation.variables === record.objectId
+                    }
+                    onClick={() => createAdvanceFilingMutation.mutate(record.objectId)}
+                  >
+                    继续报销
+                  </Button>,
+                ]
+              : []),
+            ...(can(PERM.settleAdvance)
+              ? [
+                  <Popconfirm
+                    key="initiateRefund"
+                    title="确认发起余额结清？"
+                    description="将按当前往来余额形成退款安排；成立后不能再以本申请新建报销单"
+                    okText="发起结清"
+                    cancelText="取消"
+                    onConfirm={() => initiateRefundMutation.mutate(record.objectId)}
+                  >
+                    <Button
+                      size="small"
+                      danger
+                      loading={
+                        initiateRefundMutation.isPending
+                        && initiateRefundMutation.variables === record.objectId
+                      }
+                    >
+                      发起结清
+                    </Button>
+                  </Popconfirm>,
+                ]
+              : []),
+          ]
+        : null;
       return (
         <TodoCard
           key={entry.key}
@@ -510,11 +574,20 @@ export default function TodoCenterPage() {
           ]}
           sinceLabel="待办生成于"
           since={record.since}
-          actions={[
-            <Button key="open" size="small" type="primary" onClick={() => navigate(todo.route)}>
-              去办理
-            </Button>,
-          ]}
+          actions={
+            balanceActions ?? [
+              <Button key="open" size="small" type="primary" onClick={() => navigate(todo.route)}>
+                去办理
+              </Button>,
+            ]
+          }
+          extra={
+            record.objectType === 'advanceBalance' ? (
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                继续报销会建立一张新报销单；发起结清后由退款任务接管。
+              </Typography.Text>
+            ) : undefined
+          }
         />
       );
     }

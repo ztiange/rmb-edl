@@ -33,9 +33,8 @@ import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplicationDAO;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
-import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.evidence.Invoice;
 import rmb.domain.evidence.InvoiceDAO;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
@@ -79,7 +78,7 @@ class AdvanceFilingControllerTest {
     private static final String MATCH_BASE = "/api/fundexecution/matches";
     private static final String ENTRIES = "/api/reimbursement/entries";
     private static final String INVOICES = "/api/reimbursement/invoices";
-    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.ExpenseApplication";
+    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.AdvanceApplication";
     private static final String EMPLOYEE_SOURCE = "rmb.domain.organization.Employee";
     private static final String COMPANY_ACCOUNT = "COMPANY-ADV-FILE";
     private static final String COST_CENTER = "CC-ADV-FILE";
@@ -107,7 +106,7 @@ class AdvanceFilingControllerTest {
     private DutyAssignmentDAO dutyDAO;
 
     @Autowired
-    private ExpenseApplicationDAO applicationDAO;
+    private AdvanceApplicationDAO applicationDAO;
 
     @Autowired
     private ExpenseApplicationApprovalService applicationApprovalService;
@@ -298,9 +297,9 @@ class AdvanceFilingControllerTest {
         assertTrue(Boolean.TRUE.equals(order.isSettled()));
         ExpenseCurrentAccount account = accountDAO.findByApplication(applicationId, APPLICATION_SOURCE);
         assertEquals(0, account.getBalance().getAmount().compareTo(new BigDecimal("400")));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
-        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
-        assertTrue(!Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isEconomicallySettled()));
+        var application = applicationDAO.findById(applicationId);
+        assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
+        assertTrue(!Boolean.TRUE.equals(application.isEconomicallySettled()));
 
         // 3. 前置信息仍含该借款，余额提示 400，可另起一张填报
         mockMvc.perform(get(BASE + "/options").session(applicant))
@@ -458,9 +457,9 @@ class AdvanceFilingControllerTest {
                 .andExpect(jsonPath("$.code").value("FILING_NOT_DRAFT"));
         ExpenseCurrentAccount account = accountDAO.findByApplication(applicationId, APPLICATION_SOURCE);
         assertEquals(0, account.getBalance().getAmount().compareTo(new BigDecimal("1000")));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
-        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
-        assertTrue(!Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isEconomicallySettled()));
+        var application = applicationDAO.findById(applicationId);
+        assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
+        assertTrue(!Boolean.TRUE.equals(application.isEconomicallySettled()));
     }
 
     // 关联资格（§7）：未放款的备用金申请不出现在可关联清单，引用它建立填报被领域门禁拒绝。
@@ -522,8 +521,8 @@ class AdvanceFilingControllerTest {
                         .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("pending"));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
-        long approvalId = applicationApprovalService.approvalOf(application.getCurrentProposal().getAdvanceForm()).getId();
+        var application = applicationDAO.findById(applicationId);
+        long approvalId = applicationApprovalService.approvalOf(application.getCurrentProposal()).getId();
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(approver)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -544,7 +543,7 @@ class AdvanceFilingControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"arrangementId\":" + disbursement.getId() + "}"))
                 .andExpect(status().isOk());
-        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
+        assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
         return applicationId;
     }
 

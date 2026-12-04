@@ -16,9 +16,7 @@ import edu.fudan.langlab.domain.task.TSKTaskExtension;
 import edu.fudan.langlab.domain.workflow.BusinessProcess;
 import edu.fudan.mylang.pf.IModelObject;
 import edu.fudan.mylang.pf.IObjectFactory;
-import rmb.domain.authorder.AdvanceApplicationForm;
-import rmb.domain.authorder.ExpenseApplication;
-import rmb.domain.authorder.ApplicationForm;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.fundexecution.FundArrangement;
 import rmb.domain.reimbursement.ReimbursementApproval;
@@ -146,14 +144,14 @@ public class TaskCenter {
 
     // 备用金申请：草稿待提交与驳回待修改都算「有事可办」
     @Transactional(readOnly = true)
-    public List<EntityTask<ExpenseApplication>> myAdvanceApplications() {
-        Map<Long, EntityTask<ExpenseApplication>> unique = new LinkedHashMap<>();
+    public List<EntityTask<AdvanceApplication>> myAdvanceApplications() {
+        Map<Long, EntityTask<AdvanceApplication>> unique = new LinkedHashMap<>();
         for (TSKTask task : myProcessingTasks()) {
             if (!hasDeclaration(task, "AdvanceDraftTask")
                     && !hasDeclaration(task, "AdvanceRevisionTask")) {
                 continue;
             }
-            ExpenseApplication application = targetOf(task, ExpenseApplication.class);
+            AdvanceApplication application = targetOf(task, AdvanceApplication.class);
             if (application != null && isApplicationActionable(application)) {
                 unique.putIfAbsent(application.getId(), new EntityTask<>(task, application));
             }
@@ -162,15 +160,35 @@ public class TaskCenter {
     }
 
     // 备用金退款待办理（UC-01-03 步骤 4–5、REV-EXP-56）：退款安排成立即建，借款人声明「已办理」即结束。
-    // 归属是借款员工本人，与发起人无关——财务代发起时本人也在自己的待办里看到。
+    // 任务挂退款安排，结清入口按其来源返回原备用金申请。
     @Transactional(readOnly = true)
-    public List<EntityTask<ExpenseApplication>> myRefundSettlements() {
-        Map<Long, EntityTask<ExpenseApplication>> unique = new LinkedHashMap<>();
+    public List<EntityTask<AdvanceApplication>> myRefundSettlements() {
+        Map<Long, EntityTask<AdvanceApplication>> unique = new LinkedHashMap<>();
         for (TSKTask task : myProcessingTasks()) {
             if (!hasDeclaration(task, "AdvanceRefundTask")) {
                 continue;
             }
-            ExpenseApplication application = targetOf(task, ExpenseApplication.class);
+            FundArrangement arrangement = targetOf(task, FundArrangement.class);
+            if (arrangement == null || !AdvanceApplication.class.getName().equals(arrangement.getSource().getSource())) {
+                continue;
+            }
+            AdvanceApplication application = objectFactory.get(AdvanceApplication.class, arrangement.getSource().getId());
+            if (application != null) {
+                unique.putIfAbsent(application.getId(), new EntityTask<>(task, application));
+            }
+        }
+        return new ArrayList<>(unique.values());
+    }
+
+    // 备用金余额二选一：继续新建报销单，或发起退款结清（UC-01-03、UC-02-02）。
+    @Transactional(readOnly = true)
+    public List<EntityTask<AdvanceApplication>> myAdvanceBalanceOptions() {
+        Map<Long, EntityTask<AdvanceApplication>> unique = new LinkedHashMap<>();
+        for (TSKTask task : myProcessingTasks()) {
+            if (!hasDeclaration(task, "AdvanceBalanceTask")) {
+                continue;
+            }
+            AdvanceApplication application = targetOf(task, AdvanceApplication.class);
             if (application != null) {
                 unique.putIfAbsent(application.getId(), new EntityTask<>(task, application));
             }
@@ -244,6 +262,7 @@ public class TaskCenter {
             case "AdvanceDraftTask" -> "advanceDraft";
             case "AdvanceRevisionTask" -> "advanceRevision";
             case "AdvanceRefundTask" -> "advanceRefund";
+            case "AdvanceBalanceTask" -> "advanceBalance";
             case "ArrangementPendingTask" -> "arrangementPending";
             case "ArrangementMatchingTask" -> "arrangementMatching";
             default -> declaration;
@@ -252,14 +271,13 @@ public class TaskCenter {
 
     // 「有事可办」= 草稿可编辑，或被驳回可修订/作废；驳回后的形式不可编辑，
     // 但修订、作废入口仍由 Actions 给出（UC-01-01 V3），不能因此把待办漏掉。
-    private boolean isApplicationActionable(ExpenseApplication application) {
+    private boolean isApplicationActionable(AdvanceApplication application) {
         if (application.getCurrentProposal() == null) {
             return false;
         }
-        ApplicationForm form = application.getCurrentProposal().form();
-        if (Boolean.TRUE.equals(form.isEditable())) {
+        if (Boolean.TRUE.equals(application.isDraft())) {
             return true;
         }
-        return form instanceof AdvanceApplicationForm advance && Boolean.TRUE.equals(advance.isRejected());
+        return Boolean.TRUE.equals(application.isRejected());
     }
 }

@@ -1,11 +1,62 @@
 package rmb.domain.reimbursement {
 
     import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
+    import rmb.domain.authorder.AdvanceApplication
+    import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
+    import rmb.domain.fundexecution.FundArrangementDAO
+    import rmb.domain.fundexecution.FundArrangementCase
     import rmb.domain.organization.Employee
 
-    // 报销单的员工侧任务只区分首次提交与驳回修订；两者都由报销单生命周期驱动。
+    // 备用金余额待处理：一张备用金申请可串行关联多张报销单。
+    // 本任务只在当前没有活动报销单时成立，申请人可继续新建下一张报销单，或改为退款结清。
+    case AdvanceBalanceCase for AdvanceApplication advance
+        lifecycle advance.Lifecycle {
+
+        inject accountDAO : ExpenseCurrentAccountDAO
+        inject orderDAO : ReimbursementOrderDAO
+        inject arrangementDAO : FundArrangementDAO
+
+        task AdvanceBalanceTask "备用金余额待处理" {
+            target advance
+            owner ref-build WorkflowParticipantRef(
+                ref-resolve advance.applicant as Employee)
+            description {
+                '备用金仍有余额：继续报销或发起结清'
+            }
+        }
+
+        // 放款前由申请生命周期自己的 Case 承接。
+        state draft => quiescent
+        state pending => quiescent
+        state rejected => quiescent
+        state awaitingFund => quiescent
+        // 已放款且仍欠公司：仅在当前没有活动报销单、也没有在途退款安排时，
+        // 将“继续报销”和“发起结清”合并成申请人的一个待办。
+        state disbursed {
+            when (accountDAO.findByApplication(
+                    advance.getId(), typeof(AdvanceApplication).getName()) !== null
+                && accountDAO.findByApplication(
+                    advance.getId(), typeof(AdvanceApplication).getName()).balance.amount.signum() > 0
+                && orderDAO.activeOf(
+                    advance.getId(), typeof(AdvanceApplication).getName()) === null
+                && arrangementDAO.findRefundBySource(
+                    advance.getId(), typeof(AdvanceApplication).getName()) === null)
+                => activate AdvanceBalanceTask
+            otherwise => quiescent
+        }
+        // 退款已发起：退款 Case 接管，余额二选一任务结束。
+        state refundRequested => end
+        state refundDeclared => end
+        // 经济结清或作废：终态。
+        state economicallySettled => end
+        state abandoned => end
+    }
+
+    // 报销单的员工侧任务由报销单生命周期驱动。
     case ReimbursementCase for ReimbursementOrder filing
         lifecycle filing.Lifecycle {
+
+        inject arrangementDAO : FundArrangementDAO
 
         task FilingDraftTask "报销单待提交" {
             target filing
@@ -42,8 +93,21 @@ package rmb.domain.reimbursement {
         state submitted => handled by workflow ReimbursementApproval(
             filing = filing
         ) at pendingApproval
-        // 已认账、待结算：无人工待办。
-        state effective => quiescent
+        // 已认账、待结算：差额补付交给资金安排 Case 继续派发办理与核对任务。
+        // 余额大于等于零时批准事务内已直接结清，不会稳定停留在此状态。
+        state effective {
+            when (arrangementDAO.findSupplementBySource(
+                    filing.getId(), typeof(ReimbursementOrder).getName()) !== null)
+                => handled by FundArrangementCase(
+                    arrangementDAO.findSupplementBySource(
+                        filing.getId(), typeof(ReimbursementOrder).getName()))
+            when (arrangementDAO.findSupplementBySource(
+                    filing.sourceApplication.getId(), filing.sourceApplication.getSource()) !== null)
+                => handled by FundArrangementCase(
+                    arrangementDAO.findSupplementBySource(
+                        filing.sourceApplication.getId(), filing.sourceApplication.getSource()))
+            otherwise => violation '报销单已认账但既未结清，也没有补付安排承接'
+        }
         // 本张报销已结清：终态。
         state settled => end
         // 已作废：终态。

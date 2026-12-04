@@ -1,6 +1,6 @@
 package rmb.app.fundexecution;
 
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.reimbursement.ReimbursementOrder;
 
 // 资金安排的业务来源类型标签：备用金放款/结算以费用申请为来源，直报补付以报销单为来源。
@@ -14,7 +14,7 @@ public final class FundSourceLabels {
         if (source == null) {
             return null;
         }
-        if (ExpenseApplication.class.getName().equals(source)) {
+        if (AdvanceApplication.class.getName().equals(source)) {
             return "备用金";
         }
         if (ReimbursementOrder.class.getName().equals(source)) {

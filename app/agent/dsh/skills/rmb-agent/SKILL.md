@@ -15,10 +15,10 @@ version: 2
 
 ```
 费用申请 ExpenseApplication（聚合根，category = advance 备用金 / direct 直报）
-   └── 方案 ApplicationProposal（多轮：第 1 轮、驳回修订后第 2 轮…）
-         ├── 备用金形式 AdvanceApplicationForm   ← 备用金的办理载体（有用例状态机）
-         └── 直报形式 DirectApplicationForm
-   └── 审批流程实例 ExpenseApplicationApproval（每轮一个，保留历史）
+   ├── 提交轮次 ApplicationProposal（多轮：第 1 轮、驳回修订后第 2 轮…）
+   │     └── 备用金审批 ExpenseApplicationApproval（每轮至多一个，保留历史）
+   ├── 备用金申请 AdvanceApplication（备用金模式状态机）
+   └── 直报申请 DirectApplication（直报模式状态机）
 资金安排 FundArrangement ── 匹配组 MatchGroup ── 银行流水 BankStatement
 ```
 
@@ -51,7 +51,7 @@ version: 2
 
 ### 1.2 状态机（可办动作的唯一依据）
 
-备用金形式（`application.status`）：
+备用金模式（`application.status`）：
 
 | 状态 | 含义 | 可办 |
 |---|---|---|
@@ -100,6 +100,8 @@ version: 2
    未登记（`configured=false`）时不能猜，也不能替员工编一个。
 8. **往来余额只读不推**：`rmb_application` 的 `balance` 是服务端算出的余额（未开户为空）。不要用
    「申请金额 − 已报销」自己算；余额为正表示员工还欠公司（可发起结清退款），为零表示已经济结清。
+   已放款、仍有余额且没有活动报销单或在途退款时，待办是一条 `advanceBalance`，同时给出
+   `createAdvanceFiling`（继续报销）与 `initiateRefund`（发起结清）两个可选动作。
 9. **落锤怎么确认看 `rmb_me.confirmation`，不看 scopes**：`in-chat` 表示先返回待确认摘要、员工认可后
    带凭据重试，**不需要 `confirm` 能力**；`page` 表示确认只能在员工页面完成（这时才请他去页面）；
    `direct` 仅开发测试。令牌里没有 `confirm` 不等于落锤动作办不了——照常调用，按返回结果办。
@@ -108,7 +110,7 @@ version: 2
 
 ### 2.1 先看待办
 
-`rmb_work` 返回当前人的待办列表，每条有 `taskId`、`taskType`、`objectType`、`objectId`、`status`、`actions`。流程任务（审批）与实体任务（填报/出纳/匹配/退款）在同一个任务表里，`taskType` 说明是哪种待办（`advanceApproval`、`reimbursementApproval`、`filingDraft`、`arrangementPending`、`advanceRefund` 等），`objectType`/`objectId` 说明这条待办该对哪个对象办理；审批类待办的 `objectId` 就是审批单 id，直接作为 `approvalId` 传给对应的 approve / reject 动作。
+`rmb_work` 返回当前人的待办列表，每条有 `taskId`、`taskType`、`objectType`、`objectId`、`status`、`actions`。流程任务（审批）与实体任务（填报/出纳/匹配/退款/余额后续）在同一个任务表里，`taskType` 说明是哪种待办（`advanceApproval`、`reimbursementApproval`、`filingDraft`、`advanceBalance`、`arrangementPending`、`advanceRefund` 等），`objectType`/`objectId` 说明这条待办该对哪个对象办理；审批类待办的 `objectId` 就是审批单 id，直接作为 `approvalId` 传给对应的 approve / reject 动作。
 **actions 由服务端算好**（状态机 ∧ 权限 ∧ 职责），不要自己从状态推断下一步；`blockedReason` 说明为什么现在没得办。
 
 ### 2.2 读事实

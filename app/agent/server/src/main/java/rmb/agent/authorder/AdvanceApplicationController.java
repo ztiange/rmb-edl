@@ -31,9 +31,8 @@ import rmb.app.auth.SessionSystemUserService;
 import rmb.app.core.authorder.AdvanceApplicationCommands;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
-import rmb.domain.authorder.ExpenseApplication;
-import rmb.domain.authorder.ExpenseApplicationCategory;
-import rmb.domain.authorder.ExpenseApplicationCriteria;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationCriteria;
 import rmb.domain.authorder.port.EmployeeProfilePort;
 import rmb.domain.authorder.port.EmployeeReceivingAccount;
 import rmb.domain.authorder.port.QuotaLimits;
@@ -103,14 +102,13 @@ public class AdvanceApplicationController {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
 
-        ExpenseApplicationCriteria criteria = objectFactory.createQueryCriteria(ExpenseApplicationCriteria.class);
+        AdvanceApplicationCriteria criteria = objectFactory.createQueryCriteria(AdvanceApplicationCriteria.class);
         criteria.setApplicantId(employee.getId());
-        criteria.setCategory(ExpenseApplicationCategory.advance);
         criteria.addDESC("id");
         criteria.setStart(safePage * safeSize);
         criteria.setLimit(safeSize + 1);
 
-        List<ExpenseApplication> rows = new ArrayList<>(criteria.list());
+        List<AdvanceApplication> rows = new ArrayList<>(criteria.list());
         boolean hasMore = rows.size() > safeSize;
         List<Facts.Application> items = new ArrayList<>();
         for (int i = 0; i < Math.min(rows.size(), safeSize); i++) {
@@ -216,7 +214,7 @@ public class AdvanceApplicationController {
         return detailOf(commands.abandon(employee, id, req == null ? null : req.reason()));
     }
 
-    private Facts.ApplicationDetail detailOf(ExpenseApplication application) {
+    private Facts.ApplicationDetail detailOf(AdvanceApplication application) {
         return new Facts.ApplicationDetail(Instant.now().toString(), facts.of(application));
     }
 

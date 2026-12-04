@@ -1,14 +1,15 @@
 package rmb.domain.fundexecution {
 
+    import edu.fudan.langlab.domain.caseplan.CaseTaskSlot
+    import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.IProcessDutyCatalog
 
-    // 付款安排待办理：只在待办理状态产生人工任务，转已办理时自动销办。
-    case FundPendingCase for FundArrangement fund
-        where fund.fundDirection == FundDirection.payment
+    case FundArrangementCase for FundArrangement fund
         lifecycle fund.Status {
 
         inject dutyCatalog : IProcessDutyCatalog
+        inject refundParticipants : RefundParticipantResolver
 
         task ArrangementPendingTask "资金安排待办理" {
             target fund
@@ -19,33 +20,58 @@ package rmb.domain.fundexecution {
             }
         }
 
-        // 待办理：激活资金安排待办理任务。
-        state pending => activate ArrangementPendingTask
-        // 已办理：任务随之销办。
-        state declared => end
-        // 已匹配：终态。
-        state matched => end
-    }
-
-    // 待匹配覆盖全部方向；解除匹配回到已办理时，Case 会开启新任务轮次。
-    case FundMatchingCase for FundArrangement fund
-        lifecycle fund.Status {
-
-        inject dutyCatalog : IProcessDutyCatalog
+        task AdvanceRefundTask "备用金退款待办理" {
+            target fund
+            owner refundParticipants.borrowerOf(fund.source)
+            description {
+                '备用金退款待办理：请在网银向公司转回欠款后声明已办理'
+            }
+        }
 
         task ArrangementMatchingTask "资金安排待匹配" {
             target fund
             owner dutyCatalog.participantFor(DutyCode.cashier)
             description {
-                '待匹配银行流水：' + fund.amount.amount + ' ' + fund.amount.currency
+                '出纳待匹配银行流水：' + fund.amount.amount + ' ' + fund.amount.currency
             }
         }
 
-        // 待办理：尚未进入流水核对，无待办。
-        state pending => quiescent
-        // 已办理：激活资金安排待匹配任务。
+        state pending {
+            when (fund.fundDirection == FundDirection.payment) => activate ArrangementPendingTask
+            when (fund.purpose == FundPurpose.refund) => activate AdvanceRefundTask
+            otherwise => quiescent
+        }
+        // 付款和退款共用待匹配任务，解除匹配回到此状态时开启新任务轮次。
         state declared => activate ArrangementMatchingTask
-        // 已匹配：终态。
         state matched => end
+    }
+
+    interface RefundParticipantResolver {
+        op borrowerOf(source : FundSourceRef) : WorkflowParticipantRef
+    }
+
+    upgrade MergeFundArrangementCases from V_0_10 to V_0_11 {
+        inject migration : FundArrangementCaseMigration
+
+        update moveTaskSlots {
+            migration.moveTaskSlots()
+        }
+    }
+
+    upgrade MoveAdvanceRefundTasks from V_0_11 to V_0_12 {
+        inject migration : FundArrangementCaseMigration
+        inject arrangementDAO : FundArrangementDAO
+
+        update moveRefundTaskSlots {
+            val previousCase := 'rmb.domain.authorder.AdvanceApplicationCase'
+            val declaration := 'AdvanceRefundTask'
+            for (slot : #[from CaseTaskSlot as s
+                    where s.caseName = {previousCase} and s.declarationName = {declaration}].list) {
+                val arrangement := arrangementDAO.findRefundBySource(slot.hostId, slot.hostType)
+                if (arrangement !== null) {
+                    migration.moveRefundTask(slot.slotKey, arrangement.getId())
+                }
+            }
+        }
     }
 }

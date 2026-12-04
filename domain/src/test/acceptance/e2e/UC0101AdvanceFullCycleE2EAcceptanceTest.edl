@@ -21,6 +21,7 @@ package rmb.domain.authorder {
     import rmb.domain.organization.integration.WorkflowParticipantFromEmployee
     import rmb.domain.organization.DutyCode
     import rmb.domain.organization.DutyAssignmentDAO
+    import rmb.domain.authorder.AdvanceApplication
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceDAO
@@ -139,7 +140,7 @@ package rmb.domain.authorder {
             assertEquals(TSKTaskStatus.processing, draftTask.status)
             assertEquals(employee.getId(), ownerId(draftTask))
             assertEquals(application.getId(), (draftTask.extension as CaseTaskExtension).targetId)
-            assertEquals('备用金申请草稿待提交：出差调研', draftTask.description)
+            assertEquals('备用金申请草稿待填写并提交', draftTask.description)
 
             // 7. 员工提交 → 草稿待办销办、本人无待办；方案冻结、预算占用；审批待办落到审批人（UC-01-01 步骤 2–3）
             application.submit(employee, new Date())
@@ -149,7 +150,7 @@ package rmb.domain.authorder {
             assertTrue(myTasks(employee).isEmpty)
             val approval := takeApproval(approver) as ExpenseApplicationApproval
             assertEquals('PENDING', approval.outcome)
-            assertEquals(application.getId(), approval.form.application.getId())
+            assertEquals(application.getId(), approval.proposal.application.getId())
             assertTrue(myTasks(cashier).isEmpty)
 
             // 8. 审批人领出审批单批准 → 审批待办销办；申请生效、付款安排成立、事由快照定格，
@@ -157,9 +158,9 @@ package rmb.domain.authorder {
             approval.pendingApproval_approve('同意备用金申请')
             assertTrue(approval.isFinished)
             assertTrue(myTasks(approver).isEmpty)
-            assertTrue(application.effectiveProposal.advanceForm.isAwaitingFund)
+            assertTrue(application.isAwaitingFund)
             val payment := arrangementDAO.findBySource(
-                application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+                application.getId(), typeof(AdvanceApplication).getName())
             assertTrue(payment.isPending)
             assertEquals(application.getId(), payment.source.getId())
             assertEquals('出差调研', payment.source.description)
@@ -171,7 +172,7 @@ package rmb.domain.authorder {
             val paymentMatching := takeTask(cashier, 'ArrangementMatchingTask')
             assertEquals(payment.getId(), (paymentMatching.extension as CaseTaskExtension).targetId)
             val account := applicationService.registerDisbursement(application, new Date())
-            assertTrue(application.effectiveProposal.advanceForm.isDisbursed)
+            assertTrue(application.isDisbursed)
             assertEquals(ExpenseAccountSourceType.advance, account.sourceType)
             assertEquals(0, account.balance.amount.compareTo(new BigDecimal('1000')))
             assertNotNull(disbursementDAO.findByApplication(application.getId()))
@@ -219,7 +220,7 @@ package rmb.domain.authorder {
             assertNotNull(recognitionDAO.findByReport(rebOrder.getId()))
             assertEquals(0, consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1').amount.amount.compareTo(new BigDecimal('1500')))
             val supplement := arrangementDAO.findSupplementBySource(
-                application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+                application.getId(), typeof(AdvanceApplication).getName())
             assertEquals(0, supplement.amount.amount.compareTo(new BigDecimal('500')))
             assertEquals('6222-E2E-ADV', supplement.counterpartyAccount)
             assertEquals('出差调研', supplement.source.description)
@@ -239,7 +240,7 @@ package rmb.domain.authorder {
             // 15. 补付登记后往来归零，本张报销结清且备用金经济结清；三人待办全部清空（UC-02-02 步骤 10–11、UC-01-03 V2、REV-EXP-15A）
             assertEquals(0, settledAccount.balance.amount.compareTo(BigDecimal.ZERO))
             assertTrue(rebOrder.isSettled)
-            assertTrue(application.effectiveProposal.advanceForm.isEconomicallySettled)
+            assertTrue(application.isEconomicallySettled)
             assertEquals(3, settledAccount.entries.size)
             val supplements := supplementDAO.listForApplication(application.getId())
             assertEquals(1, supplements.size)

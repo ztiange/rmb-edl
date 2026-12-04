@@ -31,9 +31,9 @@ import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationDAO;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
-import rmb.domain.authorder.ExpenseApplicationDAO;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
 import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.external.BudgetFixtureDAO;
@@ -68,7 +68,7 @@ class AdvanceSettlementControllerTest {
     private static final String SETTLEMENT_BASE = "/api/authorder/advance-settlements";
     private static final String ARRANGEMENT_BASE = "/api/fundexecution/arrangements";
     private static final String MATCH_BASE = "/api/fundexecution/matches";
-    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.ExpenseApplication";
+    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.AdvanceApplication";
     private static final String COMPANY_ACCOUNT = "COMPANY-SETTLE";
     private static final String COST_CENTER = "CC-SETTLE";
 
@@ -90,7 +90,7 @@ class AdvanceSettlementControllerTest {
     private DutyAssignmentDAO dutyDAO;
 
     @Autowired
-    private ExpenseApplicationDAO applicationDAO;
+    private AdvanceApplicationDAO applicationDAO;
 
     @Autowired
     private ExpenseApplicationApprovalService approvalService;
@@ -204,9 +204,8 @@ class AdvanceSettlementControllerTest {
                         .content("{\"arrangementId\":" + refund.getId() + "}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.netAmount").value(1000));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
-        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm()
-                .isEconomicallySettled()));
+        AdvanceApplication application = applicationDAO.findById(applicationId);
+        assertTrue(Boolean.TRUE.equals(application.isEconomicallySettled()));
         ExpenseCurrentAccount account = accountDAO.findByApplication(applicationId, APPLICATION_SOURCE);
         assertEquals(0, account.getBalance().getAmount().compareTo(BigDecimal.ZERO));
         mockMvc.perform(get(SETTLEMENT_BASE).session(applicant))
@@ -349,8 +348,8 @@ class AdvanceSettlementControllerTest {
                         .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("pending"));
-        ExpenseApplication application = applicationDAO.findById(applicationId);
-        long approvalId = approvalService.approvalOf(application.getCurrentProposal().getAdvanceForm()).getId();
+        AdvanceApplication application = applicationDAO.findById(applicationId);
+        long approvalId = approvalService.approvalOf(application.getCurrentProposal()).getId();
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(approver)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -371,7 +370,7 @@ class AdvanceSettlementControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"arrangementId\":" + disbursement.getId() + "}"))
                 .andExpect(status().isOk());
-        assertTrue(Boolean.TRUE.equals(application.getEffectiveProposal().getAdvanceForm().isDisbursed()));
+        assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
         return applicationId;
     }
 

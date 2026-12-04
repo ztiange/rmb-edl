@@ -26,7 +26,7 @@ package rmb.domain.authorder {
             }
 
             // 3. 拒绝后检查：仍是草稿，未写入作废人与作废时间
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
             assertNull(application.abandonedBy)
             assertNull(application.abandonedAt)
             assertNull(application.abandonReason)
@@ -48,7 +48,7 @@ package rmb.domain.authorder {
             }
 
             // 3. 拒绝后检查：仍是草稿，未确定生效方案
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
             assertNull(application.effectiveProposal)
 
             // 4. 代办人直接调用单据作废入口 → 应被拒绝
@@ -62,7 +62,7 @@ package rmb.domain.authorder {
             assertNull(application.abandonedBy)
             assertNull(application.abandonedAt)
             assertNull(application.abandonReason)
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
         }
 
         // 草稿编辑入口自身守卫本人办理：形式入口不依赖服务先行校验（UC-01-02 V1、V10，REV-EXP-13）。
@@ -75,15 +75,15 @@ package rmb.domain.authorder {
 
             // 2. 代办人直接调用形式的草稿编辑入口 → 应被拒绝；若未被拒绝，下步断言会失败
             try {
-                application.currentProposal.directForm.editDraft(other, '他人改事由', 'CC-DIRECT4-OTHER')
-                fail('form editDraft entry must reject another employee')
+                application.editDraft(other, '他人改事由', 'CC-DIRECT4-OTHER')
+                fail('direct application editDraft entry must reject another employee')
             } catch (e : Exception) {
             }
 
             // 3. 拒绝后检查：方案内容未被替换，仍是本人的原始草稿
             assertEquals('原始事由', application.currentProposal.purpose)
             assertEquals('CC-DIRECT4', application.currentProposal.costCenter)
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
             assertNull(application.effectiveProposal)
         }
 
@@ -96,7 +96,7 @@ package rmb.domain.authorder {
 
             // 2. 本人作废 → 直报形式进入作废终态，申请单留痕作废人、时间与原因
             application.abandon(applicant, new Date(), '不再报销')
-            assertTrue(application.currentProposal.directForm.isAbandoned)
+            assertTrue(application.isAbandoned)
             assertEquals(applicant.name, application.abandonedBy)
             assertNotNull(application.abandonedAt)
             assertEquals('不再报销', application.abandonReason)

@@ -11,9 +11,8 @@ import org.slf4j.LoggerFactory;
 
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.common.ApiRejection;
-import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.integration.ExpenseApplicationService;
 import rmb.domain.authorder.integration.ExpenseAuthorizationTransactionService;
 import rmb.domain.fundexecution.BankStatement;
@@ -37,7 +36,7 @@ import rmb.domain.reimbursement.integration.ReimbursementSettlementService;
 @Component
 public class FundMatchOrchestrator {
 
-    private static final String EXPENSE_APPLICATION_SOURCE = ExpenseApplication.class.getName();
+    private static final String ADVANCE_APPLICATION_SOURCE = AdvanceApplication.class.getName();
 
     /** 直报补付安排以报销单为业务来源，与备用金放款/结算区分（UC-02-02 步骤 9–11、REV-EXP-37）。 */
     private static final String REIMBURSEMENT_SOURCE = ReimbursementOrder.class.getName();
@@ -127,24 +126,19 @@ public class FundMatchOrchestrator {
         if (source == null || source.getId() == null) {
             return;
         }
-        if (EXPENSE_APPLICATION_SOURCE.equals(source.getSource())) {
-            ExpenseApplication application = objectFactory.get(ExpenseApplication.class, source.getId());
+        if (ADVANCE_APPLICATION_SOURCE.equals(source.getSource())) {
+            AdvanceApplication application = objectFactory.get(AdvanceApplication.class, source.getId());
             if (application == null) {
                 return;
             }
-            ApplicationProposal proposal = application.getEffectiveProposal();
-            AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
-            if (form == null) {
-                return;
-            }
-            if (Boolean.TRUE.equals(form.isAwaitingFund())) {
+            if (Boolean.TRUE.equals(application.isAwaitingFund())) {
                 applicationService.registerDisbursement(application, registeredAt);
                 prebuildReimbursementDraft(application);
                 return;
             }
-            if (Boolean.TRUE.equals(form.isDisbursed())) {
+            if (Boolean.TRUE.equals(application.isDisbursed())) {
                 ReimbursementOrder order = reimbursementOrderDAO.findEffectiveBySourceApplication(
-                        application.getId(), EXPENSE_APPLICATION_SOURCE);
+                        application.getId(), ADVANCE_APPLICATION_SOURCE);
                 if (order == null) {
                     throw ApiRejection.badRequest("REIMBURSEMENT_ORDER_NOT_FOUND",
                             "未找到待结清的报销单，不能登记备用金补付结清");
@@ -164,7 +158,7 @@ public class FundMatchOrchestrator {
 
     // UC-01-01 步骤 10（REV-EXP-55）：放款成立后由系统预建首张空白报销草稿。
     // 放款是已发生的收付事实，预建失败不得回滚放款；员工进入填报入口时由 ensureOrder 幂等补建。
-    private void prebuildReimbursementDraft(ExpenseApplication application) {
+    private void prebuildReimbursementDraft(AdvanceApplication application) {
         try {
             reimbursementService.prebuildAfterDisbursement(application);
         } catch (RuntimeException e) {
@@ -175,16 +169,17 @@ public class FundMatchOrchestrator {
     // UC-01-03 步骤 6–7：员工退款属公司收款，匹配成立（到账确认）后才登记退款并冲减欠款。
     private void registerRefund(FundArrangement arrangement) {
         FundSourceRef source = arrangement.getSource();
-        if (source == null || !EXPENSE_APPLICATION_SOURCE.equals(source.getSource()) || source.getId() == null) {
+        if (source == null || !ADVANCE_APPLICATION_SOURCE.equals(source.getSource()) || source.getId() == null) {
             return;
         }
-        ExpenseApplication application = objectFactory.get(ExpenseApplication.class, source.getId());
+        AdvanceApplication application = objectFactory.get(AdvanceApplication.class, source.getId());
         if (application == null) {
             return;
         }
-        ApplicationProposal proposal = application.getEffectiveProposal();
-        AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
-        if (form == null || !Boolean.TRUE.equals(form.isDisbursed())) {
+        boolean refundable = Boolean.TRUE.equals(application.isDisbursed())
+                || Boolean.TRUE.equals(application.isRefundRequested())
+                || Boolean.TRUE.equals(application.isRefundDeclared());
+        if (!refundable) {
             return;
         }
         MatchGroup matchedGroup = arrangement.getMatchGroup();

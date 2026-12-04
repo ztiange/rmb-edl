@@ -30,11 +30,9 @@ import rmb.app.core.reimbursement.FilingEvidenceCommands;
 import rmb.app.core.reimbursement.FilingLines;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
-import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
-import rmb.domain.authorder.ExpenseApplicationCategory;
-import rmb.domain.authorder.ExpenseApplicationCriteria;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationCriteria;
 import rmb.domain.evidence.CompanyRegistration;
 import rmb.domain.evidence.CompanyRegistrationDAO;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
@@ -56,7 +54,7 @@ public class AdvanceFilingController {
 
     private static final int MAX_PAGE_SIZE = 200;
 
-    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.ExpenseApplication";
+    private static final String APPLICATION_SOURCE = "rmb.domain.authorder.AdvanceApplication";
 
     public record CreateRequest(Long applicationId) {
     }
@@ -135,27 +133,25 @@ public class AdvanceFilingController {
         Employee employee = subjects.requireEmployee();
         CompanyRegistration company = companyDAO.currentCompany();
 
-        ExpenseApplicationCriteria criteria = objectFactory.createQueryCriteria(ExpenseApplicationCriteria.class);
+        AdvanceApplicationCriteria criteria = objectFactory.createQueryCriteria(AdvanceApplicationCriteria.class);
         criteria.setApplicantId(employee.getId());
-        criteria.setCategory(ExpenseApplicationCategory.advance);
         criteria.addDESC("id");
 
         List<Facts.AdvanceFilingOption> applications = new ArrayList<>();
-        for (ExpenseApplication application : criteria.list()) {
+        for (AdvanceApplication application : criteria.list()) {
             ApplicationProposal proposal = application.getEffectiveProposal();
-            AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
-            if (form == null || !Boolean.TRUE.equals(form.isDisbursed())
-                    || Boolean.TRUE.equals(form.isEconomicallySettled())) {
+            if (!Boolean.TRUE.equals(application.isDisbursed())
+                    || Boolean.TRUE.equals(application.isEconomicallySettled())) {
                 continue;
             }
             ExpenseCurrentAccount account = accountDAO.findByApplication(application.getId(), APPLICATION_SOURCE);
             ReimbursementOrder activeOrder = orderDAO.activeOf(application.getId(), APPLICATION_SOURCE);
             applications.add(new Facts.AdvanceFilingOption(application.getId(), proposal.getPurpose(),
                     proposal.getCostCenter(), proposal.getCostCenterName(),
-                    form.getAmount() == null ? null : form.getAmount().getAmount().toPlainString(),
-                    form.getAmount() == null ? null : form.getAmount().getCurrency(),
-                    form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountNo(),
-                    form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountName(),
+                    proposal.getAmount() == null ? null : proposal.getAmount().getAmount().toPlainString(),
+                    proposal.getAmount() == null ? null : proposal.getAmount().getCurrency(),
+                    proposal.getReceivingAccount() == null ? null : proposal.getReceivingAccount().getAccountNo(),
+                    proposal.getReceivingAccount() == null ? null : proposal.getReceivingAccount().getAccountName(),
                     account == null || account.getBalance() == null ? null
                             : account.getBalance().getAmount().toPlainString(),
                     activeOrder == null ? null : activeOrder.getId()));

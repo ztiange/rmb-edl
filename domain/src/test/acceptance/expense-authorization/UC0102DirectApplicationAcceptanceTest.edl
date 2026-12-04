@@ -3,6 +3,7 @@ package rmb.domain.authorder {
     import java.math.BigDecimal
     import java.util.Date
     import rmb.domain.organization.EmployeeDAO
+    import rmb.domain.authorder.DirectApplication
     import rmb.domain.authorder.integration.ExpenseApplicationService
     import rmb.domain.expenseaccount.ExpenseAccountSourceType
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
@@ -20,16 +21,15 @@ package rmb.domain.authorder {
             employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102', applicant.name)
             val application := applicationService.createDirectApplication(applicant, applicant, '直报差旅', 'CC-UC0102')
             assertTrue(application.currentProposal.isDraft)
-            assertTrue(application.currentProposal.directForm.isDraft)
-            assertNull(application.currentProposal.advanceForm)
+            assertTrue(application.isDraft)
             assertNull(application.currentProposal.budgetOccupancyRef)
-            assertEquals('6222-0102', application.currentProposal.directForm.receivingAccount.accountNo)
-            assertEquals('直报申请人', application.currentProposal.directForm.receivingAccount.accountName)
+            assertEquals('6222-0102', application.currentProposal.receivingAccount.accountNo)
+            assertEquals('直报申请人', application.currentProposal.receivingAccount.accountName)
 
             // 2. 申请人提交登记 → 当前方案冻结并成为生效方案，无审批流程
             application.submit(applicant, new Date())
             assertTrue(application.currentProposal.isFrozen)
-            assertTrue(application.currentProposal.directForm.isEffective)
+            assertTrue(application.isEffective)
             assertEquals(application.currentProposal.getId(), application.effectiveProposal.getId())
             assertNotNull(application.effectiveAt)
             assertEquals('直报差旅', application.effectiveProposal.purpose)
@@ -37,7 +37,7 @@ package rmb.domain.authorder {
             assertEquals(0, approvalService.approvalsOf(application).size)
 
             // 3. 系统以费用申请为来源开立零余额账户，不成立借款与放款安排
-            val account := accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication')
+            val account := accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName())
             assertNotNull(account)
             assertTrue(account.isOpen)
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
@@ -45,7 +45,7 @@ package rmb.domain.authorder {
             assertEquals(ExpenseAccountSourceType.direct, account.sourceType)
             assertEquals(applicant.getId(), account.employee.getId())
             assertEquals(application.getId(), account.application.getId())
-            assertEquals('rmb.domain.authorder.ExpenseApplication', account.application.getSource())
+            assertEquals(typeof(DirectApplication).getName(), account.application.getSource())
             assertEquals('直报差旅', account.application.description)
             assertEquals(0, account.entries.size)
             assertNull(application.currentProposal.budgetOccupancyRef)
@@ -58,26 +58,26 @@ package rmb.domain.authorder {
             employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102D', applicant.name)
             val application := applicationService.createDirectApplication(applicant, applicant, '原始直报事由', 'CC-UC0102D')
             val proposal := application.currentProposal
-            val originalForm := application.currentProposal.directForm
-            application.currentProposal.directForm.editDraft(applicant, '修改后直报事由', 'CC-UC0102D-NEW')
+            val originalDirectId := application.getId()
+            application.editDraft(applicant, '修改后直报事由', 'CC-UC0102D-NEW')
             assertEquals(proposal.getId(), application.currentProposal.getId())
-            assertFalse(originalForm.getId() == application.currentProposal.directForm.getId())
+            assertEquals(originalDirectId, application.getId())
             assertEquals('修改后直报事由', application.currentProposal.purpose)
             assertEquals('CC-UC0102D-NEW', application.currentProposal.costCenter)
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
 
             // 2. 申请人作废草稿 → 留痕，不开户、不建立处理记录
             application.abandon(applicant, new Date(), '不再需要报销')
-            assertTrue(application.currentProposal.directForm.isAbandoned)
+            assertTrue(application.isAbandoned)
             assertEquals(applicant.name, application.abandonedBy)
             assertEquals('不再需要报销', application.abandonReason)
             assertNotNull(application.abandonedAt)
-            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName()))
             assertEquals(0, approvalService.approvalsOf(application).size)
 
             // 3. 尝试修改或提交已作废草稿 → 应被拒绝，作废与无账户事实不变
             try {
-                application.currentProposal.directForm.editDraft(applicant, '再次修改', 'CC-UC0102D')
+                application.editDraft(applicant, '再次修改', 'CC-UC0102D')
                 fail('abandoned direct draft must not be edited')
             } catch (e : Exception) {
             }
@@ -86,9 +86,9 @@ package rmb.domain.authorder {
                 fail('abandoned direct draft must not be submitted')
             } catch (e : Exception) {
             }
-            assertTrue(application.currentProposal.directForm.isAbandoned)
+            assertTrue(application.isAbandoned)
             assertNull(application.effectiveProposal)
-            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName()))
         }
 
         // 他人代填、代修改和代提交均被拒绝，原直报内容与草稿状态不变（UC-01-02 V10、REV-EXP-13）。
@@ -108,13 +108,13 @@ package rmb.domain.authorder {
 
             // 3. 尝试由他人代修改 → 应被拒绝，原方案内容与草稿状态不变
             try {
-                application.currentProposal.directForm.editDraft(other, '他人修改', 'CC-UC0102S-OTHER')
+                application.editDraft(other, '他人修改', 'CC-UC0102S-OTHER')
                 fail('another employee must not edit a direct application')
             } catch (e : Exception) {
             }
             assertEquals('本人直报事由', application.currentProposal.purpose)
             assertEquals('CC-UC0102S', application.currentProposal.costCenter)
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
 
             // 4. 尝试由他人代提交 → 应被拒绝，不生效、不开户、不产生处理记录
             try {
@@ -123,9 +123,9 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             assertTrue(application.currentProposal.isDraft)
-            assertTrue(application.currentProposal.directForm.isDraft)
+            assertTrue(application.isDraft)
             assertNull(application.effectiveProposal)
-            assertNull(accountDAO.findByApplication(application.getId(), 'rmb.domain.authorder.ExpenseApplication'))
+            assertNull(accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName()))
             assertEquals(0, approvalService.approvalsOf(application).size)
         }
 

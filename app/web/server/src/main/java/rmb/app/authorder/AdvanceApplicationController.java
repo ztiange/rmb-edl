@@ -25,13 +25,11 @@ import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.core.authorder.AdvanceApplicationCommands;
 import rmb.app.support.AdvanceApplicationStatus;
-import rmb.domain.authorder.AdvanceApplicationForm;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.authorder.AdvanceApplicationCriteria;
 import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
 import rmb.domain.authorder.ExpenseApplicationApprovalService;
-import rmb.domain.authorder.ExpenseApplicationCategory;
-import rmb.domain.authorder.ExpenseApplicationCriteria;
 import rmb.domain.authorder.port.EmployeeProfilePort;
 import rmb.domain.authorder.port.EmployeeReceivingAccount;
 import rmb.domain.authorder.port.QuotaLimits;
@@ -59,7 +57,7 @@ public class AdvanceApplicationController {
     public record AbandonRequest(String reason) {
     }
 
-    // 列表与详情共用：状态取备用金形式生命周期码，审批结论单列（驳回后修订期间仍可回看上一轮结论）
+    // 列表与详情共用：状态取备用金申请生命周期码，审批结论单列。
     public record AdvanceApplicationDto(Long id, String purpose, String costCenter, String costCenterName,
             BigDecimal amount, String currency, String status, String statusLabel,
             String receivingAccountNo, String receivingAccountName,
@@ -109,15 +107,14 @@ public class AdvanceApplicationController {
         int safePage = Math.max(page, 0);
         int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
 
-        ExpenseApplicationCriteria criteria = objectFactory.createQueryCriteria(ExpenseApplicationCriteria.class);
+        AdvanceApplicationCriteria criteria = objectFactory.createQueryCriteria(AdvanceApplicationCriteria.class);
         criteria.setApplicantId(employee.getId());
-        criteria.setCategory(ExpenseApplicationCategory.advance);
         criteria.addDESC("id");
         criteria.setStart(safePage * safeSize);
         criteria.setLimit(safeSize);
 
         List<AdvanceApplicationDto> items = new ArrayList<>();
-        for (ExpenseApplication application : criteria.list()) {
+        for (AdvanceApplication application : criteria.list()) {
             items.add(toDto(application));
         }
         return Map.of("items", items, "total", criteria.count(), "page", safePage, "size", safeSize);
@@ -210,22 +207,23 @@ public class AdvanceApplicationController {
         }
     }
 
-    private AdvanceApplicationDto toDto(ExpenseApplication application) {
+    private AdvanceApplicationDto toDto(AdvanceApplication application) {
         ApplicationProposal proposal = application.getCurrentProposal();
-        AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
-        ExpenseApplicationApproval approval = form == null ? null : approvalService.approvalOf(form);
-        String status = AdvanceApplicationStatus.of(application, form);
+        ExpenseApplicationApproval approval = proposal == null ? null : approvalService.approvalOf(proposal);
+        String status = AdvanceApplicationStatus.of(application);
         return new AdvanceApplicationDto(
                 application.getId(),
                 proposal == null ? null : proposal.getPurpose(),
                 proposal == null ? null : proposal.getCostCenter(),
                 proposal == null ? null : proposal.getCostCenterName(),
-                form == null || form.getAmount() == null ? null : form.getAmount().getAmount(),
-                form == null || form.getAmount() == null ? null : form.getAmount().getCurrency(),
+                proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getAmount(),
+                proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getCurrency(),
                 status,
                 AdvanceApplicationStatus.labelOf(status),
-                form == null || form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountNo(),
-                form == null || form.getReceivingAccount() == null ? null : form.getReceivingAccount().getAccountName(),
+                proposal == null || proposal.getReceivingAccount() == null ? null
+                        : proposal.getReceivingAccount().getAccountNo(),
+                proposal == null || proposal.getReceivingAccount() == null ? null
+                        : proposal.getReceivingAccount().getAccountName(),
                 proposal == null ? null : proposal.getDraftedAt(),
                 proposal == null ? null : proposal.getSubmittedAt(),
                 application.getEffectiveAt(),

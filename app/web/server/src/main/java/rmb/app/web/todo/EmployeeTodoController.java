@@ -18,9 +18,10 @@ import rmb.app.core.workflow.TaskCenter;
 import rmb.app.reimbursement.FilingView;
 import rmb.app.support.AdvanceApplicationStatus;
 import rmb.domain.accessctl.AccountDAO;
-import rmb.domain.authorder.AdvanceApplicationForm;
 import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.AdvanceApplication;
+import rmb.domain.expenseaccount.ExpenseCurrentAccount;
+import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO;
 import rmb.domain.organization.Employee;
 import rmb.domain.reimbursement.ReimbursementOrder;
 
@@ -47,6 +48,9 @@ public class EmployeeTodoController {
     private AccountDAO accountDAO;
 
     @Autowired
+    private ExpenseCurrentAccountDAO expenseCurrentAccountDAO;
+
+    @Autowired
     private SessionSystemUserService systemUserService;
 
     @Autowired
@@ -62,6 +66,10 @@ public class EmployeeTodoController {
         if (allowed(accountId, Permissions.AUTHORDER, Permissions.APPLY_ADVANCE)) {
             addAdvanceApplications(items);
         }
+        if (allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE)
+                || allowed(accountId, Permissions.AUTHORDER, Permissions.SETTLE_ADVANCE)) {
+            addAdvanceBalanceOptions(items);
+        }
         if (allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_DIRECT)
                 || allowed(accountId, Permissions.REIMBURSEMENT, Permissions.FILE_ADVANCE)) {
             addFilingOrders(items, accountId);
@@ -71,12 +79,12 @@ public class EmployeeTodoController {
 
     // 备用金申请的草稿待提交与被驳回待修改（UC-01-01 步骤 1、V2、V3）
     private void addAdvanceApplications(List<EmployeeTodoItem> items) {
-        for (TaskCenter.EntityTask<ExpenseApplication> task : taskCenter.myAdvanceApplications()) {
-            ExpenseApplication application = task.target();
+        for (TaskCenter.EntityTask<AdvanceApplication> task : taskCenter.myAdvanceApplications()) {
+            AdvanceApplication application = task.target();
             ApplicationProposal proposal = application.getCurrentProposal();
-            AdvanceApplicationForm form = proposal == null ? null : proposal.getAdvanceForm();
-            String status = AdvanceApplicationStatus.of(application, form);
-            BigDecimal amount = form == null || form.getAmount() == null ? null : form.getAmount().getAmount();
+            String status = AdvanceApplicationStatus.of(application);
+            BigDecimal amount = proposal == null || proposal.getAmount() == null ? null
+                    : proposal.getAmount().getAmount();
             items.add(new EmployeeTodoItem(
                     task.task().getId(),
                     taskCenter.taskTypeOf(task.task()),
@@ -86,7 +94,28 @@ public class EmployeeTodoController {
                     status,
                     AdvanceApplicationStatus.labelOf(status),
                     amount,
-                    form == null || form.getAmount() == null ? null : form.getAmount().getCurrency(),
+                    proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getCurrency(),
+                    task.task().getGenDate()));
+        }
+    }
+
+    // 一项申请仍是唯一事项：申请人不立即选择时，不塞一张空白报销单，只看一个二选一待办。
+    private void addAdvanceBalanceOptions(List<EmployeeTodoItem> items) {
+        for (TaskCenter.EntityTask<AdvanceApplication> task : taskCenter.myAdvanceBalanceOptions()) {
+            AdvanceApplication application = task.target();
+            ApplicationProposal proposal = application.getEffectiveProposal();
+            ExpenseCurrentAccount account = expenseCurrentAccountDAO.findByApplication(
+                    application.getId(), AdvanceApplication.class.getName());
+            items.add(new EmployeeTodoItem(
+                    task.task().getId(),
+                    taskCenter.taskTypeOf(task.task()),
+                    "advanceBalance",
+                    application.getId(),
+                    proposal == null ? null : proposal.getPurpose(),
+                    "disbursed",
+                    "待选择：继续报销或发起结清",
+                    account == null || account.getBalance() == null ? null : account.getBalance().getAmount(),
+                    account == null || account.getBalance() == null ? null : account.getBalance().getCurrency(),
                     task.task().getGenDate()));
         }
     }

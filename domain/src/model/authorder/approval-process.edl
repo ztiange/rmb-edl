@@ -8,13 +8,13 @@ package rmb.domain.authorder {
     import rmb.domain.organization.IProcessDutyCatalog
     import static com.uniquesoft.uidl.validation.Validates.*
 
-    // 备用金审批流程：一份备用金形式对应至多一个审批流程实例。
+    // 备用金审批流程：一次提交轮次对应至多一个审批流程实例。
     // 直报没有处理记录，也不建立流程实例。
     // 提交时快照与报销审批同一口径（workflow-integration §1、UC-01-01 §2）：审批待办按事由、
     // 金额与币种、轮次、提交时间展示并计算停留时长，不回查业务单据取当前值。
     process ExpenseApplicationApproval '备用金申请审批' {
 
-        form : AdvanceApplicationForm
+        proposal : ApplicationProposal
         applicantId : String
         purpose : String
         costCenter : String
@@ -43,22 +43,20 @@ package rmb.domain.authorder {
 
         activity pendingApproval() '待审批'
 
-        start(form : AdvanceApplicationForm, applicant : Employee) : pendingApproval {
-            Assert(form !== null && form.isPending, '备用金形式不在待审批状态')
-            val application := form.application
-            Assert(application !== null, '审批形式必须属于费用申请')
-            val proposal := application.currentProposal
-            Assert(proposal !== null && proposal.isFrozen, '只有已提交方案可进入审批')
-            Assert(proposal.advanceForm !== null && proposal.advanceForm.getId() == form.getId(),
-                '只能审批当前提交的备用金形式')
+        start(proposal : ApplicationProposal, applicant : Employee) : pendingApproval {
+            Assert(proposal !== null && proposal.isFrozen, '只有已提交轮次可进入审批')
+            val application := proposal.application as AdvanceApplication
+            Assert(application !== null, '审批轮次必须属于备用金申请')
+            Assert(application.isPending, '备用金申请不在待审批状态')
+            Assert(application.currentProposal !== null
+                && application.currentProposal.getId() == proposal.getId(), '只能审批当前提交轮次')
             Assert(applicant !== null, '申请人不能为空')
-            this.form := form
+            this.proposal := proposal
             this.applicantId := applicant.employeeId
-            // 快照取自本轮方案：事由与轮次随方案定格，提交时间取方案提交事实。
             this.purpose := proposal.purpose
             this.costCenter := proposal.costCenter
-            this.amount := form.amount.amount
-            this.currency := form.amount.currency
+            this.amount := proposal.amount.amount
+            this.currency := proposal.amount.currency
             this.roundNo := proposal.sequenceNo
             this.dutyCode := DutyCode.financeApproval
             this.outcome := 'PENDING'
@@ -74,7 +72,7 @@ package rmb.domain.authorder {
                 this.outcome := 'APPROVED'
                 this.decisionComment := comment
                 this.decidedAt := new Date()
-                this.form.approveAndActivate(new Date())
+                (this.proposal.application as AdvanceApplication).approve(this.proposal, new Date())
                 forward end
             } log-message {
                 comment
@@ -84,7 +82,7 @@ package rmb.domain.authorder {
                 this.outcome := 'REJECTED'
                 this.decisionComment := comment
                 this.decidedAt := new Date()
-                this.form.rejectAndReleaseBudget(new Date())
+                (this.proposal.application as AdvanceApplication).reject(this.proposal, new Date())
                 forward end
             } log-message {
                 comment
@@ -94,32 +92,31 @@ package rmb.domain.authorder {
         }
     }
 
-    // 编排入口：提交受理的同时按当前备用金形式启动审批（UC-01-01 §7）；
-    // 旧形式的历史流程不被后续轮次覆盖。
+    // 编排入口：提交受理的同时按当前备用金申请启动审批（UC-01-01 §7）；
+    // 历史轮次流程不被后续轮次覆盖。
     service ExpenseApplicationApprovalService {
 
-        op startApproval(form : AdvanceApplicationForm, applicant : Employee) : ExpenseApplicationApproval {
-            Assert(form !== null && form.isPending, '备用金形式不在待审批状态')
-            val application := form.application
-            Assert(application !== null, '审批形式必须属于费用申请')
-            val proposal := application.currentProposal
-            Assert(proposal !== null && proposal.isFrozen, '只有已提交方案可进入审批')
-            Assert(proposal.advanceForm !== null && proposal.advanceForm.getId() == form.getId(),
-                '只能审批当前提交的备用金形式')
+        op startApproval(proposal : ApplicationProposal, applicant : Employee) : ExpenseApplicationApproval {
+            Assert(proposal !== null && proposal.isFrozen, '只有已提交轮次可进入审批')
+            val application := proposal.application as AdvanceApplication
+            Assert(application !== null, '审批轮次必须属于备用金申请')
+            Assert(application.isPending, '备用金申请不在待审批状态')
+            Assert(application.currentProposal !== null
+                && application.currentProposal.getId() == proposal.getId(), '只能审批当前提交轮次')
             Assert(applicant !== null, '申请人不能为空')
-            Assert(approvalOf(form) === null, '该备用金形式已有审批流程')
+            Assert(approvalOf(proposal) === null, '该提交轮次已有审批流程')
             val approval := create ExpenseApplicationApproval()
-            approval.^start(form, applicant)
+            approval.^start(proposal, applicant)
             approval
         }
 
-        op approvalOf(form : AdvanceApplicationForm) : ExpenseApplicationApproval {
-            #[from ExpenseApplicationApproval as p where p.form = {form}].uniqueResult
+        op approvalOf(proposal : ApplicationProposal) : ExpenseApplicationApproval {
+            #[from ExpenseApplicationApproval as p where p.proposal = {proposal}].uniqueResult
         }
 
-        // 旧形式与旧流程长期保留；按申请查询可得到全部历史轮次。
+        // 旧轮次与旧流程长期保留；按申请查询可得到全部历史轮次。
         op approvalsOf(application : ExpenseApplication) : Iterable<ExpenseApplicationApproval> {
-            #[from ExpenseApplicationApproval as p where p.form.application = {application}].list
+            #[from ExpenseApplicationApproval as p where p.proposal.application = {application}].list
         }
 
         // 待审批实例（审批工作台）：尚未出结果的审批流程（outcome 仍为 PENDING）；

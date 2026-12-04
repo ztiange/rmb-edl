@@ -46,8 +46,8 @@ import rmb.domain.external.TaxVerifyFixtureDAO;
 import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.EmployeeService;
-import rmb.domain.authorder.AdvanceApplicationForm;
-import rmb.domain.authorder.ExpenseApplication;
+import rmb.domain.authorder.ApplicationProposal;
+import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.integration.ExpenseApplicationService;
 import rmb.domain.evidence.Invoice;
 import rmb.domain.fundexecution.BankStatement;
@@ -430,11 +430,11 @@ class AgentStaffApiTest {
         Money money = new Money();
         money.setAmount(new BigDecimal(amount));
         money.setCurrency("CNY");
-        ExpenseApplication application = applicationService.createAdvanceApplication(
+        AdvanceApplication application = applicationService.createAdvanceApplication(
                 employee, employee, "备用金-差旅", COST_CENTER, money);
         application.submit(employee, new Date());
-        AdvanceApplicationForm form = application.getCurrentProposal().getAdvanceForm();
-        form.approveAndActivate(new Date());
+        ApplicationProposal proposal = application.getCurrentProposal();
+        application.approve(proposal, new Date());
 
         // 批准即形成付款安排：执行确认时登记放款，随后以一笔同额流水核对
         FundArrangement arrangement = arrangementOf(application.getId());
@@ -445,7 +445,7 @@ class AgentStaffApiTest {
         row.setOccurredAt(new Date());
         row.setAmount(money);
         row.setFundDirection(FundDirection.payment);
-        row.setCounterpartyAccount(form.getReceivingAccount().getAccountNo());
+        row.setCounterpartyAccount(proposal.getReceivingAccount().getAccountNo());
         row.setCounterpartyName("张三");
         row.setRawContent("APP-ADV|" + amount);
         row.setTransactionStatus(rmb.domain.fundexecution.BankStatementTransactionStatus.successful);
@@ -486,6 +486,49 @@ class AgentStaffApiTest {
                 // 2. 仍欠公司且未发起过退款：服务端给出「发起结清退款」，且属于需要确认的动作
                 .andExpect(jsonPath("$.application.actions.actions[0].action").value("initiateRefund"))
                 .andExpect(jsonPath("$.application.actions.actions[0].requiresConfirmation").value(true));
+    }
+
+    // 首张报销单作废后，若备用金仍有余额，则原申请上出现唯一的余额二选一待办
+    // （UC-01-03 §7、UC-02-02 V5）：继续报销和发起结清由同一条任务承载。
+    @Test
+    void abandonedFilingExposesCombinedAdvanceBalanceTask() throws Exception {
+        // 1. 准备一位已放款申请人及其系统预建的首张空白报销草稿
+        newEmployee("S1201", "张三", false);
+        newEmployee("S2201", "李四", true);
+        dutyDAO.assign(DutyCode.financeApproval, "S2201");
+        dutyDAO.assign(DutyCode.cashier, "S2201");
+        seedCostCenters("S1201", "S2201");
+        String claimant = token("S1201");
+        long applicationId = disbursedAdvance("S1201", "3500");
+        String filing = mockMvc.perform(post("/api/agent/advance-filings")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"applicationId\":" + applicationId + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.status").value("draft"))
+                .andReturn().getResponse().getContentAsString();
+        long filingId = JsonIds.id(filing);
+
+        // 2. 作废首张草稿 → 当前没有活动报销单，但往来余额仍为正
+        mockMvc.perform(post("/api/agent/advance-filings/" + filingId + "/abandon")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"改走结清\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.filing.status").value("abandoned"));
+
+        // 3. 原申请上出现一条合并待办，并同时给出继续报销与发起结清两个动作
+        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceBalance"))
+                .andExpect(jsonPath("$.items[0].objectType").value("advanceBalance"))
+                .andExpect(jsonPath("$.items[0].objectId").value(applicationId))
+                .andExpect(jsonPath("$.items[0].actions.actions.length()").value(2))
+                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("createAdvanceFiling"))
+                .andExpect(jsonPath("$.items[0].actions.actions[0].requiresConfirmation").value(false))
+                .andExpect(jsonPath("$.items[0].actions.actions[1].action").value("initiateRefund"))
+                .andExpect(jsonPath("$.items[0].actions.actions[1].requiresConfirmation").value(true));
     }
 
     private String token(String accountId) {

@@ -1,0 +1,16 @@
+@startuml
+!include style.puml
+title 01b · DirectApplication（直报申请）生命周期
+
+state "草稿" as Draft
+state "已登记生效" as Effective
+state "已作废" as Abandoned
+
+[*] --> Draft : 创建直报申请草稿
+Draft --> Draft : 本人修改并保存 [材料齐全]\n/ 更新当前提交轮次
+Draft --> Effective : 直报报销单整单提交 [提交门禁通过]\n/ 冻结当前轮次，开立零余额往来账户\n与报销单提交同成败
+Draft --> Abandoned : 作废 / 留痕且不可再提交
+Effective --> Effective : 报销驳回后修订并重新提交 [提交门禁通过]\n/ 同一申请建立下一轮并冻结
+Abandoned --> [*]
+
+@enduml

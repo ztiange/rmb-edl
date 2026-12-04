@@ -1,9 +1,0 @@
-@startuml
-!include style.puml
-title 01b · DirectApplicationForm（直报形式）成立
-
-state "已登记生效" as Effective
-
-[*] --> Effective : 直报报销单整单提交 [提交门禁通过]\n/ 申请登记生效，开立零余额往来账户\n与报销单提交同成败
-
-@enduml
