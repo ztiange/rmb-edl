@@ -8,6 +8,7 @@ import { ApiError } from '../api/client';
 import { Access } from '../auth/Access';
 import { PERM } from '../auth/permissions';
 import { errorText } from '../utils/format';
+import LinkAction from '../components/LinkAction';
 
 const PASSWORD_HINT = '8-64 位，须同时包含字母和数字';
 const PASSWORD_PATTERN = /^(?=.*[A-Za-z])(?=.*\d).{8,64}$/;
@@ -211,29 +212,31 @@ export default function AccountsPage() {
                   <Space size={16}>
                     {/* 流程 B 步骤 1：停用账号须先启用，不提供注定被拒的操作入口 */}
                     {record.status !== 'inactive' && (
-                      <a
+                      <LinkAction
                         onClick={() => {
                           resetForm.resetFields();
                           setResetTarget(record);
                         }}
                       >
                         重置临时密码
-                      </a>
+                      </LinkAction>
                     )}
                     {record.status !== 'inactive' && !record.employeeId && (
-                      <a
+                      <LinkAction
                         onClick={() => {
                           bindForm.resetFields();
                           setBindTarget(record);
                         }}
                       >
                         绑定流程身份
-                      </a>
+                      </LinkAction>
                     )}
                     {record.status === 'inactive' ? (
-                      <a onClick={() => statusMutation.mutate({ accountId: record.accountId, action: 'enable' })}>
+                      <LinkAction
+                        onClick={() => statusMutation.mutate({ accountId: record.accountId, action: 'enable' })}
+                      >
                         启用
-                      </a>
+                      </LinkAction>
                     ) : (
                       <Popconfirm
                         title="停用后该账号立即失去访问能力"
@@ -241,7 +244,7 @@ export default function AccountsPage() {
                         okButtonProps={{ danger: true }}
                         onConfirm={() => statusMutation.mutate({ accountId: record.accountId, action: 'disable' })}
                       >
-                        <a>停用</a>
+                        <LinkAction>停用</LinkAction>
                       </Popconfirm>
                     )}
                   </Space>

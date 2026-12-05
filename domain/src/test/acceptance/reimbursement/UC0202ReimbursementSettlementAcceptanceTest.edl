@@ -121,6 +121,7 @@ package rmb.domain.authorder {
             rejectOrder(rebOrder)
             val rejectedApproval := rebApprovalService.approvalsOf(rebOrder).get(0)
             assertEquals('REJECTED', rejectedApproval.outcome)
+            assertEquals('补充材料', rejectedApproval.decisionComment)
             assertNull(rebApprovalService.pendingApprovalOf(rebOrder))
             assertTrue(rebOrder.isDraft)
             assertEquals(1, rebOrder.lines.size)
@@ -197,6 +198,8 @@ package rmb.domain.authorder {
 
             // 2. 按用例示例登记四行消费与五张票据，其中餐饮一行附两票
             val order1 := reimbursementService.createOrder(employee, application)
+            // 事由随创建按申请生效方案定格，审批快照不再回查申请当前值
+            assertEquals('备用金验收', order1.purpose)
             val e1 := registerEntry(order1, new BigDecimal('553'))
             val e2 := registerEntry(order1, new BigDecimal('1140'))
             val e3 := registerEntry(order1, new BigDecimal('128'))
@@ -213,7 +216,11 @@ package rmb.domain.authorder {
 
             // 3. 提交并批准 1867 元 → 中间张结清，余额 3133，未形成收付安排，备用金未经济结清
             order1.submit('示例公司', '91310000TEST', new Date())
+            val approval1 := rebApprovalService.pendingApprovalOf(order1)
+            assertNotNull(approval1)
+            assertEquals('备用金验收', approval1.purpose)
             approveOrder(order1)
+            assertEquals('同意报销', approval1.decisionComment)
             assertTrue(order1.isSettled)
             assertEquals(4, order1.lines.size)
             assertEquals(2, order1.lines.get(2).pairedEvidences.size)

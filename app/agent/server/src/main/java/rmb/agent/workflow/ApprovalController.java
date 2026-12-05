@@ -1,7 +1,6 @@
 package rmb.agent.workflow;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -60,23 +59,6 @@ public class ApprovalController {
     @Autowired
     private Subjects subjects;
 
-    @Autowired
-    private rmb.app.core.workflow.TaskCenter taskCenter;
-
-    // 本人名下在办的备用金审批；没有待办时返回空列表而不是报错
-    @GetMapping
-    @RequiresAgentScope(AgentScopes.READ)
-    @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
-    @Transactional(readOnly = true)
-    public Facts.ApprovalList list() {
-        subjects.requireEmployee();
-        List<Facts.Approval> items = new ArrayList<>();
-        for (ExpenseApplicationApproval approval : pendingOwned()) {
-            items.add(factOf(approval));
-        }
-        return new Facts.ApprovalList(java.time.Instant.now().toString(), items);
-    }
-
     @GetMapping("/{id}")
     @RequiresAgentScope(AgentScopes.READ)
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
@@ -125,16 +107,6 @@ public class ApprovalController {
                 new ConfirmInChat.Item("结论", "驳回；本轮预算占用全额释放，申请退回可修改")));
         approval.pendingApproval_reject(comment);
         return new Facts.ApprovalDetail(java.time.Instant.now().toString(), factOf(approval));
-    }
-
-    // 本人名下仍在办、且尚未出结论的备用金审批（与实体任务同一套取数）
-    List<ExpenseApplicationApproval> pendingOwned() {
-        List<ExpenseApplicationApproval> items = new ArrayList<>();
-        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplicationApproval> task
-                : taskCenter.myAdvanceApprovals()) {
-            items.add(task.target());
-        }
-        return items;
     }
 
     // 非本人名下在办任务或已出结论的审批按不存在处理：不暴露他人待办与已办结论

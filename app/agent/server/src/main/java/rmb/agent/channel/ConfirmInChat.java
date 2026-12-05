@@ -12,7 +12,6 @@ import org.springframework.stereotype.Component;
 
 import jakarta.servlet.http.HttpServletRequest;
 import rmb.app.common.ApiRejection;
-import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.AgentTokenService;
 
 /**
@@ -70,10 +69,10 @@ public class ConfirmInChat {
         return ttlSeconds;
     }
 
-    // 第一次调用：不执行动作，生成待确认摘要。令牌必须具备 confirm 能力（仅开发测试签发）。
+    // 第一次调用：不执行动作，生成待确认摘要。凭据绑定当前令牌与账号，跨令牌不可复用。
     public Confirmation propose(HttpServletRequest request, String action, String objectType, long objectId,
             String title, List<Item> items) {
-        AgentTokenService.AgentToken token = requireConfirmToken(request);
+        AgentTokenService.AgentToken token = requireToken(request);
         purgeExpired();
         String proposalId = PREFIX + ENCODER.encodeToString(randomBytes());
         Instant expiresAt = Instant.now().plusSeconds(ttlSeconds);
@@ -85,7 +84,7 @@ public class ConfirmInChat {
 
     // 第二次调用：消费确认凭据。先移除再校验，保证同一凭据不会被用第二次。
     public void consume(HttpServletRequest request, String action, String objectType, long objectId) {
-        AgentTokenService.AgentToken token = requireConfirmToken(request);
+        AgentTokenService.AgentToken token = requireToken(request);
         String proposalId = request.getHeader(HEADER);
         if (proposalId == null || proposalId.isBlank()) {
             throw ApiRejection.forbidden("CONFIRMATION_REQUIRED",
@@ -110,13 +109,13 @@ public class ConfirmInChat {
         }
     }
 
-    // 只有测试令牌带 confirm 能力时才允许走会话内确认
-    private AgentTokenService.AgentToken requireConfirmToken(HttpServletRequest request) {
+    // 会话内确认不要求 confirm 能力：确认边界由 rmb.agent.confirm-in-chat 开关与「先看摘要再重试」保证，
+    // 凭据只用于绑定令牌与账号
+    private AgentTokenService.AgentToken requireToken(HttpServletRequest request) {
         Object value = request.getAttribute(AuthInterceptor.REQUEST_AGENT_TOKEN);
         AgentTokenService.AgentToken token = value instanceof AgentTokenService.AgentToken t ? t : null;
-        if (token == null || !token.scopes().contains(AgentScopes.CONFIRM)) {
-            throw ApiRejection.forbidden("CONFIRM_SCOPE_REQUIRED",
-                    "会话内确认需要令牌具备 confirm 能力（仅开发测试签发）");
+        if (token == null) {
+            throw ApiRejection.forbidden("CONFIRM_TOKEN_REQUIRED", "会话内确认需要有效的助手令牌");
         }
         return token;
     }

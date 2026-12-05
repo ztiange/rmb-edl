@@ -97,12 +97,15 @@ RMB_AGENT_BASE=http://127.0.0.1:8082 RMB_AGENT_TOKEN=agt_... node smoke.mjs
 ```
 
 断言：`me` 能自述身份、`options` 给出费用归属与额度、`applications` 分页不假装 `total`、
-单条金额是十进制字符串且带 `asOf`、`work` 每条待办带 `actions`。写侧不在冒烟里做（需要确认开关与能力档位）。
+单条金额是十进制字符串且带 `asOf`、`work` 每条任务带 `taskId` / `taskType` / 状态 / 来源且不带业务动作，
+`task`（按 taskId）要么给出业务对象、要么给出 `blockedReason`。写侧不在冒烟里做（需要确认开关与能力档位）。
 
 ## 5. 边界
 
 - **工具与端点解耦**：7 个工具（`me/applications/application/options/work/read/act`）覆盖全部端点，
   新增用例优先扩 `rmb_read` / `rmb_act` 的对象与动作，而不是新增工具。
+- **待办只有一个来源**：`rmb_work` 列任务（不传参）、按 `taskId` 读详情与可办动作；
+  `rmb_read` 的分类对象一律按 id 读单条，不再按类别列待办。新增任务类型不需要改清单查询。
 - **确认不由助手完成**：落锤动作在正式环境返回 `CONFIRM_CHANNEL_REQUIRED`，要求员工到页面确认；
   `RMB_AGENT_DEV_CONFIRM=true` 只用于本地联调与自动化验收。
 - **不越权**：服务端按令牌代表的账号做 RBAC 与数据范围判定；他人单据返回 `not_found`。

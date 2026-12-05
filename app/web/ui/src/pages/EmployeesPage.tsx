@@ -8,6 +8,7 @@ import { employeesApi, type EmployeeItem, type EmployeeStatus } from '../api/org
 import { Access } from '../auth/Access';
 import { PERM } from '../auth/permissions';
 import { errorText } from '../utils/format';
+import LinkAction from '../components/LinkAction';
 
 const STATUS_TAGS: Record<EmployeeStatus, { color: string; text: string }> = {
   onjob: { color: 'green', text: '在职' },
@@ -293,7 +294,7 @@ export default function EmployeesPage() {
                   {/* 离职是终态：已离职档案只读，不提供注定被拒的入口（UC-11-01 V6） */}
                   {record.status === 'onjob' ? (
                     <>
-                      <a onClick={() => openEdit(record)}>维护</a>
+                      <LinkAction onClick={() => openEdit(record)}>维护</LinkAction>
                       <Popconfirm
                         title={`登记 ${record.name}（${record.employeeId}）离职`}
                         description="同时终止该员工的绑定账号（终态，不可再启用）；在途借款与报销不因此阻塞"
@@ -301,7 +302,7 @@ export default function EmployeesPage() {
                         okButtonProps={{ danger: true }}
                         onConfirm={() => resignMutation.mutate(record)}
                       >
-                        <a>离职</a>
+                        <LinkAction>离职</LinkAction>
                       </Popconfirm>
                     </>
                   ) : (

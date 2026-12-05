@@ -3,8 +3,6 @@ package rmb.agent;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.hamcrest.Matchers.hasItem;
-import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -161,16 +159,24 @@ class AgentWriteApiTest {
                 .andExpect(jsonPath("$.application.actions.actions").isEmpty())
                 .andExpect(jsonPath("$.application.actions.blockedReason").value("等待审批结果，不能修改或撤回"));
 
-        // 4. 审批人的待办里出现这件事，且带 approve / reject
+        // 4. 审批人的任务清单里出现这件事；清单只有任务壳，办理对象与可办动作在详情里
         String approvalWork = mockMvc.perform(get("/api/agent/work")
                         .header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("advanceApproval"))
-                // 流程任务与实体任务同一套形状：任务壳标识 + 稳定任务类型
                 .andExpect(jsonPath("$.items[0].taskId").isNumber())
                 .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"))
+                .andExpect(jsonPath("$.items[0].sourceKind").value("process"))
+                .andExpect(jsonPath("$.items[0].status").value("processing"))
                 .andReturn().getResponse().getContentAsString();
-        long approvalId = JsonPathValue.objectId(approvalWork);
+        long approvalTaskId = JsonPathValue.taskId(approvalWork, "advanceApproval");
+        String approvalDetail = mockMvc.perform(get("/api/agent/work/" + approvalTaskId)
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.task.taskId").value(approvalTaskId))
+                .andExpect(jsonPath("$.objectType").value("advanceApproval"))
+                .andExpect(jsonPath("$.detail.actions.actions[0].action").value("approve"))
+                .andReturn().getResponse().getContentAsString();
+        long approvalId = JsonPathValue.objectId(approvalDetail);
 
         mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
                         .header(BEARER, "Bearer " + approver)
@@ -179,7 +185,7 @@ class AgentWriteApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.approval.outcome").value("APPROVED"));
 
-        // 5. 申请已生效待放款；出纳待办里出现付款安排，可办动作是声明已办理
+        // 5. 申请已生效待放款；出纳的任务清单里出现付款安排，详情给出「声明已办理」
         mockMvc.perform(get("/api/agent/applications/" + applicationId)
                         .header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
@@ -189,12 +195,18 @@ class AgentWriteApiTest {
         String cashierWork = mockMvc.perform(get("/api/agent/work")
                         .header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("fundArrangement"))
                 .andExpect(jsonPath("$.items[0].taskId").isNumber())
                 .andExpect(jsonPath("$.items[0].taskType").value("arrangementPending"))
-                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("declare"))
+                .andExpect(jsonPath("$.items[0].sourceKind").value("case"))
                 .andReturn().getResponse().getContentAsString();
-        long arrangementId = JsonPathValue.objectId(cashierWork);
+        long cashierTaskId = JsonPathValue.taskId(cashierWork, "arrangementPending");
+        String cashierDetail = mockMvc.perform(get("/api/agent/work/" + cashierTaskId)
+                        .header(BEARER, "Bearer " + cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("fundArrangement"))
+                .andExpect(jsonPath("$.detail.actions.actions[0].action").value("declare"))
+                .andReturn().getResponse().getContentAsString();
+        long arrangementId = JsonPathValue.objectId(cashierDetail);
 
         // 6. 声明已办理 → 待匹配，可办动作变成自动/人工匹配（都还要确认）
         mockMvc.perform(post("/api/agent/arrangements/" + arrangementId + "/declare")
@@ -244,7 +256,8 @@ class AgentWriteApiTest {
         String approvalWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        long approvalId = JsonPathValue.objectId(approvalWork);
+        String approvalDetail = taskDetail(approver, JsonPathValue.taskId(approvalWork, "advanceApproval"));
+        long approvalId = JsonPathValue.objectId(approvalDetail);
         mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
                         .header(BEARER, "Bearer " + approver)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -255,7 +268,8 @@ class AgentWriteApiTest {
         String cashierWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        long arrangementId = JsonPathValue.objectId(cashierWork);
+        String cashierDetail = taskDetail(cashier, JsonPathValue.taskId(cashierWork, "arrangementPending"));
+        long arrangementId = JsonPathValue.objectId(cashierDetail);
         mockMvc.perform(post("/api/agent/arrangements/" + arrangementId + "/declare")
                         .header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
@@ -367,7 +381,7 @@ class AgentWriteApiTest {
         newEmployee("A1001", "张三", "bootstrapClaimant");
         String claimant = token("A1001");
 
-        mockMvc.perform(get("/api/agent/approvals").header(BEARER, "Bearer " + claimant))
+        mockMvc.perform(get("/api/agent/approvals/1").header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
@@ -428,7 +442,7 @@ class AgentWriteApiTest {
         String claimant = token("A1101");
         String approver = token("A2101");
 
-        // 2. 建草稿并提交 → 审批人待办出现
+        // 2. 建草稿并提交 → 审批人任务清单出现
         String created = mockMvc.perform(post("/api/agent/applications")
                         .header(BEARER, "Bearer " + claimant)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -443,26 +457,31 @@ class AgentWriteApiTest {
         String approvalWork = mockMvc.perform(get("/api/agent/work")
                         .header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("advanceApproval"))
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"))
                 .andReturn().getResponse().getContentAsString();
-        long approvalId = JsonPathValue.objectId(approvalWork);
+        long approvalId = JsonPathValue.objectId(taskDetail(approver,
+                JsonPathValue.taskId(approvalWork, "advanceApproval")));
 
-        // 3. 审批人驳回 → 申请人待办里出现这张申请，任务是「驳回待修改」，动作是修订/作废
+        // 3. 审批人驳回 → 申请人任务清单里出现这张申请的任务，详情给出修订/作废
         mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/reject")
                         .header(BEARER, "Bearer " + approver)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"comment\":\"请补充公务事由\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.approval.outcome").value("REJECTED"));
-        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+        String claimantWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].objectType").value("expenseApplication"))
-                .andExpect(jsonPath("$.items[0].objectId").value(applicationId))
                 .andExpect(jsonPath("$.items[0].taskType").value("advanceRevision"))
-                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("revise"));
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get("/api/agent/work/" + JsonPathValue.taskId(claimantWork, "advanceRevision"))
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("expenseApplication"))
+                .andExpect(jsonPath("$.objectId").value(applicationId))
+                .andExpect(jsonPath("$.detail.actions.actions[0].action").value("revise"));
 
-        // 4. 修订后重提 → 申请人待办清空，审批人重新拿到待办
+        // 4. 修订后重提 → 申请人任务清单清空，审批人重新拿到任务
         mockMvc.perform(post("/api/agent/applications/" + applicationId + "/revise")
                         .header(BEARER, "Bearer " + claimant)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -477,7 +496,7 @@ class AgentWriteApiTest {
                 .andExpect(jsonPath("$.items").isEmpty());
         mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("advanceApproval"));
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"));
     }
 
     // 通道自述：开发直连确认档，落锤由 confirm 能力放行（D7 的测试例外）
@@ -519,7 +538,8 @@ class AgentWriteApiTest {
         String approvalWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        long approvalId = JsonPathValue.objectId(approvalWork);
+        long approvalId = JsonPathValue.objectId(taskDetail(approver,
+                JsonPathValue.taskId(approvalWork, "advanceApproval")));
         mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
                         .header(BEARER, "Bearer " + approver)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -528,7 +548,8 @@ class AgentWriteApiTest {
         String cashierWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
-        long arrangementId = JsonPathValue.objectId(cashierWork);
+        long arrangementId = JsonPathValue.objectId(taskDetail(cashier,
+                JsonPathValue.taskId(cashierWork, "arrangementPending")));
         mockMvc.perform(post("/api/agent/arrangements/" + arrangementId + "/declare")
                         .header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk());
@@ -561,26 +582,29 @@ class AgentWriteApiTest {
                         .header(BEARER, "Bearer " + token("A1203")))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("APPLICATION_NOT_FOUND"));
-        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+        String refundWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].objectType").value("advanceSettlement"))
-                .andExpect(jsonPath("$.items[0].objectId").value(applicationId))
                 .andExpect(jsonPath("$.items[0].taskType").value("advanceRefund"))
-                .andExpect(jsonPath("$.items[0].amount").value("3500"))
-                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("declareRefund"));
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get("/api/agent/work/" + JsonPathValue.taskId(refundWork, "advanceRefund"))
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("advanceSettlement"))
+                .andExpect(jsonPath("$.objectId").value(applicationId))
+                .andExpect(jsonPath("$.detail.amount").value("3500"))
+                .andExpect(jsonPath("$.detail.actions.actions[0].action").value("declareRefund"));
         mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
                 // 出纳侧没有退款待办理：待办理只覆盖付款方向（REV-EXP-56）
                 .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementPending')]").isEmpty());
 
-        // 4. 待办里能读到应退金额与公司收款账号，不必先查结清页
-        mockMvc.perform(get("/api/agent/advance-settlements").header(BEARER, "Bearer " + claimant))
+        // 4. 详情里能读到应退金额与公司收款账号，不必先查结清页
+        mockMvc.perform(get("/api/agent/advance-settlements/" + applicationId).header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].applicationId").value(applicationId))
-                .andExpect(jsonPath("$.items[0].amount").value("3500"))
-                .andExpect(jsonPath("$.items[0].companyAccountNo").isNotEmpty());
+                .andExpect(jsonPath("$.settlement.applicationId").value(applicationId))
+                .andExpect(jsonPath("$.settlement.amount").value("3500"))
+                .andExpect(jsonPath("$.settlement.companyAccountNo").isNotEmpty());
 
         // 5. 他人不能代借款人声明 → 按不存在处理，安排仍待办理
         newEmployee("A1202", "赵六", "bootstrapClaimant");
@@ -601,20 +625,25 @@ class AgentWriteApiTest {
         mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + cashier))
                 .andExpect(status().isOk())
                 // 退款转入出纳待匹配：出现一条 arrangementMatching，没有退款待办理
-                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementMatching')].objectType")
-                        .value(hasSize(1)))
-                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementMatching')].objectType")
-                        .value(hasItem("fundArrangement")))
-                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementPending')]").isEmpty());
+                .andExpect(jsonPath("$.items.length()").value(1))
+                .andExpect(jsonPath("$.items[0].taskType").value("arrangementMatching"));
 
         // 7. 重复声明 → 拒绝，待办与安排状态不变
         mockMvc.perform(post("/api/agent/advance-settlements/" + applicationId + "/declare")
                         .header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("REFUND_ARRANGEMENT_DECLARED"));
-        mockMvc.perform(get("/api/agent/advance-settlements").header(BEARER, "Bearer " + claimant))
+        mockMvc.perform(get("/api/agent/advance-settlements/" + applicationId).header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items").isEmpty());
+                .andExpect(jsonPath("$.settlement.amount").value("3500"))
+                .andExpect(jsonPath("$.settlement.actions.blockedReason").value("退款安排已声明或已匹配"));
+    }
+
+    // 任务详情入口：清单只给任务壳，办理对象与可办动作都在这里
+    private String taskDetail(String token, long taskId) throws Exception {
+        return mockMvc.perform(get("/api/agent/work/" + taskId).header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
     }
 
     private String token(String accountId) {
@@ -661,6 +690,15 @@ class AgentWriteApiTest {
 
         static long objectId(String json) {
             return numberAfter(json, "\"objectId\":");
+        }
+
+        // 清单一行一个任务：按任务类型定位行，再取该行自己的 taskId
+        static long taskId(String json, String taskType) {
+            int at = json.indexOf("\"taskType\":\"" + taskType + "\"");
+            assertTrue(at >= 0, "任务清单里应有 " + taskType + "：" + json);
+            int idAt = json.lastIndexOf("\"taskId\":", at);
+            assertTrue(idAt >= 0, "任务行应带 taskId：" + json);
+            return numberAfter(json.substring(idAt), "\"taskId\":");
         }
 
         private static long numberAfter(String json, String key) {

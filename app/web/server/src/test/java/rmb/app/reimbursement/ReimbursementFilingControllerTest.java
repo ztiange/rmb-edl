@@ -29,6 +29,7 @@ import org.springframework.web.context.WebApplicationContext;
 import com.jayway.jsonpath.JsonPath;
 
 import rmb.app.web.auth.AuthInterceptor;
+import rmb.app.web.task.TaskJson;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
@@ -64,6 +65,7 @@ class ReimbursementFilingControllerTest {
     private static final String BASE = "/api/reimbursement/direct-filings";
     private static final String ENTRIES = "/api/reimbursement/entries";
     private static final String INVOICES = "/api/reimbursement/invoices";
+    private static final String TASKS = "/api/tasks";
     private static final String EMPLOYEE_SOURCE = "rmb.domain.organization.Employee";
     private static final String COMPANY_NAME = "示例公司";
     private static final String COMPANY_TAXPAYER_NO = "91310000TEST";
@@ -556,7 +558,7 @@ class ReimbursementFilingControllerTest {
                 .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(2)));
     }
 
-    // 统一待办页的员工侧取数（UC-02-03 草稿、REV-EXP-53）：直报草稿待提交出现在员工待办里，作废后销办。
+    // 统一任务清单的员工侧取数（UC-02-03 草稿、REV-EXP-53）：直报草稿待提交出现在员工名下任务里，作废后销办。
     @Test
     void listsDirectFilingDraftInEmployeeTodoUntilAbandoned() throws Exception {
         // 1. 准备员工与归属，创建直报填报草稿
@@ -564,16 +566,20 @@ class ReimbursementFilingControllerTest {
         MockHttpSession session = sessionOf(newClaimant("F1101", "张三", "6222-F1101", costCenter));
         long filingId = createFiling(session, "直报住宿", costCenter);
 
-        // 2. 员工待办出现「直报填报」草稿
-        mockMvc.perform(get("/api/todo/employee").session(session))
+        // 2. 员工任务清单出现「报销单待提交」任务；详情指向这张直报填报
+        String tasks = mockMvc.perform(get(TASKS).session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].objectType").value("directFiling"))
-                .andExpect(jsonPath("$.items[0].objectId").value(filingId))
                 .andExpect(jsonPath("$.items[0].taskType").value("filingDraft"))
-                .andExpect(jsonPath("$.items[0].status").value("draft"));
+                .andExpect(jsonPath("$.items[0].status").value("processing"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(tasks, "filingDraft")).session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("directFiling"))
+                .andExpect(jsonPath("$.objectId").value(filingId))
+                .andExpect(jsonPath("$.detail.status").value("draft"));
 
-        // 3. 作废草稿 → 待办销办，员工待办为空
+        // 3. 作废草稿 → 任务销办，员工清单为空
         mockMvc.perform(post(BASE + "/" + filingId + "/abandon")
                         .session(session)
                         .header(CSRF_HEADER, "XMLHttpRequest")
@@ -581,7 +587,7 @@ class ReimbursementFilingControllerTest {
                         .content("{\"reason\":\"不再报销\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("abandoned"));
-        mockMvc.perform(get("/api/todo/employee").session(session))
+        mockMvc.perform(get(TASKS).session(session))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty());
     }

@@ -40,14 +40,31 @@ async function main() {
     assert(detail.asOf, 'application.asOf 缺失')
   }
 
-  // 任务驱动入口：待办是数组，每条带 actions（可能为空数组，但字段必须在）
+  // 统一任务清单：每条只有任务壳事实（taskId / taskType / status / sourceKind / target）
   const work = await client.work('smoke:work')
   assert(Array.isArray(work.items), 'work.items 应为数组')
   assert(work.asOf, 'work.asOf 缺失')
   for (const item of work.items) {
-    assert(item.objectType && item.objectId !== undefined, 'work item 应带 objectType 与 objectId')
+    assert(typeof item.taskId === 'number', 'work item 应带数字 taskId')
     assert(typeof item.taskType === 'string' && item.taskType.length > 0, 'work item 应带 taskType')
-    assert(Array.isArray(item.actions?.actions), 'work item 应带 actions.actions')
+    assert(typeof item.status === 'string', 'work item 应带任务状态')
+    assert(typeof item.sourceKind === 'string', 'work item 应带来源（case / process）')
+    assert(!('actions' in item), '清单行不应带业务动作，动作在任务详情里')
+  }
+
+  // 任务详情：任务壳 + 指向的业务对象 + 详情，或明确的 blockedReason
+  let taskDetail = null
+  if (work.items.length > 0) {
+    const detailOfTask = await client.task(work.items[0].taskId, 'smoke:task')
+    assert(detailOfTask.asOf, 'task.asOf 缺失')
+    assert(detailOfTask.task?.taskId === work.items[0].taskId, 'task.task.taskId 应与清单一致')
+    assert(detailOfTask.blockedReason || detailOfTask.objectType,
+      '任务详情要么给出业务对象，要么给出 blockedReason')
+    taskDetail = {
+      taskId: detailOfTask.task.taskId,
+      objectType: detailOfTask.objectType ?? null,
+      blockedReason: detailOfTask.blockedReason ?? null,
+    }
   }
 
   // 有效匹配组：只读，空也在契约内
@@ -60,7 +77,12 @@ async function main() {
     me: { accountId: me.accountId, employeeId: me.employeeId, scopes: me.scopes, expiresAt: me.tokenExpiresAt },
     options: { employeeId: options.employeeId, costCenters: options.costCenters, singleLimit: options.singleLimit },
     applications: { count: list.items.length, hasMore: list.hasMore },
-    work: { count: work.items.length, kinds: [...new Set(work.items.map((item) => item.taskType))] },
+    work: {
+      count: work.items.length,
+      kinds: [...new Set(work.items.map((item) => item.taskType))],
+      taskIds: work.items.map((item) => item.taskId),
+    },
+    taskDetail,
     detail: detail ? { id: detail.application.id, status: detail.application.status, amount: detail.application.amount } : null,
   }, null, 2))
 }

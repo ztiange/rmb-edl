@@ -40,7 +40,7 @@ import rmb.domain.organization.EmployeeService;
  * 会话内确认（A 档）：提交类落锤动作先返回服务端生成的待确认摘要，员工看过再落锤。
  *
  * 覆盖：首次调用不执行且返回摘要 → 未确认时事实不变 → 带确认凭据重试才提交 →
- * 同一凭据只能用一次 → 没有 confirm 能力的令牌不能走这条通道。
+ * 同一凭据只能用一次 → 凭据绑定对象 → 没有 confirm 能力的令牌照样能走这条通道。
  * 正式环境的页面确认边界由 AgentApiTest 的默认配置守护（两个开关都关）。
  */
 @SpringBootTest(classes = AgentApplication.class, properties = {
@@ -200,18 +200,36 @@ class AgentConfirmInChatTest {
         }
     }
 
-    // 没有 confirm 能力的令牌不能走会话内确认：拒绝发生在生成摘要之前
+    // 没有 confirm 能力的令牌照样能走会话内确认：边界由开关与「先看摘要、带凭据重试」保证，不靠令牌能力
     @Test
-    void rejectsConfirmInChatWithoutConfirmScope() throws Exception {
+    void confirmInChatDoesNotRequireConfirmScope() throws Exception {
         newEmployee(EMPLOYEE_ID, "张三", "bootstrapClaimant");
+        newEmployee("C2001", "李四", "bootstrapApprover");
+        dutyDAO.assign(DutyCode.financeApproval, "C2001");
+        dutyDAO.assign(DutyCode.cashier, "C2001");
         seedFixtures(EMPLOYEE_ID);
         String proposer = token(EMPLOYEE_ID, Set.of(READ, PROPOSE));
         long applicationId = draft(proposer, "出差", 100);
 
-        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+        // 1. 首次提交仍不执行，只给摘要
+        String asked = mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
                         .header(BEARER, "Bearer " + proposer))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("CONFIRM_SCOPE_REQUIRED"));
+                .andExpect(status().is(428))
+                .andExpect(jsonPath("$.code").value("CONFIRM_IN_CHAT_REQUIRED"))
+                .andReturn().getResponse().getContentAsString();
+        String proposalId = JsonPath.read(asked, "$.confirmation.proposalId");
+
+        // 2. 未确认前事实不变
+        mockMvc.perform(get("/api/agent/applications/" + applicationId).header(BEARER, "Bearer " + proposer))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.status").value("draft"));
+
+        // 3. 带凭据重试才落锤
+        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + proposer)
+                        .header(CONFIRM_HEADER, proposalId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.status").value("pending"));
     }
 
     // 审批同样要先看摘要：审批人拿到的是申请人、事由、金额与意见，而不是一句 403
@@ -238,11 +256,17 @@ class AgentConfirmInChatTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.application.status").value("pending"));
 
-        // 2. 审批人待办里拿到审批单 id
+        // 2. 审批人从任务清单拿到 taskId，再从详情里领出审批单 id
         String work = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"))
                 .andReturn().getResponse().getContentAsString();
-        Number approvalId = JsonPath.read(work, "$.items[0].objectId");
+        Number taskId = JsonPath.read(work, "$.items[0].taskId");
+        Number approvalId = JsonPath.read(mockMvc.perform(get("/api/agent/work/" + taskId)
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("advanceApproval"))
+                .andReturn().getResponse().getContentAsString(), "$.objectId");
 
         // 3. 直接批准：不执行，返回摘要
         String approvalAsked = mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")

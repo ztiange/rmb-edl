@@ -1,0 +1,90 @@
+/* 报销管理 · 重设计 token（财务账簿感）
+ * 落地时逐条映射到 antd 5 theme token，映射表见 index.html §token → antd。
+ * 只用系统字体栈，不依赖外链字体，离线可开。 */
+
+:root {
+  /* 画布与表面：暖纸白底 + 纯白单据面 */
+  --bg-canvas: #F6F4EE;
+  --bg-surface: #FFFFFF;
+  --bg-inset: #FBFAF6;
+  --bg-hover: #F5F2EA;
+  --bg-selected: #ECF2EF;
+
+  /* 描边：细线为主，表格靠线不靠色块 */
+  --line: #E5E0D4;
+  --line-strong: #CFC8B8;
+
+  /* 墨色：偏绿的中性黑，三级层次 */
+  --ink-1: #1B2420;
+  --ink-2: #4E5853;
+  --ink-3: #7E8781;
+  --ink-inverse: #F6F4EE;
+
+  /* 主色：深墨绿 */
+  --brand: #1F4D3F;
+  --brand-strong: #163A2F;
+  --brand-soft: #E7EFEB;
+  --brand-line: #BFD2C9;
+
+  /* 语义色：琥珀=等待/待办，砖红=驳回/拒绝，墨绿=已认账，灰蓝=在途 */
+  --warn: #A85B0B;
+  --warn-soft: #FBF1E1;
+  --warn-line: #E7D3AE;
+  --danger: #A8261F;
+  --danger-soft: #FAEBE9;
+  --danger-line: #EBC5C1;
+  --ok: #2C6B4F;
+  --ok-soft: #E8F1EC;
+  --ok-line: #C4DACE;
+  --info: #2C5C86;
+  --info-soft: #E9F0F6;
+  --info-line: #C3D5E5;
+  --amber-mark: #E0B872;
+
+  /* 侧栏：深墨绿，与纸白内容区形成明确分区 */
+  --nav-bg: #14342B;
+  --nav-ink: #C4D2CC;
+  --nav-ink-active: #FFFFFF;
+  --nav-active-bg: rgba(255, 255, 255, 0.10);
+  --nav-line: rgba(255, 255, 255, 0.10);
+  --nav-label: rgba(255, 255, 255, 0.40);
+
+  /* 字体：标题用衬线（凭证抬头感），正文用无衬线，编号用等宽 */
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", system-ui, -apple-system, sans-serif;
+  --font-serif: "Source Han Serif SC", "Noto Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+
+  /* 字号：正文 13–14，标题 24，标签 11–12 */
+  --fs-11: 11px;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-20: 20px;
+  --fs-24: 24px;
+  --fs-28: 28px;
+
+  /* 间距：4 的倍数 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* 圆角：账簿感用小圆角，不做胶囊 */
+  --r-sm: 2px;
+  --r-md: 4px;
+  --r-lg: 6px;
+
+  /* 阴影：几乎不用，靠描边分层；只有浮层有阴影 */
+  --shadow-1: 0 1px 0 rgba(27, 36, 32, 0.04);
+  --shadow-2: 0 8px 28px rgba(20, 32, 28, 0.18);
+
+  /* 布局 */
+  --nav-w: 224px;
+  --topbar-h: 48px;
+  --detail-w: 460px;
+  --rail-w: 300px;
+}

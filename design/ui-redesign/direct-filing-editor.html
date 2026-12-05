@@ -1,0 +1,483 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>直报填报 #11 · 报销管理（重设计评审稿）</title>
+  <link rel="stylesheet" href="assets/tokens.css" />
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body data-state="draft">
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">账</span>
+      <span>
+        <span class="brand-name">报销管理</span>
+        <span class="brand-sub">RMB · EDL</span>
+      </span>
+    </div>
+    <nav class="nav">
+      <a class="nav-item" href="todo.html">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4h10M3 8h10M3 12h6"/></svg>
+        待办
+        <span class="nav-count">2</span>
+      </a>
+      <a class="nav-item is-active" href="direct-filings.html">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M4 2h6l3 3v9H4z"/><path d="M10 2v3h3"/></svg>
+        直报
+      </a>
+      <div class="nav-group-label">备用金</div>
+      <a class="nav-item is-sub" href="#">申请</a>
+      <a class="nav-item is-sub" href="#">填报</a>
+      <a class="nav-item is-sub" href="#">结清</a>
+      <div class="nav-group-label">组织与员工</div>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6" cy="5.5" r="2.2"/><path d="M2 13c0-2.2 1.8-3.6 4-3.6s4 1.4 4 3.6"/><path d="M11 4.2a2 2 0 010 3.6M12.6 13c0-1.5-.7-2.5-1.6-3.1"/></svg>
+        公司开票信息
+      </a>
+    </nav>
+    <div class="nav-foot">
+      <span class="avatar">张</span>
+      <span>张三 · E1001</span>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb"><span>报销管理</span><span>/</span><a href="direct-filings.html">直报</a><span>/</span><b>直报填报 #11</b></div>
+      <div class="topbar-right">
+        <span class="chip chip-warn">待办 2</span>
+        <span class="who"><span class="who-name">张三</span><span class="who-id">E1001 · 员工</span></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <a class="back-link" href="direct-filings.html">← 返回直报填报</a>
+
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">
+            直报填报 #11
+            <span class="chip" data-state-only="draft">草稿</span>
+            <span class="chip chip-danger" data-state-only="rejected">已驳回</span>
+            <span class="chip chip-ok" data-state-only="effective">已认账</span>
+            <span class="chip plain" data-state-only="draft rejected">第 1 轮</span>
+            <span class="chip plain" data-state-only="effective">第 2 轮</span>
+          </h1>
+          <p class="page-sub" data-state-only="draft">草稿可整单修改；提交前不会产生费用申请与往来账户。</p>
+          <p class="page-sub" data-state-only="rejected">驳回后可整单修改后再次提交；申请与往来账户沿用同一份。</p>
+          <p class="page-sub" data-state-only="effective">已认账，本轮材料只读。</p>
+        </div>
+        <div class="page-actions" data-state-only="draft rejected">
+          <button class="btn btn-danger" data-open="abandon">作废</button>
+          <button class="btn" data-state-only="draft" disabled title="有未保存的修改">提交填报</button>
+          <button class="btn btn-primary" data-state-only="rejected">提交填报</button>
+          <button class="btn btn-primary" data-state-only="draft">保存草稿</button>
+          <button class="btn btn-primary" data-state-only="rejected">保存草稿</button>
+        </div>
+      </div>
+
+      <div data-state-only="draft" style="margin-bottom:16px">
+        <div class="banner banner-warn">
+          <span class="banner-mark">存</span>
+          <div>
+            <p class="banner-title">有未保存的修改</p>
+            <p class="banner-desc">保存后才会写入草稿；提交按钮在保存前不可用。</p>
+          </div>
+        </div>
+      </div>
+      <div data-state-only="rejected" style="margin-bottom:16px">
+        <div class="banner banner-danger">
+          <span class="banner-mark">驳</span>
+          <div>
+            <p class="banner-title">第 1 轮被驳回：票据与消费金额不一致，请核对后重提</p>
+            <p class="banner-desc">驳回人 李四（E1002），2026-12-03 17:20:05。修改材料后再次提交，申请与往来账户沿用同一份。</p>
+          </div>
+        </div>
+      </div>
+      <div data-state-only="effective" style="margin-bottom:16px">
+        <div class="banner banner-ok">
+          <span class="banner-mark">认</span>
+          <div>
+            <p class="banner-title">已认账</p>
+            <p class="banner-desc">费用申请编号 #41，往来账户已开立；本轮材料只读。</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="editor">
+        <div>
+          <!-- 申请信息 -->
+          <section class="sheet">
+            <div class="sheet-head">
+              <h2 class="sheet-title">申请信息</h2>
+              <span class="muted" style="font-size:12px">申请人与公司信息取自主数据，本页不可修改</span>
+            </div>
+            <div class="sheet-body">
+              <dl class="dl">
+                <div class="dl-item"><dt>申请人</dt><dd>张三（E1001）</dd></div>
+                <div class="dl-item"><dt>收款账户</dt><dd class="mono">6222 0202 0000 1234<span class="muted">（张三）</span></dd></div>
+                <div class="dl-item"><dt>公司抬头</dt><dd>示例公司</dd></div>
+                <div class="dl-item"><dt>纳税人识别号</dt><dd class="mono">91310000TEST</dd></div>
+              </dl>
+
+              <div data-state-only="draft rejected" style="margin-top:14px">
+                <div class="field">
+                  <label class="field-label" for="purpose">公务事由<span class="req">*</span></label>
+                  <span class="field-count">6 / 200</span>
+                  <textarea class="textarea" id="purpose">客户答谢餐叙</textarea>
+                </div>
+                <div class="field">
+                  <label class="field-label" for="cost-center">费用归属<span class="req">*</span></label>
+                  <select class="select" id="cost-center">
+                    <option value="CC-MKT-BRAND" selected>CC-MKT-BRAND 市场部-品牌组</option>
+                    <option value="CC-RD-PLATFORM">CC-RD-PLATFORM 研发中心-平台组</option>
+                    <option value="CC-HR-TRAIN">CC-HR-TRAIN 人力资源部-培训组</option>
+                  </select>
+                </div>
+              </div>
+
+              <dl class="dl one" data-state-only="effective" style="margin-top:14px">
+                <div class="dl-item"><dt>公务事由</dt><dd>客户答谢餐叙</dd></div>
+                <div class="dl-item"><dt>费用归属</dt><dd>市场部-品牌组<span class="muted mono"> CC-MKT-BRAND</span></dd></div>
+              </dl>
+            </div>
+          </section>
+
+          <!-- 报销明细 -->
+          <section class="sheet">
+            <div class="sheet-head">
+              <h2 class="sheet-title">报销明细<span class="no">2 行</span></h2>
+              <button class="btn btn-sm" data-state-only="draft rejected">添加明细</button>
+            </div>
+            <div class="sheet-body tight">
+              <table class="ledger">
+                <thead>
+                  <tr>
+                    <th style="width:110px">消费日期</th>
+                    <th>场景 / 类型</th>
+                    <th class="num" style="width:130px">消费金额</th>
+                    <th style="width:190px">票据</th>
+                    <th class="num" style="width:130px">报销金额</th>
+                    <th class="col-actions" style="width:110px">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">2026/12/02</td>
+                    <td>客户答谢餐叙<span class="muted"> / 餐饮费（个人垫付）</span></td>
+                    <td class="num">880.00</td>
+                    <td><span class="chip chip-mono plain">DEV-INV-0201</span></td>
+                    <td class="num">880.00</td>
+                    <td class="col-actions"><span class="row-actions"><button class="link">修改</button><button class="link link-danger">移除</button></span></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">2026/12/03</td>
+                    <td>客户答谢餐叙-场地布置<span class="muted"> / 会务费（个人垫付）</span></td>
+                    <td class="num">400.00</td>
+                    <td>
+                      <span data-state-only="draft"><span class="chip chip-warn">缺票据</span></span>
+                      <span data-state-only="rejected effective"><span class="chip chip-mono plain">DEV-INV-0202</span></span>
+                    </td>
+                    <td class="num">400.00</td>
+                    <td class="col-actions"><span class="row-actions"><button class="link">修改</button><button class="link link-danger">移除</button></span></td>
+                  </tr>
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colspan="4">合计</td>
+                    <td class="num">1,280.00</td>
+                    <td class="col-actions"></td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          </section>
+
+          <!-- 材料 -->
+          <section class="sheet" data-state-only="draft rejected">
+            <div class="sheet-head">
+              <h2 class="sheet-title">材料</h2>
+              <span class="muted" style="font-size:12px">被明细征召的消费不可修改或作废</span>
+            </div>
+            <div class="sheet-body" data-state-only="draft">
+              <div class="banner banner-warn">
+                <span class="banner-mark">票</span>
+                <div>
+                  <p class="banner-title">本单有 1 张已选未配对票据</p>
+                  <p class="banner-desc">DEV-INV-0202。草稿可以暂存；提交前必须全部配对。</p>
+                </div>
+              </div>
+            </div>
+            <div class="tabs in-sheet" data-tabs>
+              <button class="tab is-active" data-tab="entries">消费登记 <span class="count">3</span></button>
+              <button class="tab" data-tab="invoices">票据登记 <span class="count">3</span></button>
+            </div>
+            <div class="sheet-body tight" data-panel="entries">
+              <table class="ledger">
+                <thead>
+                  <tr>
+                    <th style="width:110px">消费日期</th>
+                    <th>场景</th>
+                    <th style="width:96px">类型</th>
+                    <th style="width:104px">支付方式</th>
+                    <th class="num" style="width:130px">金额</th>
+                    <th style="width:110px">状态</th>
+                    <th class="col-actions" style="width:110px">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">2026/12/02</td>
+                    <td>客户答谢餐叙</td>
+                    <td>餐饮费</td>
+                    <td>个人垫付</td>
+                    <td class="num">880.00</td>
+                    <td><span class="chip">已被占用</span></td>
+                    <td class="col-actions muted">—</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">2026/12/03</td>
+                    <td>客户答谢餐叙-场地布置</td>
+                    <td>会务费</td>
+                    <td>个人垫付</td>
+                    <td class="num">400.00</td>
+                    <td><span class="chip">已被占用</span></td>
+                    <td class="col-actions muted">—</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">2026/12/01</td>
+                    <td>市内交通</td>
+                    <td>交通费</td>
+                    <td>个人垫付</td>
+                    <td class="num">126.00</td>
+                    <td><span class="chip chip-ok">可用</span></td>
+                    <td class="col-actions"><span class="row-actions"><button class="link">修改</button><button class="link link-danger">作废</button></span></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="sheet-foot">
+                <span>登记消费后才能添加到报销明细</span>
+                <button class="btn btn-sm">登记消费</button>
+              </div>
+            </div>
+            <div class="sheet-body tight" data-panel="invoices" hidden>
+              <table class="ledger">
+                <thead>
+                  <tr>
+                    <th style="width:170px">发票号码</th>
+                    <th style="width:150px">代码</th>
+                    <th style="width:110px">开票日期</th>
+                    <th class="num" style="width:130px">票面金额</th>
+                    <th style="width:190px">状态</th>
+                    <th style="width:130px">占用</th>
+                    <th class="col-actions" style="width:110px">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">DEV-INV-0201</td>
+                    <td class="mono">DEV-CODE-0201</td>
+                    <td class="mono">2026/12/02</td>
+                    <td class="num">880.00</td>
+                    <td><span class="chip chip-ok">已准入</span></td>
+                    <td><span class="chip chip-info">本单已配对</span></td>
+                    <td class="col-actions"><button class="link link-danger">移出本单</button></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">DEV-INV-0202</td>
+                    <td class="mono">DEV-CODE-0202</td>
+                    <td class="mono">2026/12/03</td>
+                    <td class="num">400.00</td>
+                    <td><span class="chip chip-ok">已准入</span></td>
+                    <td>
+                      <span data-state-only="draft"><span class="chip chip-warn">本单未配对</span></span>
+                      <span data-state-only="rejected"><span class="chip chip-info">本单已配对</span></span>
+                    </td>
+                    <td class="col-actions"><button class="link link-danger">移出本单</button></td>
+                  </tr>
+                  <tr>
+                    <td class="mono">DEV-INV-9999</td>
+                    <td class="mono muted">—</td>
+                    <td class="mono">2026/12/01</td>
+                    <td class="num">88.00</td>
+                    <td>
+                      <span class="chip chip-danger">已拒绝</span>
+                      <div class="cell-sub" style="color:var(--danger)">税务验真未通过</div>
+                    </td>
+                    <td class="muted">—</td>
+                    <td class="col-actions"><button class="link">重验</button></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div class="sheet-foot">
+                <span>购买方须与公司登记一致；先选入本单，再与一条明细配对</span>
+                <button class="btn btn-sm">收票</button>
+              </div>
+            </div>
+          </section>
+
+          <!-- 办理记录 -->
+          <section class="sheet" data-state-only="rejected">
+            <div class="sheet-head">
+              <h2 class="sheet-title">办理记录</h2>
+              <span class="muted" style="font-size:12px">第 1 轮</span>
+            </div>
+            <div class="sheet-body">
+              <ul class="timeline">
+                <li class="tl-item">
+                  <div class="tl-time">2026-12-02 16:40:12</div>
+                  <div class="tl-text">提交填报（张三）</div>
+                  <div class="tl-note">费用申请 #41 成立，往来账户开立</div>
+                </li>
+                <li class="tl-item is-bad is-current">
+                  <div class="tl-time">2026-12-03 17:20:05</div>
+                  <div class="tl-text">驳回（李四）</div>
+                  <div class="tl-note">票据与消费金额不一致，请核对后重提</div>
+                </li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="sheet" data-state-only="effective">
+            <div class="sheet-head">
+              <h2 class="sheet-title">办理记录</h2>
+              <span class="muted" style="font-size:12px">第 2 轮</span>
+            </div>
+            <div class="sheet-body">
+              <ul class="timeline">
+                <li class="tl-item">
+                  <div class="tl-time">2026-12-02 16:40:12</div>
+                  <div class="tl-text">提交填报（张三）</div>
+                  <div class="tl-note">费用申请 #41 成立，往来账户开立</div>
+                </li>
+                <li class="tl-item is-bad">
+                  <div class="tl-time">2026-12-03 17:20:05</div>
+                  <div class="tl-text">驳回（李四）</div>
+                  <div class="tl-note">票据与消费金额不一致，请核对后重提</div>
+                </li>
+                <li class="tl-item">
+                  <div class="tl-time">2026-12-04 10:02:31</div>
+                  <div class="tl-text">再次提交（张三，第 2 轮）</div>
+                </li>
+                <li class="tl-item is-current">
+                  <div class="tl-time">2026-12-04 10:15:20</div>
+                  <div class="tl-text">批准并认账（李四）</div>
+                  <div class="tl-note">冲减往来、消耗预算</div>
+                </li>
+              </ul>
+              <dl class="dl" style="margin-top:14px">
+                <div class="dl-item"><dt>提交时间</dt><dd class="mono">2026-12-04 10:02:31</dd></div>
+                <div class="dl-item"><dt>生效时间</dt><dd class="mono">2026-12-04 10:15:20</dd></div>
+                <div class="dl-item"><dt>费用申请</dt><dd class="mono">#41</dd></div>
+                <div class="dl-item"><dt>轮次</dt><dd>第 2 轮</dd></div>
+              </dl>
+            </div>
+          </section>
+        </div>
+
+        <!-- 右侧：单据摘要与门禁 -->
+        <aside class="rail">
+          <section class="sheet">
+            <div class="amount-hero">
+              <div class="label">报销合计</div>
+              <div class="value">1,280.00<span class="cur">CNY</span></div>
+            </div>
+            <div class="sheet-body">
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>明细</dt><dd>2 行</dd></div>
+                <div class="dl-item"><dt>票据</dt><dd>2 张<span class="muted" data-state-only="draft">（1 张未配对）</span></dd></div>
+                <div class="dl-item" data-state-only="draft rejected"><dt>提交轮次</dt><dd>第 1 轮</dd></div>
+                <div class="dl-item" data-state-only="effective"><dt>提交轮次</dt><dd>第 2 轮</dd></div>
+                <div class="dl-item" data-state-only="draft"><dt>费用申请</dt><dd class="muted">提交时成立</dd></div>
+                <div class="dl-item" data-state-only="rejected effective"><dt>费用申请</dt><dd class="mono">#41</dd></div>
+                <div class="dl-item" data-state-only="draft"><dt>往来账户</dt><dd class="muted">提交时开立</dd></div>
+                <div class="dl-item" data-state-only="rejected effective"><dt>往来账户</dt><dd>已开立</dd></div>
+              </dl>
+            </div>
+          </section>
+
+          <section class="sheet" data-state-only="draft rejected">
+            <div class="sheet-head">
+              <h2 class="sheet-title">提交门禁</h2>
+              <span class="muted" style="font-size:12px">全部满足才能提交</span>
+            </div>
+            <div class="sheet-body">
+              <ul class="gates" data-state-only="draft">
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>收款账户已配置<span class="gate-why">6222 0202 0000 1234（张三）</span></span></li>
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>公司抬头与纳税人识别号已配置<span class="gate-why">示例公司 / 91310000TEST</span></span></li>
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>至少一条报销明细<span class="gate-why">2 行</span></span></li>
+                <li class="gate is-no"><span class="gate-mark">!</span><span>票据全部配对<span class="gate-why">1 张未配对：DEV-INV-0202</span></span></li>
+                <li class="gate is-no"><span class="gate-mark">!</span><span>材料已保存<span class="gate-why">当前有未保存的修改</span></span></li>
+              </ul>
+              <ul class="gates" data-state-only="rejected">
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>收款账户已配置<span class="gate-why">6222 0202 0000 1234（张三）</span></span></li>
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>公司抬头与纳税人识别号已配置<span class="gate-why">示例公司 / 91310000TEST</span></span></li>
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>至少一条报销明细<span class="gate-why">2 行</span></span></li>
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>票据全部配对<span class="gate-why">2 张</span></span></li>
+                <li class="gate is-ok"><span class="gate-mark">✓</span><span>材料已保存</span></li>
+              </ul>
+            </div>
+          </section>
+
+          <section class="sheet" data-state-only="effective">
+            <div class="sheet-head">
+              <h2 class="sheet-title">认账结果</h2>
+            </div>
+            <div class="sheet-body">
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>生效时间</dt><dd class="mono">2026-12-04 10:15:20</dd></div>
+                <div class="dl-item"><dt>费用申请</dt><dd class="mono">#41</dd></div>
+                <div class="dl-item"><dt>往来账户</dt><dd>已开立</dd></div>
+                <div class="dl-item"><dt>审批职责</dt><dd>财务审批</dd></div>
+              </dl>
+            </div>
+          </section>
+        </aside>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 作废填报 -->
+<div class="modal-backdrop" id="abandon">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 class="modal-title">作废直报填报</h3>
+      <button class="icon-btn" data-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="banner banner-danger" style="margin-bottom:16px">
+        <span class="banner-mark">废</span>
+        <div>
+          <p class="banner-title">作废后该填报进入终态并释放占用</p>
+          <p class="banner-desc">已提交过的填报不能作废；作废记录随填报留痕。</p>
+        </div>
+      </div>
+      <div class="field">
+        <label class="field-label" for="abandon-reason">放弃原因</label>
+        <textarea class="textarea" id="abandon-reason" placeholder="填写作废原因"></textarea>
+        <div class="field-hint">随填报留痕，便于日后追溯。</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn btn-danger" data-close>确认作废</button>
+    </div>
+  </div>
+</div>
+
+<!-- 评审用状态预览 -->
+<div class="review-bar">
+  <span>评审预览</span>
+  <div class="seg">
+    <button class="is-active" data-set-state="draft">草稿</button>
+    <button data-set-state="rejected">已驳回</button>
+    <button data-set-state="effective">已认账</button>
+  </div>
+</div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

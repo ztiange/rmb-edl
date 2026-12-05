@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>UI 重设计评审稿 · 报销管理</title>
+  <link rel="stylesheet" href="assets/tokens.css" />
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body>
+<main class="review-page">
+  <span class="chip chip-brand">评审稿 · 2026-12-04</span>
+  <h1 style="margin-top:12px">报销管理 · UI 重设计</h1>
+  <p class="review-lead">方向：<b>财务账簿感</b> —— 暖纸白底、深墨绿主色、细线表格、凭证式详情。目标是把「金额、状态、留痕」三件事放到视线最前面，把 antd 默认的卡片堆叠换成单据式层级。已确认的约束：保持 antd 5 底座，本轮只出静态页供审查。</p>
+
+  <h2>1 · 页面</h2>
+  <div class="review-nav">
+    <a class="review-card" href="todo.html">
+      <div class="t">待办中心 + 任务办理</div>
+      <div class="d">左清单 + 右常驻详情。覆盖报销审批、备用金申请审批、资金办理、资金匹配四类任务；审批意见、整单详情、流水核对弹窗可点开。</div>
+      <div class="go">打开 →</div>
+    </a>
+    <a class="review-card" href="direct-filings.html">
+      <div class="t">直报填报列表</div>
+      <div class="d">状态筛选页签、展开行看归属与留痕、新建弹窗。演示「草稿 / 待审批 / 已驳回 / 已认账 / 已结清」的状态层级。</div>
+      <div class="go">打开 →</div>
+    </a>
+    <a class="review-card" href="direct-filing-editor.html">
+      <div class="t">直报填报编辑器</div>
+      <div class="d">主栏（申请信息 / 明细 / 材料 / 办理记录）+ 右侧单据摘要与提交门禁。右下角可切换 草稿 / 已驳回 / 已认账 三态。</div>
+      <div class="go">打开 →</div>
+    </a>
+  </div>
+
+  <h2>2 · 设计方向</h2>
+  <div class="swatches">
+    <div class="swatch"><div class="tone" style="background:#F6F4EE"></div><div class="meta"><b>画布</b>#F6F4EE 暖纸白</div></div>
+    <div class="swatch"><div class="tone" style="background:#FFFFFF"></div><div class="meta"><b>单据面</b>#FFFFFF</div></div>
+    <div class="swatch"><div class="tone" style="background:#1F4D3F"></div><div class="meta"><b>主色</b>#1F4D3F 深墨绿</div></div>
+    <div class="swatch"><div class="tone" style="background:#14342B"></div><div class="meta"><b>侧栏</b>#14342B</div></div>
+    <div class="swatch"><div class="tone" style="background:#A85B0B"></div><div class="meta"><b>等待 / 待办</b>#A85B0B 琥珀</div></div>
+    <div class="swatch"><div class="tone" style="background:#A8261F"></div><div class="meta"><b>驳回 / 拒绝</b>#A8261F 砖红</div></div>
+  </div>
+  <ul class="note-list">
+    <li><b>字体</b>：页面与单据标题用衬线（凭证抬头感），正文用无衬线，编号与票号用等宽，金额统一 tabular-nums。</li>
+    <li><b>层级</b>：靠细线与留白分层，几乎不用阴影；圆角 2–6px，不做胶囊。浮层（弹窗）才有阴影。</li>
+    <li><b>状态</b>：方角标签 + 方形色点，颜色只承担语义（等待 / 驳回 / 已认账 / 在途），不用满底色抢视线。</li>
+    <li><b>金额</b>：右对齐等宽数字，币种小字跟随，合计行加粗并加顶线。待办清单不显示金额——清单只呈现任务壳事实。</li>
+    <li><b>布局</b>：待办用主从（清单 + 常驻详情办理），编辑器用主栏 + 右侧单据摘要与门禁清单。</li>
+  </ul>
+
+  <h2>3 · 相对现状改了什么</h2>
+  <table class="spec-table">
+    <thead>
+      <tr><th style="width:26%">现状</th><th style="width:34%">新设计</th><th>为什么</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>ProLayout 默认主题，未定制 token</td><td>深墨绿侧栏 + 暖纸白画布 + 集中 token</td><td>现状与 antd 默认无差别，缺品牌与层级；token 集中后可直接映射到 theme。</td></tr>
+      <tr><td>待办每条一张 Card，点开 Drawer 办理</td><td>左清单 + 右常驻详情，动作在详情底部</td><td>按等待时长逐条处理时少一次开合；详情与办理仍分离（清单只有任务壳）。</td></tr>
+      <tr><td>门禁散落成多条 Alert</td><td>右侧「提交门禁」清单，逐条可勾验</td><td>现有 5 类提示要用户自己拼「还差什么」；清单把同一批规则变成一份状态。</td></tr>
+      <tr><td>状态用 antd Tag 满底色</td><td>方角标签 + 方形色点</td><td>密集表格里满底色抢视线，且与金额的主次不清。</td></tr>
+      <tr><td>表格无对齐规范</td><td>金额等宽右对齐、编号等宽、合计行加粗</td><td>财务表首先要比数字；现状 formatMoney 未做对齐。</td></tr>
+      <tr><td>流水核对提交后才报净额不符</td><td>勾选即试算净额，不等额当场判红</td><td>净额规则是硬约束，前置反馈省一次往返；规则本身不变。</td></tr>
+      <tr><td>列表无筛选</td><td>状态页签 + 计数</td><td>草稿与已驳回是本人最高频入口。</td></tr>
+      <tr><td>详情用带边框的 Descriptions</td><td>凭证式字段（标签左、值右、细线分隔）</td><td>更像单据，字段密度更高，也便于右侧窄栏排版。</td></tr>
+    </tbody>
+  </table>
+
+  <h2>4 · token → antd 5 映射</h2>
+  <table class="spec-table">
+    <thead>
+      <tr><th style="width:32%">CSS 变量</th><th style="width:30%">antd token</th><th>说明</th></tr>
+    </thead>
+    <tbody>
+      <tr><td><code>--bg-canvas</code> #F6F4EE</td><td><code>colorBgLayout</code></td><td>页面底色</td></tr>
+      <tr><td><code>--bg-surface</code> / <code>--bg-inset</code></td><td><code>colorBgContainer</code> / <code>colorFillAlter</code></td><td>单据面与表头底色</td></tr>
+      <tr><td><code>--ink-1/2/3</code></td><td><code>colorText</code> / <code>colorTextSecondary</code> / <code>colorTextTertiary</code></td><td>三级墨色</td></tr>
+      <tr><td><code>--brand</code> #1F4D3F</td><td><code>colorPrimary</code>（Hover <code>#163A2F</code>、Bg <code>#E7EFEB</code>）</td><td>按钮、选中、链接</td></tr>
+      <tr><td><code>--line</code> / <code>--line-strong</code></td><td><code>colorBorderSecondary</code> / <code>colorBorder</code></td><td>表格细线与控件描边</td></tr>
+      <tr><td><code>--warn</code> / <code>--danger</code> / <code>--ok</code> / <code>--info</code></td><td><code>colorWarning</code> / <code>colorError</code> / <code>colorSuccess</code> / <code>colorInfo</code> 及各自 <code>*Bg</code></td><td>语义色，标签与提示条共用</td></tr>
+      <tr><td><code>--r-sm</code> 2px / <code>--r-md</code> 4px</td><td><code>borderRadius</code> 4、<code>borderRadiusSM</code> 2</td><td>小圆角，不用胶囊</td></tr>
+      <tr><td><code>--font-sans</code> / <code>--font-serif</code> / <code>--font-mono</code></td><td><code>fontFamily</code> + 标题与编号的自定义样式</td><td>标题衬线需自定义 h1/h2；编号走等宽类</td></tr>
+      <tr><td>表格</td><td><code>components.Table</code>：<code>headerBg</code> #FBFAF6、<code>headerColor</code> #7E8781、<code>borderColor</code> #E5E0D4、<code>rowHoverBg</code> #F5F2EA</td><td>账簿表的观感主要靠这四个</td></tr>
+      <tr><td>侧栏</td><td>ProLayout <code>token.sider</code>（菜单背景、选中态）+ 少量自定义 CSS</td><td>激活条与待办计数徽标需自定义</td></tr>
+      <tr><td>状态标签</td><td>以 <code>Tag</code> + className 覆盖，或自建 chip 组件</td><td>方角 + 方形色点，antd Tag 默认胶囊需覆盖</td></tr>
+    </tbody>
+  </table>
+
+  <h2>5 · 待确认</h2>
+  <div class="ask"><span class="n">Q1</span><span>待办用<b>主从（清单 + 常驻详情）</b>还是保留抽屉？主从在宽屏省一次开合，窄屏需退回抽屉；两种都要的话，详情组件可复用。</span></div>
+  <div class="ask"><span class="n">Q2</span><span><b>深墨绿侧栏</b>是否保留？浅色侧栏更保守，深色更能建立分区与品牌。</span></div>
+  <div class="ask"><span class="n">Q3</span><span>直报列表新增<b>状态筛选</b>与<b>费用归属列</b>是否纳入？（纯 UI 层，不动业务规则）</span></div>
+  <div class="ask"><span class="n">Q4</span><span>编辑器右侧<b>提交门禁清单</b>是否纳入？它把现有 5 类提示收敛为一份清单，门禁规则本身不变。</span></div>
+  <div class="ask"><span class="n">Q5</span><span>流水核对的<b>净额前置试算</b>是否纳入？规则不变（净额＝同方向合计－反方向合计，须等于安排金额），只把反馈提前到勾选时。</span></div>
+  <div class="ask"><span class="n">Q6</span><span><b>标题用衬线体</b>是否接受？macOS 走 Songti SC、Windows 走 SimSun，观感差异较大；要一致需引入 webfont。</span></div>
+
+  <h2>6 · 说明</h2>
+  <ul class="note-list">
+    <li><b>数据来源</b>：张三 / 李四、示例公司、<code>91310000TEST</code>、<code>CC-RD-PLATFORM</code>、发票号与流水号取自 <code>design/agent-driven/rounds/2026-12-04-advance/数据.md</code>；其余单据（#7–#11、备用金申请 #27 / #29 / #32）为演示占位，评审只看版式与层级，不看数值。</li>
+    <li><b>未新增业务规则</b>：门禁、状态、动作与后果文案均取自现有实现（<code>app/web/ui/src/pages/DirectFilingEditorPage.tsx</code>、<code>app/web/ui/src/components/TaskDetailDrawer.tsx</code>）。标为「建议新增」的只有筛选、门禁清单、净额前置试算三项。</li>
+    <li><b>待办清单不显示金额</b>：沿用现有约定——清单只呈现任务壳事实，金额与可办动作在详情里按 taskId 取。</li>
+    <li><b>无构建依赖</b>：直接双击 HTML 即可打开；交互只覆盖评审所需的切换、筛选与弹窗。</li>
+  </ul>
+</main>
+</body>
+</html>

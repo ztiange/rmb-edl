@@ -111,7 +111,8 @@ scripts/rmb-agent-pages.sh open      # 打开张三 3080、李四 3081 的 agent
 scripts/rmb-agent-pages.sh refresh   # 重开最新启动 URL；restart 用新 token 重启实例
 ```
 
-- `.dsh/skills/rmb-agent-dev/` 与 `.dsh/skills/rmb-agent-pages/` 是说明入口；具体命令在 `scripts/`。
+- `.agents/skills/rmb-agent-dev/` 与 `.agents/skills/rmb-agent-pages/` 是说明入口；具体命令在 `scripts/`。
+  项目级 skill 放在 `.agents/skills/`：DSH 与 Qoder 都按这个标准目录发现（DSH 另有 `.dsh/skills/`，只放仅 DSH 用的）。
 - 两个 DSH web 实例沿用全局 `rmb-agent-web` profile；`restart` 会写该 profile，需在终端运行（agent 沙箱会拦）。
 
 **不要对着 `target/` 里的 jar 直接 `java -jar` 跑开发环境。** Spring Boot 的嵌套 jar 是懒加载：

@@ -1,6 +1,5 @@
 package rmb.agent.authorder;
 
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 
@@ -23,7 +22,6 @@ import rmb.app.common.ApiRejection;
 import rmb.app.core.authorder.AdvanceSettlementCommands;
 import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
-import rmb.app.core.workflow.TaskCenter;
 import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.integration.AdvanceSettlementService;
 import rmb.domain.expenseaccount.ExpenseCurrentAccount;
@@ -37,7 +35,7 @@ import rmb.domain.organization.Employee;
  *
  * 发起按实际往来余额形成退款安排，金额由领域生成、调用方不传；随后为借款员工建立退款待办。
  * 声明「已办理」经领域入口同时结束任务，安排转入出纳的待匹配。
- * 出纳侧的付款待办理仍走 {@code /api/agent/arrangements}，两条待办不混。
+ * 出纳侧的付款待办理是另一类任务，两条待办在统一任务清单里各占一行。
  */
 @RestController
 @RequestMapping("/api/agent/advance-settlements")
@@ -47,9 +45,6 @@ public class AdvanceSettlementController {
 
     @Autowired
     private Subjects subjects;
-
-    @Autowired
-    private TaskCenter taskCenter;
 
     @Autowired
     private FundArrangementDAO arrangementDAO;
@@ -68,25 +63,6 @@ public class AdvanceSettlementController {
 
     @Autowired
     private WriteGuard guard;
-
-    // 本人名下在办的退款待办：任务表为准，已结束的任务不出现（REV-EXP-53）
-    @GetMapping
-    @RequiresAgentScope(AgentScopes.READ)
-    @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.SETTLE_ADVANCE)
-    @Transactional(readOnly = true)
-    public Facts.RefundSettlementList list() {
-        subjects.requireEmployee();
-        List<Facts.RefundSettlement> items = new ArrayList<>();
-        for (TaskCenter.EntityTask<AdvanceApplication> task : taskCenter.myRefundSettlements()) {
-            AdvanceApplication application = task.target();
-            FundArrangement refund = arrangementDAO.findRefundBySource(application.getId(), SOURCE);
-            if (refund == null || !Boolean.TRUE.equals(refund.isPending())) {
-                continue;
-            }
-            items.add(facts.of(application, refund, task.task().getGenDate()));
-        }
-        return new Facts.RefundSettlementList(java.time.Instant.now().toString(), items);
-    }
 
     @GetMapping("/{applicationId}")
     @RequiresAgentScope(AgentScopes.READ)

@@ -6,6 +6,8 @@ import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
 import App from './App';
 import { AuthProvider } from './auth/AuthContext';
+import { appTheme } from './theme';
+import './styles/global.css';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -16,7 +18,7 @@ const queryClient = new QueryClient({
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <ConfigProvider locale={zhCN}>
+      <ConfigProvider locale={zhCN} theme={appTheme}>
         <BrowserRouter>
           <AuthProvider>
             <App />

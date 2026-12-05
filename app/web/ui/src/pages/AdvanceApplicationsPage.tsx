@@ -26,6 +26,7 @@ import {
 } from '../api/authorder';
 import { PERM } from '../auth/permissions';
 import { errorText, formatDate, formatMoney } from '../utils/format';
+import LinkAction from '../components/LinkAction';
 
 // 状态由备用金形式生命周期判定，审批结论单列（驳回后修订期间仍可回看上一轮结论）
 const STATUS_TAGS: Record<AdvanceApplicationStatus, { color: string; text: string }> = {
@@ -269,27 +270,29 @@ export default function AdvanceApplicationsPage() {
                 if (record.status === 'draft') {
                   return (
                     <Space size={16}>
-                      <a onClick={() => openEditor('edit', record)}>修改</a>
+                      <LinkAction onClick={() => openEditor('edit', record)}>修改</LinkAction>
                       <Popconfirm
                         title="提交后方案冻结并进入审批，不能再修改"
                         okText="提交受理"
                         onConfirm={() => submitMutation.mutate(record.id)}
                       >
-                        <a>提交受理</a>
+                        <LinkAction>提交受理</LinkAction>
                       </Popconfirm>
-                      <a
+                      <LinkAction
                         onClick={() => {
                           abandonForm.resetFields();
                           setAbandonTarget(record);
                         }}
                       >
                         作废
-                      </a>
+                      </LinkAction>
                     </Space>
                   );
                 }
                 if (record.status === 'rejected') {
-                  return <a onClick={() => openEditor('revise', record)}>修订重提</a>;
+                  return (
+                    <LinkAction onClick={() => openEditor('revise', record)}>修订重提</LinkAction>
+                  );
                 }
                 return <span>{record.statusLabel}</span>;
               },

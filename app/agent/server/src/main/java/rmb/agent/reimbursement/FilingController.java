@@ -236,8 +236,9 @@ public class FilingController {
                 new ConfirmInChat.Item("报销单", "#" + id),
                 new ConfirmInChat.Item("事由", textOf(snapshot.purpose())),
                 new ConfirmInChat.Item("报销金额", snapshot.reimburseTotal() + " " + snapshot.currency()),
-                new ConfirmInChat.Item("明细/票据", snapshot.lineCount() + " 行 / "
-                        + snapshot.selectedInvoices().size() + " 张"),
+                new ConfirmInChat.Item("明细/票据", snapshot.lineCount() + " 行 / 已选 "
+                        + snapshot.selectedInvoices().size() + " 张（未配对 "
+                        + snapshot.unpairedInvoices().size() + " 张）"),
                 new ConfirmInChat.Item("提交后", "进入审批，提交后不可修改")));
         return detailOf(commands.submit(employee, id));
     }

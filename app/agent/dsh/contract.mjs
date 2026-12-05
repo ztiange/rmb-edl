@@ -148,13 +148,32 @@ const readEnum = tools.get('rmb_read').parameters.properties.objectType.enum
 assert(JSON.stringify(readEnum) === JSON.stringify(EXPECTED_READ_OBJECTS),
   `rmb_read 的对象枚举不符：${readEnum.join(',')}`)
 
+// 4.1 rmb_work 必须支持「不传参列清单、传 taskId 读详情」
+const workParams = tools.get('rmb_work').parameters
+assert(workParams.properties?.taskId, 'rmb_work 应支持 taskId 参数')
+assert((workParams.required ?? []).length === 0, 'rmb_work 的 taskId 应为可选')
+
+// 4.2 待办清单只有 rmb_work 一个来源：rmb_read 的分类对象缺 id 时必须直接报错，不许回落到列表
+for (const objectType of ['approval', 'filingApproval', 'arrangement', 'advanceSettlement']) {
+  const result = await tools.get('rmb_read').execute({ objectType })
+  assert(result.status === 'error', `rmb_read(${objectType}) 缺 id 时应报错，实际 ${result.status}`)
+}
+const missingId = await tools.get('rmb_read').execute({ objectType: 'candidates' })
+assert(missingId.status === 'error', 'rmb_read(candidates) 缺 id 时应报错')
+
 // 5. 能力限制清单必须覆盖全部工具（漏一个就等于该工具对会话不可见）
 assert(restricted !== null, '未注册工具限制')
 for (const name of EXPECTED_TOOLS) {
   assert(restricted.allow.includes(name), `限制清单漏了 ${name}`)
 }
-assert(restricted.allow.length === EXPECTED_TOOLS.length,
-  `限制清单多了未知工具：${restricted.allow.join(',')}`)
+// 业务工具之外只放开只读文件工具，写文件与 shell 一律不给
+const EXPECTED_FILE_TOOLS = ['read', 'glob', 'grep']
+for (const name of EXPECTED_FILE_TOOLS) {
+  assert(restricted.allow.includes(name), `限制清单漏了 ${name}`)
+}
+const unexpected = restricted.allow.filter(
+  (name) => !EXPECTED_TOOLS.includes(name) && !EXPECTED_FILE_TOOLS.includes(name))
+assert(unexpected.length === 0, `限制清单多了未知工具：${unexpected.join(',')}`)
 
 // 6. 提示段只有一段，且把 skill 拼进去了
 assert(sections.length === 1, `提示段应有且只有 1 个，实际 ${sections.length}`)

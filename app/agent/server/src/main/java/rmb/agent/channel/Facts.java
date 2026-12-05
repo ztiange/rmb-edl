@@ -62,9 +62,6 @@ public final class Facts {
     public record ApprovalDetail(String asOf, Approval approval) {
     }
 
-    public record ApprovalList(String asOf, List<Approval> items) {
-    }
-
     // 资金安排：声明与匹配都只登记事实，不判定到账。
     public record Arrangement(Long id, Long sourceId, String sourceType, String sourceDescription,
             String fundDirection, String counterpartyAccount, String amount, String currency,
@@ -72,9 +69,6 @@ public final class Facts {
     }
 
     public record ArrangementDetail(String asOf, Arrangement arrangement) {
-    }
-
-    public record ArrangementList(String asOf, List<Arrangement> items) {
     }
 
     public record Statement(Long id, String bankRef, String counterpartyAccount, String counterpartyName,
@@ -98,20 +92,25 @@ public final class Facts {
             String companyName, String companyAccountNo, String requestedAt, Actions actions) {
     }
 
-    public record RefundSettlementList(String asOf, List<RefundSettlement> items) {
-    }
-
     public record RefundSettlementDetail(String asOf, RefundSettlement settlement) {
     }
 
-    // 统一待办：任务驱动的入口——助手先看有哪些事要办，再看每件事能办什么。
-    // taskId/taskType 指向任务表的任务壳（流程任务与实体任务同一张表）；objectType/objectId 是办理对象。
-    public record WorkItem(Long taskId, String taskType, String objectType, Long objectId, String title,
-            String status, String amount, String currency, Actions actions) {
+    // 统一待办：清单只读任务壳，一条任务一行；业务金额、可办动作与业务状态都在详情里。
+    // sourceKind 区分流程任务与 Case 任务；targetType/targetId 是任务声明时的业务目标，
+    // declaration 是 Case 任务声明名（流程任务为空）。
+    public record TaskItem(Long taskId, String taskType, String taskName, String description, String status,
+            String since, String sourceKind, String targetType, Long targetId, String declaration) {
     }
 
-    public record Work(String asOf, List<WorkItem> items) {
+    public record TaskList(String asOf, List<TaskItem> items) {
     }
+
+    // 任务详情：objectType/objectId 指明办理对象（决定后续写端点），detail 是该对象的事实并自带可办动作。
+    // 无权限或该任务类型尚无详情适配时 detail 为空，blockedReason 说明卡在哪一步。
+    public record TaskDetail(String asOf, TaskItem task, String objectType, Long objectId, Object detail,
+            String blockedReason) {
+    }
+
     // ---- 直报填报（UC-02-03）----
     public record InvoiceRef(Long id, String invoiceNo, String invoiceCode) {
     }

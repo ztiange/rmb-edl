@@ -26,6 +26,7 @@ import {
 } from '../api/accessctl';
 import { ApiError } from '../api/client';
 import { errorText } from '../utils/format';
+import LinkAction from '../components/LinkAction';
 
 const ROLE_TAGS: Record<RoleStatus, { color: string; text: string }> = {
   active: { color: 'green', text: '启用' },
@@ -171,7 +172,7 @@ export default function RolesPage() {
         okButtonProps={{ danger: true }}
         onConfirm={() => revokeGrantMutation.mutate({ resourceCode, actionCode })}
       >
-        <a>撤销</a>
+        <LinkAction>撤销</LinkAction>
       </Popconfirm>
     );
 
@@ -351,7 +352,7 @@ export default function RolesPage() {
                       detail.members.map((accountId) => (
                         <Space key={accountId} size={12}>
                           <span>{accountId}</span>
-                          <a onClick={() => removeMemberMutation.mutate(accountId)}>移除</a>
+                          <LinkAction onClick={() => removeMemberMutation.mutate(accountId)}>移除</LinkAction>
                         </Space>
                       ))
                     )}

@@ -163,7 +163,7 @@ package rmb.domain.reimbursement.integration {
         inject approvalService : ReimbursementApprovalService
         inject caseTaskRefresh : CaseTaskRefreshPort
 
-        // 步骤 1（备用金模式）：引用已放款的备用金费用申请；币种与费用归属沿生效方案定格。
+        // 步骤 1（备用金模式）：引用已放款的备用金费用申请；币种、费用归属、事由与归属名称沿生效方案定格。
         // 同一申请至多一张活动报销单，已有活动单时不得再建（REV-EXP-55）。
         op createOrder(employee : Employee, application : AdvanceApplication) : ReimbursementOrder {
             Assert(employee !== null, '员工档案不能为空')
@@ -175,7 +175,7 @@ package rmb.domain.reimbursement.integration {
             Assert(orderDAO.activeOf(application.getId(), typeof(AdvanceApplication).getName()) === null,
                 '该费用申请已有活动报销单，不能再建')
             val createdOrder := orderDAO.^create(ref-build ApplicantRef(employee), ref-build ExpenseApplicationRef(application),
-                proposal.amount.currency, proposal.costCenter)
+                proposal.amount.currency, proposal.costCenter, proposal.costCenterName, proposal.purpose)
             // 新报销单成为唯一当前事项，关闭“继续报销或发起结清”的二选一任务。
             caseTaskRefresh.refresh(application)
             createdOrder

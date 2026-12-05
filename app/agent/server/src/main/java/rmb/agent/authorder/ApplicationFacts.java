@@ -31,6 +31,11 @@ public class ApplicationFacts {
     private ExpenseCurrentAccountDAO accountDAO;
 
     public Facts.Application of(AdvanceApplication application) {
+        return of(application, actions.forApplication(application));
+    }
+
+    // 动作口径随任务而来：余额二选一任务给的是「继续报销 / 发起结清」，不是申请自身的生命周期动作
+    public Facts.Application of(AdvanceApplication application, Facts.Actions available) {
         ApplicationProposal proposal = application.getCurrentProposal();
         ExpenseApplicationApproval approval = proposal == null ? null : approvalService.approvalOf(proposal);
         BigDecimal amount = proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getAmount();
@@ -57,7 +62,7 @@ public class ApplicationFacts {
                 approval == null || approval.getOutcome() == null ? null : approval.getOutcome().toString(),
                 approval == null ? null : approval.getDecisionComment(),
                 approval == null ? null : iso(approval.getDecidedAt()),
-                actions.forApplication(application));
+                available);
     }
 
     private static String iso(Date value) {

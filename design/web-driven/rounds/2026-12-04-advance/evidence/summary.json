@@ -1,0 +1,266 @@
+{
+  "finishedAt": "2026-12-04T15:33:51.875Z",
+  "total": 32,
+  "pass": 32,
+  "fail": 0,
+  "skip": 0,
+  "failedSteps": [],
+  "steps": [
+    {
+      "id": "A1",
+      "title": "张三登录并确认空待办",
+      "status": "pass",
+      "clicks": 1,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "A2",
+      "title": "新建备用金申请草稿",
+      "status": "pass",
+      "clicks": 2,
+      "fills": 2,
+      "navigations": 1
+    },
+    {
+      "id": "A3",
+      "title": "提交受理",
+      "status": "pass",
+      "clicks": 2,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "B1",
+      "title": "李四登录并在待办打开备用金审批",
+      "status": "pass",
+      "clicks": 2,
+      "fills": 0,
+      "navigations": 2
+    },
+    {
+      "id": "B2",
+      "title": "批准备用金申请",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 1,
+      "navigations": 1
+    },
+    {
+      "id": "C1",
+      "title": "待办打开资金办理任务",
+      "status": "pass",
+      "clicks": 1,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "C2",
+      "title": "登记已办理（放款声明）",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "D1",
+      "title": "导入错额流水 3400",
+      "status": "pass",
+      "clicks": 1,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "D2",
+      "title": "自动匹配错额流水应失败并给出下一步",
+      "status": "pass",
+      "clicks": 4,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "D3",
+      "title": "导入放款流水 3500",
+      "status": "pass",
+      "clicks": 1,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "D4",
+      "title": "自动匹配放款流水",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "N1",
+      "title": "放款后张三侧状态与任务",
+      "status": "pass",
+      "clicks": 0,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "E1",
+      "title": "从待办进入报销填报编辑器",
+      "status": "pass",
+      "clicks": 2,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "E2",
+      "title": "登记 3 笔消费",
+      "status": "pass",
+      "clicks": 6,
+      "fills": 15,
+      "navigations": 0
+    },
+    {
+      "id": "E3",
+      "title": "收票 3 张并验真",
+      "status": "pass",
+      "clicks": 7,
+      "fills": 12,
+      "navigations": 0
+    },
+    {
+      "id": "N4",
+      "title": "收一张验真不通过的票",
+      "status": "pass",
+      "clicks": 2,
+      "fills": 4,
+      "navigations": 0
+    },
+    {
+      "id": "E4",
+      "title": "把 3 张票选入本单",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 0
+    },
+    {
+      "id": "E5",
+      "title": "只保存两行明细",
+      "status": "pass",
+      "clicks": 5,
+      "fills": 0,
+      "navigations": 0
+    },
+    {
+      "id": "N2",
+      "title": "未配对时提交应被拒且材料保留",
+      "status": "pass",
+      "clicks": 2,
+      "fills": 0,
+      "navigations": 0
+    },
+    {
+      "id": "E6",
+      "title": "补齐第三行并保存",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 0
+    },
+    {
+      "id": "E7",
+      "title": "提交报销填报",
+      "status": "pass",
+      "clicks": 2,
+      "fills": 0,
+      "navigations": 0
+    },
+    {
+      "id": "F1",
+      "title": "待办打开报销审批并查看整单",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "F2",
+      "title": "批准报销单",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 1,
+      "navigations": 1
+    },
+    {
+      "id": "G1",
+      "title": "待办打开备用金余额并发起结清",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "G2",
+      "title": "待办打开备用金退款任务",
+      "status": "pass",
+      "clicks": 1,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "G3",
+      "title": "声明退款已办理",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "G4",
+      "title": "导入退款流水 200",
+      "status": "pass",
+      "clicks": 1,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "G5",
+      "title": "自动匹配退款流水",
+      "status": "pass",
+      "clicks": 3,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "G6",
+      "title": "终态核对（张三）",
+      "status": "pass",
+      "clicks": 0,
+      "fills": 0,
+      "navigations": 2
+    },
+    {
+      "id": "G7",
+      "title": "终态核对（李四）",
+      "status": "pass",
+      "clicks": 0,
+      "fills": 0,
+      "navigations": 2
+    },
+    {
+      "id": "N5",
+      "title": "越权直链与清单纪律",
+      "status": "pass",
+      "clicks": 0,
+      "fills": 0,
+      "navigations": 1
+    },
+    {
+      "id": "N6",
+      "title": "张三直链资金办理页",
+      "status": "pass",
+      "clicks": 0,
+      "fills": 0,
+      "navigations": 1
+    }
+  ]
+}

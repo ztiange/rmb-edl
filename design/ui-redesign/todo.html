@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>待办 · 报销管理（重设计评审稿）</title>
+  <link rel="stylesheet" href="assets/tokens.css" />
+  <link rel="stylesheet" href="assets/app.css" />
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="brand-mark">账</span>
+      <span>
+        <span class="brand-name">报销管理</span>
+        <span class="brand-sub">RMB · EDL</span>
+      </span>
+    </div>
+    <nav class="nav">
+      <a class="nav-item is-active" href="todo.html">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3 4h10M3 8h10M3 12h6"/></svg>
+        待办
+        <span class="nav-count">4</span>
+      </a>
+      <div class="nav-group-label">资金执行</div>
+      <a class="nav-item is-sub" href="#">资金办理</a>
+      <a class="nav-item is-sub" href="#">流水导入</a>
+      <div class="nav-group-label">组织与员工</div>
+      <a class="nav-item" href="#">
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="6" cy="5.5" r="2.2"/><path d="M2 13c0-2.2 1.8-3.6 4-3.6s4 1.4 4 3.6"/><path d="M11 4.2a2 2 0 010 3.6M12.6 13c0-1.5-.7-2.5-1.6-3.1"/></svg>
+        公司开票信息
+      </a>
+    </nav>
+    <div class="nav-foot">
+      <span class="avatar">李</span>
+      <span>李四 · E1002</span>
+    </div>
+  </aside>
+
+  <div class="main">
+    <header class="topbar">
+      <div class="crumb"><span>报销管理</span><span>/</span><b>待办</b></div>
+      <div class="topbar-right">
+        <span class="chip chip-warn">待办 4</span>
+        <span class="who"><span class="who-name">李四</span><span class="who-id">E1002 · 财务审批 / 出纳</span></span>
+      </div>
+    </header>
+
+    <main class="content">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">待办</h1>
+          <p class="page-sub">需要我处理的任务。一行一个任务，按等待时长排序，等待最久的最先处理；这件事是什么、能办什么，在右侧详情里读。</p>
+        </div>
+        <div class="page-actions">
+          <button class="btn btn-sm">刷新</button>
+        </div>
+      </div>
+
+      <div class="tabs">
+        <button class="tab is-active" data-filter="all">全部 <span class="count">4</span></button>
+        <button class="tab" data-filter="reimbursementApproval">报销审批 <span class="count">1</span></button>
+        <button class="tab" data-filter="advanceApproval">备用金申请审批 <span class="count">1</span></button>
+        <button class="tab" data-filter="arrangementPending">资金办理 <span class="count">1</span></button>
+        <button class="tab" data-filter="arrangementMatching">资金匹配 <span class="count">1</span></button>
+      </div>
+
+      <div class="workbench">
+        <section class="sheet">
+          <div class="sheet-head">
+            <h2 class="sheet-title">任务清单<span class="no">4 条</span></h2>
+            <span class="muted" style="font-size:12px">清单只呈现任务壳事实；金额与可办动作在详情里</span>
+          </div>
+          <div class="sheet-body tight">
+            <table class="ledger">
+              <thead>
+                <tr>
+                  <th style="width:96px">已等待</th>
+                  <th>任务</th>
+                  <th style="width:150px">类型</th>
+                  <th style="width:96px">来源</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="is-clickable" data-task="filing-approval" data-type="reimbursementApproval">
+                  <td><span class="wait is-long">1<span class="u"> 天</span></span></td>
+                  <td>
+                    <div class="cell-title">直报报销单待审批</div>
+                    <div class="cell-sub">张三 提交的直报填报，第 1 轮</div>
+                  </td>
+                  <td><span class="chip chip-info">报销审批</span></td>
+                  <td class="muted">流程任务</td>
+                </tr>
+                <tr class="is-clickable" data-task="fund-pending" data-type="arrangementPending">
+                  <td><span class="wait">6<span class="u"> 小时</span></span></td>
+                  <td>
+                    <div class="cell-title">备用金放款待办理</div>
+                    <div class="cell-sub">按安排金额对外付款，完成后登记已办理</div>
+                  </td>
+                  <td><span class="chip chip-brand">资金办理</span></td>
+                  <td class="muted">业务任务</td>
+                </tr>
+                <tr class="is-clickable" data-task="advance-approval" data-type="advanceApproval">
+                  <td><span class="wait">5<span class="u"> 小时</span></span></td>
+                  <td>
+                    <div class="cell-title">备用金申请待审批</div>
+                    <div class="cell-sub">张三 提交的备用金申请，第 1 轮</div>
+                  </td>
+                  <td><span class="chip chip-info">备用金申请审批</span></td>
+                  <td class="muted">流程任务</td>
+                </tr>
+                <tr class="is-clickable" data-task="fund-matching" data-type="arrangementMatching">
+                  <td><span class="wait">3<span class="u"> 小时</span></span></td>
+                  <td>
+                    <div class="cell-title">备用金退款待核对</div>
+                    <div class="cell-sub">已声明办理，等待流水确认到账</div>
+                  </td>
+                  <td><span class="chip chip-brand">资金匹配</span></td>
+                  <td class="muted">业务任务</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="sheet-foot">
+            <span>共 4 条</span>
+            <span>按等待时长排序，等待最久的最先处理</span>
+          </div>
+        </section>
+
+        <!-- 详情 1：报销审批 -->
+        <section class="detail" data-detail="filing-approval">
+          <div class="detail-scroll">
+            <div class="detail-head">
+              <div class="detail-meta">
+                <span class="chip chip-info">报销审批</span>
+                <span class="chip plain">流程任务</span>
+              </div>
+              <h2 class="detail-title">直报报销单待审批</h2>
+              <div class="detail-id">任务 #2041 · 已等待 1 天</div>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">任务</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>任务说明</dt><dd>张三 提交的直报填报，第 1 轮</dd></div>
+                <div class="dl-item"><dt>开始时间</dt><dd class="mono">2026-12-03 09:12:08</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">业务详情</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>申请人</dt><dd>张三（E1001）</dd></div>
+                <div class="dl-item"><dt>公务事由</dt><dd>北京出差（11/30–12/01）差旅报销</dd></div>
+                <div class="dl-item"><dt>费用归属</dt><dd>研发中心-平台组<span class="muted mono"> CC-RD-PLATFORM</span></dd></div>
+                <div class="dl-item"><dt>金额</dt><dd class="num strong">3,300.00 CNY</dd></div>
+                <div class="dl-item"><dt>提交轮次</dt><dd>第 1 轮</dd></div>
+                <div class="dl-item"><dt>审批职责</dt><dd>财务审批</dd></div>
+                <div class="dl-item"><dt>提交时间</dt><dd class="mono">2026-12-03 09:12:08</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">可办动作与后果</div>
+              <div class="conseq">
+                <div class="conseq-act">批准并认账</div>
+                <p class="conseq-text">整单批准后报销单即认账：冲减往来、消耗预算，差额方向形成补付安排。</p>
+              </div>
+              <div class="conseq is-bad">
+                <div class="conseq-act">驳回</div>
+                <p class="conseq-text">驳回后报销单回草稿，明细与征召占用保留，可修改后重提新轮次。</p>
+              </div>
+            </div>
+          </div>
+          <div class="detail-foot">
+            <button class="btn btn-primary"
+              data-decide
+              data-decide-title="批准并认账报销审批"
+              data-decide-kind="approve"
+              data-decide-text="整单批准后报销单即认账：冲减往来、消耗预算，差额方向形成补付安排。"
+              data-decide-ok="批准并认账">批准并认账</button>
+            <button class="btn btn-danger"
+              data-decide
+              data-decide-title="驳回报销审批"
+              data-decide-kind="reject"
+              data-decide-text="驳回后报销单回草稿，明细与征召占用保留，可修改后重提新轮次。"
+              data-decide-ok="驳回">驳回</button>
+            <span class="spacer"></span>
+            <button class="btn btn-sm" data-open="filing-sheet">查看整单</button>
+          </div>
+        </section>
+
+        <!-- 详情 2：资金办理 -->
+        <section class="detail" data-detail="fund-pending">
+          <div class="detail-scroll">
+            <div class="detail-head">
+              <div class="detail-meta">
+                <span class="chip chip-brand">资金办理</span>
+                <span class="chip plain">业务任务</span>
+              </div>
+              <h2 class="detail-title">备用金放款待办理</h2>
+              <div class="detail-id">任务 #2039 · 已等待 6 小时</div>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">任务</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>任务说明</dt><dd>按安排金额对外付款，完成后登记已办理</dd></div>
+                <div class="dl-item"><dt>开始时间</dt><dd class="mono">2026-12-04 04:20:31</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">业务详情</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>资金来源</dt><dd>备用金申请 #29 · 杭州调研</dd></div>
+                <div class="dl-item"><dt>资金方向</dt><dd>付款</dd></div>
+                <div class="dl-item"><dt>对方账户</dt><dd class="mono">6222 0202 0000 1234<span class="muted">（张三）</span></dd></div>
+                <div class="dl-item"><dt>安排金额</dt><dd class="num strong">2,800.00 CNY</dd></div>
+                <div class="dl-item"><dt>安排形成</dt><dd class="mono">2026-12-04 04:20:31</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">可办动作与后果</div>
+              <div class="conseq">
+                <div class="conseq-act">登记已办理</div>
+                <p class="conseq-text">登记后该安排转入资金匹配任务，等待流水确认。</p>
+              </div>
+            </div>
+          </div>
+          <div class="detail-foot">
+            <button class="btn btn-primary" data-open="declare">登记已办理</button>
+          </div>
+        </section>
+
+        <!-- 详情 3：备用金申请审批 -->
+        <section class="detail" data-detail="advance-approval">
+          <div class="detail-scroll">
+            <div class="detail-head">
+              <div class="detail-meta">
+                <span class="chip chip-info">备用金申请审批</span>
+                <span class="chip plain">流程任务</span>
+              </div>
+              <h2 class="detail-title">备用金申请待审批</h2>
+              <div class="detail-id">任务 #2042 · 已等待 5 小时</div>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">任务</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>任务说明</dt><dd>张三 提交的备用金申请，第 1 轮</dd></div>
+                <div class="dl-item"><dt>开始时间</dt><dd class="mono">2026-12-04 05:40:12</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">业务详情</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>申请人</dt><dd>张三（E1001）</dd></div>
+                <div class="dl-item"><dt>公务事由</dt><dd>上海客户拜访（12/08–12/09）</dd></div>
+                <div class="dl-item"><dt>费用归属</dt><dd>研发中心-平台组<span class="muted mono"> CC-RD-PLATFORM</span></dd></div>
+                <div class="dl-item"><dt>金额</dt><dd class="num strong">2,000.00 CNY</dd></div>
+                <div class="dl-item"><dt>审批职责</dt><dd>财务审批</dd></div>
+                <div class="dl-item"><dt>提交时间</dt><dd class="mono">2026-12-04 05:40:12</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">可办动作与后果</div>
+              <div class="conseq">
+                <div class="conseq-act">全额批准</div>
+                <p class="conseq-text">批准按原申请金额全额通过，申请随即生效并形成放款安排，转入出纳待办理。</p>
+              </div>
+              <div class="conseq is-bad">
+                <div class="conseq-act">驳回</div>
+                <p class="conseq-text">驳回释放本轮预算占用，申请退回可修订后重新提交。</p>
+              </div>
+            </div>
+          </div>
+          <div class="detail-foot">
+            <button class="btn btn-primary"
+              data-decide
+              data-decide-title="全额批准备用金申请审批"
+              data-decide-kind="approve"
+              data-decide-text="批准按原申请金额全额通过，申请随即生效并形成放款安排，转入出纳待办理。"
+              data-decide-ok="全额批准">全额批准</button>
+            <button class="btn btn-danger"
+              data-decide
+              data-decide-title="驳回备用金申请审批"
+              data-decide-kind="reject"
+              data-decide-text="驳回释放本轮预算占用，申请退回可修订后重新提交。"
+              data-decide-ok="驳回">驳回</button>
+          </div>
+        </section>
+
+        <!-- 详情 4：资金匹配 -->
+        <section class="detail" data-detail="fund-matching">
+          <div class="detail-scroll">
+            <div class="detail-head">
+              <div class="detail-meta">
+                <span class="chip chip-brand">资金匹配</span>
+                <span class="chip plain">业务任务</span>
+              </div>
+              <h2 class="detail-title">备用金退款待核对</h2>
+              <div class="detail-id">任务 #2040 · 已等待 3 小时</div>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">任务</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>任务说明</dt><dd>已声明办理，等待流水确认到账</dd></div>
+                <div class="dl-item"><dt>开始时间</dt><dd class="mono">2026-12-04 07:05:44</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">业务详情</div>
+              <dl class="dl one compact">
+                <div class="dl-item"><dt>资金来源</dt><dd>备用金申请 #27 · 成都参会（退款）</dd></div>
+                <div class="dl-item"><dt>资金方向</dt><dd>收款</dd></div>
+                <div class="dl-item"><dt>对方账户</dt><dd class="mono">6222 0202 0000 1234<span class="muted">（张三）</span></dd></div>
+                <div class="dl-item"><dt>安排金额</dt><dd class="num strong">200.00 CNY</dd></div>
+                <div class="dl-item"><dt>安排形成</dt><dd class="mono">2026-12-04 06:58:10</dd></div>
+                <div class="dl-item"><dt>声明人</dt><dd>张三（E1001）</dd></div>
+                <div class="dl-item"><dt>声明时间</dt><dd class="mono">2026-12-04 07:05:44</dd></div>
+              </dl>
+            </div>
+            <div class="detail-sec">
+              <div class="sec-label">可办动作与后果</div>
+              <div class="conseq">
+                <div class="conseq-act">核对流水</div>
+                <p class="conseq-text">净额＝同方向流水合计－反方向流水合计，须等于安排金额；流水按原金额全额计入。</p>
+              </div>
+            </div>
+          </div>
+          <div class="detail-foot">
+            <button class="btn btn-primary" data-open="match">核对流水</button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 审批意见 -->
+<div class="modal-backdrop" id="decision">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 class="modal-title" id="decision-title">批准并认账报销审批</h3>
+      <button class="icon-btn" data-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="banner banner-ok" id="decision-banner" style="margin-bottom:16px">
+        <span class="banner-mark" id="decision-mark">批</span>
+        <div><p class="banner-title" id="decision-text">整单批准后报销单即认账：冲减往来、消耗预算，差额方向形成补付安排。</p></div>
+      </div>
+      <div class="field">
+        <label class="field-label" id="decision-label" for="decision-comment">审批意见</label>
+        <textarea class="textarea" id="decision-comment" placeholder="填写审批意见，随单据留痕"></textarea>
+        <div class="field-hint" id="decision-hint">可留空</div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn btn-primary" id="decision-ok" data-close>批准并认账</button>
+    </div>
+  </div>
+</div>
+
+<!-- 整单详情（报销审批视角） -->
+<div class="modal-backdrop" id="filing-sheet">
+  <div class="modal wide" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 class="modal-title">报销单详情 #12</h3>
+      <div class="detail-meta">
+        <span class="chip chip-info">待审批</span>
+        <button class="icon-btn" data-close aria-label="关闭">×</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <dl class="dl">
+        <div class="dl-item span-2"><dt>公务事由</dt><dd>北京出差（11/30–12/01）差旅报销</dd></div>
+        <div class="dl-item"><dt>费用归属</dt><dd>研发中心-平台组</dd></div>
+        <div class="dl-item"><dt>报销合计</dt><dd class="num strong">3,300.00 CNY</dd></div>
+        <div class="dl-item"><dt>收款账户</dt><dd class="mono">6222 0202 0000 1234<span class="muted">（张三）</span></dd></div>
+        <div class="dl-item"><dt>提交轮次</dt><dd>第 1 轮</dd></div>
+        <div class="dl-item"><dt>提交时间</dt><dd class="mono">2026-12-03 09:12:08</dd></div>
+        <div class="dl-item"><dt>生效时间</dt><dd class="muted">—</dd></div>
+      </dl>
+      <table class="ledger" style="margin-top:14px">
+        <thead>
+          <tr>
+            <th style="width:110px">消费日期</th>
+            <th>场景</th>
+            <th style="width:96px">类型</th>
+            <th class="num" style="width:130px">消费金额</th>
+            <th class="num" style="width:130px">报销金额</th>
+            <th style="width:170px">票据</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="mono">2026/11/30</td>
+            <td>北京出差-往返机票</td>
+            <td>交通费</td>
+            <td class="num">1,200.00</td>
+            <td class="num">1,200.00</td>
+            <td><span class="chip chip-mono plain">DEV-INV-0001</span></td>
+          </tr>
+          <tr>
+            <td class="mono">2026/11/30</td>
+            <td>北京出差-住宿两晚</td>
+            <td>住宿费</td>
+            <td class="num">1,500.00</td>
+            <td class="num">1,500.00</td>
+            <td><span class="chip chip-mono plain">DEV-INV-0101</span></td>
+          </tr>
+          <tr>
+            <td class="mono">2026/12/01</td>
+            <td>北京出差-工作餐</td>
+            <td>餐饮费</td>
+            <td class="num">600.00</td>
+            <td class="num">600.00</td>
+            <td><span class="chip chip-mono plain">DEV-INV-0102</span></td>
+          </tr>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td colspan="3">合计</td>
+            <td class="num">3,300.00</td>
+            <td class="num">3,300.00</td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div class="modal-foot">
+      <span class="left">审批视角只读；办理动作在任务详情里发起</span>
+      <button class="btn" data-close>关闭</button>
+    </div>
+  </div>
+</div>
+
+<!-- 登记已办理确认 -->
+<div class="modal-backdrop" id="declare">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 class="modal-title">确认已完成网银办理？</h3>
+      <button class="icon-btn" data-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="banner banner-info" style="margin-bottom:16px">
+        <span class="banner-mark">办</span>
+        <div><p class="banner-title">登记后该安排转入资金匹配任务，等待流水确认。</p></div>
+      </div>
+      <dl class="dl one compact">
+        <div class="dl-item"><dt>资金来源</dt><dd>备用金申请 #29 · 杭州调研</dd></div>
+        <div class="dl-item"><dt>对方账户</dt><dd class="mono">6222 0202 0000 1234<span class="muted">（张三）</span></dd></div>
+        <div class="dl-item"><dt>安排金额</dt><dd class="num strong">2,800.00 CNY</dd></div>
+      </dl>
+    </div>
+    <div class="modal-foot">
+      <button class="btn" data-close>取消</button>
+      <button class="btn btn-primary" data-close>确认已办理</button>
+    </div>
+  </div>
+</div>
+
+<!-- 流水核对 -->
+<div class="modal-backdrop" id="match" data-direction="refund" data-amount="200.00">
+  <div class="modal wide" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h3 class="modal-title">流水核对</h3>
+      <button class="icon-btn" data-close aria-label="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="strip">
+        <div><div class="k">资金方向</div><div class="v">收款</div></div>
+        <div><div class="k">安排金额</div><div class="v num">200.00 CNY</div></div>
+        <div><div class="k">对方账户</div><div class="v mono">6222 0202 0000 1234</div></div>
+        <div><div class="k">基准日</div><div class="v mono">2026-12-04</div></div>
+      </div>
+      <p class="muted" style="font-size:12px;margin-bottom:10px">候选条件：对方账号相同、自然日相同、未被有效匹配占用。净额＝同方向流水合计－反方向流水合计，须等于安排金额；流水按原金额全额计入。未勾选流水时只能自动匹配。</p>
+      <table class="ledger">
+        <thead>
+          <tr>
+            <th style="width:34px"></th>
+            <th style="width:170px">流水号</th>
+            <th style="width:170px">交易日期</th>
+            <th style="width:90px">方向</th>
+            <th class="num" style="width:130px">金额</th>
+            <th>对方户名</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><input class="checkbox stmt-check" type="checkbox" data-dir="refund" data-amount="200.00" checked aria-label="选择流水 WALK-REF-200" /></td>
+            <td class="mono">WALK-REF-200</td>
+            <td class="mono">2026-12-04 16:30</td>
+            <td><span class="chip chip-ok">收款</span></td>
+            <td class="num">200.00</td>
+            <td>张三<span class="muted"> · 摘要：备用金退款</span></td>
+          </tr>
+          <tr>
+            <td><input class="checkbox stmt-check" type="checkbox" data-dir="payment" data-amount="3400.00" aria-label="选择流水 WALK-PAY-3400" /></td>
+            <td class="mono">WALK-PAY-3400</td>
+            <td class="mono">2026-12-04 10:14</td>
+            <td><span class="chip chip-warn">付款</span></td>
+            <td class="num">3,400.00</td>
+            <td>张三<span class="muted"> · 摘要：备用金放款（错额）</span></td>
+          </tr>
+        </tbody>
+      </table>
+      <div class="net-bar" id="net-bar">
+        <span><span class="k">已选</span> <span class="v" id="net-picked">1 笔</span></span>
+        <span><span class="k">同方向</span> <span class="v" id="net-same">200.00</span></span>
+        <span><span class="k">反方向</span> <span class="v" id="net-opposite">0.00</span></span>
+        <span><span class="k">净额</span> <span class="v" id="net-value">200.00</span></span>
+        <span class="muted" id="net-verdict">与安排金额一致，可人工匹配</span>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <span class="left">勾选反方向流水会把净额拉离安排金额，界面直接判红而不是等提交后报错</span>
+      <button class="btn" data-close>关闭</button>
+      <button class="btn" id="match-manual" data-close>人工匹配</button>
+      <button class="btn btn-primary" data-close>自动匹配</button>
+    </div>
+  </div>
+</div>
+
+<script src="assets/app.js"></script>
+</body>
+</html>

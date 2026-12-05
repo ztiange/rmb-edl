@@ -2,7 +2,6 @@ package rmb.app.authorder;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -24,12 +23,8 @@ import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.core.authorder.AdvanceApplicationCommands;
-import rmb.app.support.AdvanceApplicationStatus;
 import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.AdvanceApplicationCriteria;
-import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplicationApproval;
-import rmb.domain.authorder.ExpenseApplicationApprovalService;
 import rmb.domain.authorder.port.EmployeeProfilePort;
 import rmb.domain.authorder.port.EmployeeReceivingAccount;
 import rmb.domain.authorder.port.QuotaLimits;
@@ -57,14 +52,6 @@ public class AdvanceApplicationController {
     public record AbandonRequest(String reason) {
     }
 
-    // 列表与详情共用：状态取备用金申请生命周期码，审批结论单列。
-    public record AdvanceApplicationDto(Long id, String purpose, String costCenter, String costCenterName,
-            BigDecimal amount, String currency, String status, String statusLabel,
-            String receivingAccountNo, String receivingAccountName,
-            Date draftedAt, Date submittedAt, Date effectiveAt,
-            Long approvalId, String approvalOutcome, String approvalComment, Date approvalDecidedAt) {
-    }
-
     public record CostCenterOption(String code, String name) {
     }
 
@@ -74,11 +61,6 @@ public class AdvanceApplicationController {
             String receivingAccountNo, String receivingAccountName, List<CostCenterOption> costCenters,
             BigDecimal singleLimit, Integer outstandingCountLimit, BigDecimal outstandingAmountLimit) {
     }
-
-
-
-    @Autowired
-    private ExpenseApplicationApprovalService approvalService;
 
     @Autowired
     private EmployeeProfilePort profilePort;
@@ -98,6 +80,9 @@ public class AdvanceApplicationController {
     @Autowired
     private IObjectFactory objectFactory;
 
+    @Autowired
+    private AdvanceApplicationView view;
+
     @GetMapping
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional(readOnly = true)
@@ -113,9 +98,9 @@ public class AdvanceApplicationController {
         criteria.setStart(safePage * safeSize);
         criteria.setLimit(safeSize);
 
-        List<AdvanceApplicationDto> items = new ArrayList<>();
+        List<AdvanceApplicationView.AdvanceApplicationDto> items = new ArrayList<>();
         for (AdvanceApplication application : criteria.list()) {
-            items.add(toDto(application));
+            items.add(view.toDto(application));
         }
         return Map.of("items", items, "total", criteria.count(), "page", safePage, "size", safeSize);
     }
@@ -145,52 +130,52 @@ public class AdvanceApplicationController {
     @PostMapping
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional
-    public AdvanceApplicationDto create(@RequestBody MaterialRequest req) {
+    public AdvanceApplicationView.AdvanceApplicationDto create(@RequestBody MaterialRequest req) {
         Employee employee = currentEmployee();
-        return toDto(commands.create(employee, req.purpose(), req.costCenter(), req.amount()));
+        return view.toDto(commands.create(employee, req.purpose(), req.costCenter(), req.amount()));
     }
 
     @GetMapping("/{id}")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional(readOnly = true)
-    public AdvanceApplicationDto detail(@PathVariable long id) {
-        return toDto(commands.requireOwn(id, currentEmployee()));
+    public AdvanceApplicationView.AdvanceApplicationDto detail(@PathVariable long id) {
+        return view.toDto(commands.requireOwn(id, currentEmployee()));
     }
 
     // 修改草稿：整单替换当前方案内容，方案身份保持不变（V1）
     @PutMapping("/{id}")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional
-    public AdvanceApplicationDto update(@PathVariable long id, @RequestBody MaterialRequest req) {
+    public AdvanceApplicationView.AdvanceApplicationDto update(@PathVariable long id, @RequestBody MaterialRequest req) {
         Employee employee = currentEmployee();
-        return toDto(commands.update(employee, id, req.purpose(), req.costCenter(), req.amount()));
+        return view.toDto(commands.update(employee, id, req.purpose(), req.costCenter(), req.amount()));
     }
 
     // 提交受理：额度与预算门禁通过后冻结方案，并同步建立审批流程与待办（步骤 3–4、V5、V7）
     @PostMapping("/{id}/submit")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional
-    public AdvanceApplicationDto submit(@PathVariable long id) {
+    public AdvanceApplicationView.AdvanceApplicationDto submit(@PathVariable long id) {
         Employee employee = currentEmployee();
-        return toDto(commands.submit(employee, id));
+        return view.toDto(commands.submit(employee, id));
     }
 
     // 驳回后修订：复制业务内容建立新方案与新技术形式，旧方案与旧流程保留（V3）
     @PostMapping("/{id}/revise")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional
-    public AdvanceApplicationDto revise(@PathVariable long id, @RequestBody MaterialRequest req) {
+    public AdvanceApplicationView.AdvanceApplicationDto revise(@PathVariable long id, @RequestBody MaterialRequest req) {
         Employee employee = currentEmployee();
-        return toDto(commands.revise(employee, id, req.purpose(), req.costCenter(), req.amount()));
+        return view.toDto(commands.revise(employee, id, req.purpose(), req.costCenter(), req.amount()));
     }
 
     // 作废草稿：留痕放弃申请，留痕不可再提交，另起新申请（V2）
     @PostMapping("/{id}/abandon")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPLY_ADVANCE)
     @Transactional
-    public AdvanceApplicationDto abandon(@PathVariable long id, @RequestBody AbandonRequest req) {
+    public AdvanceApplicationView.AdvanceApplicationDto abandon(@PathVariable long id, @RequestBody AbandonRequest req) {
         Employee employee = currentEmployee();
-        return toDto(commands.abandon(employee, id, req.reason()));
+        return view.toDto(commands.abandon(employee, id, req.reason()));
     }
 
     // 会话流程身份桥：未绑定员工的账号可登录但不能申请（REV-AC-11）
@@ -206,31 +191,4 @@ public class AdvanceApplicationController {
             return null;
         }
     }
-
-    private AdvanceApplicationDto toDto(AdvanceApplication application) {
-        ApplicationProposal proposal = application.getCurrentProposal();
-        ExpenseApplicationApproval approval = proposal == null ? null : approvalService.approvalOf(proposal);
-        String status = AdvanceApplicationStatus.of(application);
-        return new AdvanceApplicationDto(
-                application.getId(),
-                proposal == null ? null : proposal.getPurpose(),
-                proposal == null ? null : proposal.getCostCenter(),
-                proposal == null ? null : proposal.getCostCenterName(),
-                proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getAmount(),
-                proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getCurrency(),
-                status,
-                AdvanceApplicationStatus.labelOf(status),
-                proposal == null || proposal.getReceivingAccount() == null ? null
-                        : proposal.getReceivingAccount().getAccountNo(),
-                proposal == null || proposal.getReceivingAccount() == null ? null
-                        : proposal.getReceivingAccount().getAccountName(),
-                proposal == null ? null : proposal.getDraftedAt(),
-                proposal == null ? null : proposal.getSubmittedAt(),
-                application.getEffectiveAt(),
-                approval == null ? null : approval.getId(),
-                approval == null ? null : approval.getOutcome(),
-                approval == null ? null : approval.getDecisionComment(),
-                approval == null ? null : approval.getDecidedAt());
-    }
-
 }

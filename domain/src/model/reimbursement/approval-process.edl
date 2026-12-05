@@ -22,6 +22,9 @@ package rmb.domain.reimbursement {
         dutyCode : DutyCode
         outcome : String
         submittedAt : Date
+        // 审批意见落在本实例上，供申请人与审批人回看（UC-01-01 §2）；
+        // 结论时间不冗余，按结论取报销单上的认账或驳回时间。
+        decisionComment : String
 
         inject dutyCatalog : IProcessDutyCatalog
 
@@ -62,6 +65,7 @@ package rmb.domain.reimbursement {
 
             branch approve(comment : String) '批准' {
                 this.outcome := 'APPROVED'
+                this.decisionComment := comment
                 this.filing.approve(dutyCatalog.assigneeOf(dutyCode).name, new Date())
                 forward end
             } log-message {
@@ -70,6 +74,7 @@ package rmb.domain.reimbursement {
 
             branch reject(comment : String) '驳回' {
                 this.outcome := 'REJECTED'
+                this.decisionComment := comment
                 this.filing.reject(dutyCatalog.assigneeOf(dutyCode).name, new Date(), comment)
                 forward end
             } log-message {

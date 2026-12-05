@@ -32,6 +32,7 @@ import edu.fudan.langlab.domain.workflow.Activity;
 import edu.fudan.mylang.pf.IObjectFactory;
 
 import rmb.app.web.auth.AuthInterceptor;
+import rmb.app.web.task.TaskJson;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
@@ -76,6 +77,7 @@ class ReimbursementApprovalControllerTest {
     private static final String APPROVAL_BASE = "/api/reimbursement/approvals";
     private static final String ARRANGEMENT_BASE = "/api/fundexecution/arrangements";
     private static final String MATCH_BASE = "/api/fundexecution/matches";
+    private static final String TASKS = "/api/tasks";
     private static final String REIMBURSEMENT_SOURCE = "rmb.domain.reimbursement.ReimbursementOrder";
     private static final String COMPANY_NAME = "示例公司";
     private static final String COMPANY_TAXPAYER_NO = "91310000TEST";
@@ -147,17 +149,28 @@ class ReimbursementApprovalControllerTest {
         // 2. 整单填报并提交 → 报销单待审批，产生待办
         long filingId = createAndSubmitFiling(claimant, "800");
 
-        // 3. 无审批权的填报人访问工作台 → 拒绝；审批人只看到本人职责内的这一条
-        mockMvc.perform(get(APPROVAL_BASE).session(claimant)).andExpect(status().isForbidden());
-        MvcResult pending = mockMvc.perform(get(APPROVAL_BASE).session(approver))
+        // 3. 填报人名下没有审批任务，也读不到审批人的任务详情；审批人名下只有这一条，详情给出审批事实
+        mockMvc.perform(get(TASKS).session(claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.taskType == 'reimbursementApproval')]").isEmpty());
+        String approverTasks = mockMvc.perform(get(TASKS).session(approver))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].filingId").value(filingId))
-                .andExpect(jsonPath("$.items[0].roundNo").value(1))
-                .andExpect(jsonPath("$.items[0].dutyCode").value("financeApproval"))
-                .andExpect(jsonPath("$.items[0].outcome").value("PENDING"))
+                .andExpect(jsonPath("$.items[0].taskType").value("reimbursementApproval"))
+                .andReturn().getResponse().getContentAsString();
+        long approvalTaskId = TaskJson.taskId(approverTasks, "reimbursementApproval");
+        mockMvc.perform(get(TASKS + "/" + approvalTaskId).session(claimant))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TASK_NOT_FOUND"));
+        MvcResult pending = mockMvc.perform(get(TASKS + "/" + approvalTaskId).session(approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("reimbursementApproval"))
+                .andExpect(jsonPath("$.detail.filingId").value(filingId))
+                .andExpect(jsonPath("$.detail.roundNo").value(1))
+                .andExpect(jsonPath("$.detail.dutyCode").value("financeApproval"))
+                .andExpect(jsonPath("$.detail.outcome").value("PENDING"))
                 .andReturn();
-        long approvalId = ((Number) JsonPath.read(pending.getResponse().getContentAsString(), "$.items[0].id"))
+        long approvalId = ((Number) JsonPath.read(pending.getResponse().getContentAsString(), "$.objectId"))
                 .longValue();
 
         // 4. 批准意见必填：空意见拒绝；填写后批准 → 公司认账并形成以报销单为来源的补付安排
@@ -175,7 +188,9 @@ class ReimbursementApprovalControllerTest {
                         .content("{\"comment\":\"同意报销\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("APPROVED"));
-        mockMvc.perform(get(APPROVAL_BASE).session(approver)).andExpect(jsonPath("$.total").value(0));
+        // 审批任务销办；审批人同时承担出纳职责，名下只剩认账形成的付款办理任务
+        mockMvc.perform(get(TASKS).session(approver))
+                .andExpect(jsonPath("$.items[?(@.taskType == 'reimbursementApproval')]").isEmpty());
 
         ReimbursementOrder order = orderDAO.findById(filingId);
         assertTrue(Boolean.TRUE.equals(order.isEffective()));
@@ -232,17 +247,21 @@ class ReimbursementApprovalControllerTest {
                 .andExpect(jsonPath("$.outcome").value("REJECTED"));
         assertTrue(Boolean.TRUE.equals(order.isDraft()));
         assertEquals("补充事由", order.getRejectReason());
-        mockMvc.perform(get(APPROVAL_BASE).session(approver)).andExpect(jsonPath("$.total").value(0));
+        mockMvc.perform(get(TASKS).session(approver)).andExpect(jsonPath("$.items").isEmpty());
 
-        // 2. 修改后重提 → 同一报销单轮次 2，产生新的待办
+        // 2. 修改后重提 → 同一报销单轮次 2，产生新的审批任务
         mockMvc.perform(post(FILING_BASE + "/" + filingId + "/submit")
                         .session(claimant)
                         .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.roundNo").value(2));
-        mockMvc.perform(get(APPROVAL_BASE).session(approver))
+        String nextTasks = mockMvc.perform(get(TASKS).session(approver))
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].roundNo").value(2));
+                .andExpect(jsonPath("$.items[0].taskType").value("reimbursementApproval"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(nextTasks, "reimbursementApproval")).session(approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.detail.roundNo").value(2));
     }
 
     // 任务归属快照：提交后改派「财务审批」职责，在办任务仍归原责任人，继任者看不到也办不了（UC-11-05 V1、WF-R6）。
@@ -261,8 +280,9 @@ class ReimbursementApprovalControllerTest {
         dutyDAO.assign(DutyCode.financeApproval, "R4023");
         dutyDAO.assign(DutyCode.cashier, "R4023");
 
-        // 3. 继任者名下无此在办任务，办理按不存在处理；动作由任务类型声明
-        mockMvc.perform(get(APPROVAL_BASE).session(successor)).andExpect(jsonPath("$.total").value(0));
+        // 3. 继任者名下无此在办任务，办理按不存在处理
+        mockMvc.perform(get(TASKS).session(successor))
+                .andExpect(jsonPath("$.items[?(@.taskType == 'reimbursementApproval')]").isEmpty());
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(successor)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -271,11 +291,16 @@ class ReimbursementApprovalControllerTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.code").value("APPROVAL_NOT_FOUND"));
 
-        // 4. 原责任人仍看到该待办（含声明的动作）并可批准
-        mockMvc.perform(get(APPROVAL_BASE).session(original))
+        // 4. 原责任人仍持有该任务（含声明的动作）并可批准
+        String originalTasks = mockMvc.perform(get(TASKS).session(original))
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].actions[0].action").value("approve"))
-                .andExpect(jsonPath("$.items[0].actions[1].action").value("reject"));
+                .andExpect(jsonPath("$.items[0].taskType").value("reimbursementApproval"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(originalTasks, "reimbursementApproval"))
+                        .session(original))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.detail.actions[0].action").value("approve"))
+                .andExpect(jsonPath("$.detail.actions[1].action").value("reject"));
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(original)
                         .header(CSRF_HEADER, CSRF_VALUE)
@@ -296,6 +321,31 @@ class ReimbursementApprovalControllerTest {
         assertEquals("rmb.domain.organization.Employee", activity.getExecuterRef().getSource());
         assertEquals("原审批人", activity.getExecuterRef().getDisplayName());
         assertNull(activity.getExecuter());
+    }
+
+    // 任务归属与权限分离：职责落到没有业务角色的员工名下时，清单照常列出任务，详情只说明卡在哪
+    @Test
+    void listsTaskWithoutHandlingPermissionAndExplainsBlockedDetail() throws Exception {
+        // 1. 准备填报人与一名没有任何业务角色的员工；财务审批职责指定给后者
+        MockHttpSession claimant = sessionOf(newClaimant("R4031", "填报人", "6222-R4031"));
+        MockHttpSession unprivileged = sessionOf(newEmployee("R4032", "无权限员工", null));
+        dutyDAO.assign(DutyCode.financeApproval, "R4032");
+        createAndSubmitFiling(claimant, "500");
+
+        // 2. 任务按职责快照落到该员工名下，清单照常列出任务壳
+        String tasks = mockMvc.perform(get(TASKS).session(unprivileged))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.total").value(1))
+                .andExpect(jsonPath("$.items[0].taskType").value("reimbursementApproval"))
+                .andReturn().getResponse().getContentAsString();
+
+        // 3. 详情不给业务事实与可办动作，只说明无办理权限；任务壳事实仍在
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(tasks, "reimbursementApproval")).session(unprivileged))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.task.taskType").value("reimbursementApproval"))
+                .andExpect(jsonPath("$.objectType").doesNotExist())
+                .andExpect(jsonPath("$.detail").doesNotExist())
+                .andExpect(jsonPath("$.blockedReason").value("无办理权限（reimbursement.approveFiling）"));
     }
 
     private long createAndSubmitFiling(MockHttpSession claimant, String amount) throws Exception {
@@ -351,12 +401,17 @@ class ReimbursementApprovalControllerTest {
         return filingId;
     }
 
+    // 任务清单 → taskId → 任务详情：审批单 id 在详情的 objectId 上
     private long approvalIdOf(MockHttpSession approver) throws Exception {
-        MvcResult pending = mockMvc.perform(get(APPROVAL_BASE).session(approver))
+        String tasks = mockMvc.perform(get(TASKS).session(approver))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
+                .andReturn().getResponse().getContentAsString();
+        MvcResult detail = mockMvc.perform(
+                        get(TASKS + "/" + TaskJson.taskId(tasks, "reimbursementApproval")).session(approver))
+                .andExpect(status().isOk())
                 .andReturn();
-        return ((Number) JsonPath.read(pending.getResponse().getContentAsString(), "$.items[0].id")).longValue();
+        return ((Number) JsonPath.read(detail.getResponse().getContentAsString(), "$.objectId")).longValue();
     }
 
     private void importStatement(String bankRef, String counterpartyAccount, String amount) {

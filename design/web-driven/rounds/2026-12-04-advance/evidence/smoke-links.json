@@ -1,0 +1,60 @@
+{
+  "results": [
+    {
+      "page": "菜单",
+      "menuLinkCount": 1,
+      "navigated": true
+    },
+    {
+      "page": "员工管理",
+      "action": "维护",
+      "forbidden": 0,
+      "asButton": 2,
+      "asAnchor": 0,
+      "ok": true,
+      "layerOpened": true
+    },
+    {
+      "page": "流程职责配置",
+      "action": "换派",
+      "forbidden": 0,
+      "asButton": 2,
+      "asAnchor": 0,
+      "ok": true,
+      "layerOpened": true
+    },
+    {
+      "page": "角色与授权",
+      "action": "撤销",
+      "forbidden": 0,
+      "asButton": 3,
+      "asAnchor": 0,
+      "ok": true,
+      "layerOpened": true
+    },
+    {
+      "page": "账号管理",
+      "action": "重置临时密码",
+      "forbidden": 0,
+      "asButton": 3,
+      "asAnchor": 0,
+      "ok": true,
+      "layerOpened": true
+    },
+    {
+      "page": "员工管理",
+      "keyboardFocus": true
+    }
+  ],
+  "errors": [],
+  "httpProblems": [
+    {
+      "url": "http://localhost:8081/api/auth/me",
+      "status": 401
+    },
+    {
+      "url": "http://localhost:8081/api/tasks",
+      "status": 403
+    }
+  ]
+}

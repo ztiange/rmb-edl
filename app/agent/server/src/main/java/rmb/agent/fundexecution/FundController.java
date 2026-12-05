@@ -67,33 +67,10 @@ public class FundController {
     private FundFacts facts;
 
     @Autowired
-    private rmb.app.core.workflow.TaskCenter taskCenter;
-
-    @Autowired
     private WriteGuard guard;
 
     @Autowired
     private Subjects subjects;
-
-    // 出纳待办理（付款方向）与待匹配（已声明）一起给出：助手据此决定先办哪件事
-    @GetMapping("/arrangements")
-    @RequiresAgentScope(AgentScopes.READ)
-    @RequiresPermission(resource = Permissions.FUNDEXECUTION, action = Permissions.HANDLE_ARRANGEMENT)
-    @Transactional(readOnly = true)
-    public Facts.ArrangementList arrangements() {
-        List<Facts.Arrangement> items = new ArrayList<>();
-        for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myPendingArrangements()) {
-            FundArrangement arrangement = task.target();
-            if (arrangement.getFundDirection() != FundDirection.payment) {
-                continue;
-            }
-            items.add(facts.of(arrangement));
-        }
-        for (rmb.app.core.workflow.TaskCenter.EntityTask<FundArrangement> task : taskCenter.myMatchingArrangements()) {
-            items.add(facts.of(task.target()));
-        }
-        return new Facts.ArrangementList(java.time.Instant.now().toString(), items);
-    }
 
     @GetMapping("/arrangements/{id}")
     @RequiresAgentScope(AgentScopes.READ)

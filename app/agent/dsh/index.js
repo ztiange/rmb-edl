@@ -188,13 +188,24 @@ function workTool() {
   return {
     name: 'rmb_work',
     description:
-      '读取当前人的待办：每一条都带服务端算好的可办动作（actions）与卡点原因（blockedReason）。' +
-      '任务驱动入口——先看这里，再决定做什么。只读。',
-    parameters: { type: 'object', additionalProperties: false, properties: {}, required: [] },
+      '统一任务清单：不传参数时列出本人名下在办的任务（每条一个 taskId：任务类型、名称、说明、状态、开始时间、来源与目标对象）；' +
+      '传 taskId 时返回这条任务的详情入口：任务壳 + 指向的业务对象（objectType / objectId）+ 业务详情与可办动作（actions），' +
+      '或 blockedReason 说明为什么读不到 / 办不了。任务驱动入口——先看清单，再按 taskId 读详情与动作。只读。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        taskId: { type: 'string', description: '任务 id；省略则返回本人全部在办任务清单。' },
+      },
+      required: [],
+    },
     output: { schema: RESULT_SCHEMA, render },
-    async execute(_args, exec) {
+    async execute(args, exec) {
+      const requestId = correlation(exec)
       try {
-        return ok(await client().work(correlation(exec)))
+        return ok(args?.taskId
+          ? await client().task(args.taskId, requestId)
+          : await client().work(requestId))
       } catch (error) {
         return fail(error)
       }
@@ -206,12 +217,12 @@ function readTool() {
   return {
     name: 'rmb_read',
     description:
-      '按对象类型读取事实：approval（备用金申请审批单，省略 id 取本人待办列表）、filingApproval（报销审批单，省略 id 取本人待办列表）、' +
-      'filingApprovalFiling（报销审批单所审的整单，含明细与票据，需审批单 id）、arrangement（资金安排，省略 id 取列表）、' +
+      '按对象类型读取单条事实：approval（备用金申请审批单，需 id）、filingApproval（报销审批单，需 id）、' +
+      'filingApprovalFiling（报销审批单所审的整单，含明细与票据，需审批单 id）、arrangement（资金安排，需 id）、' +
       'candidates（某安排的候选流水，需 arrangementId）、matches（有效匹配组）、filing / advanceFiling（两种填报）、' +
-      'advanceSettlement（备用金退款待办，省略 id 取本人待办列表）、' +
+      'advanceSettlement（备用金结清与退款，需申请 id）、' +
       'entries（消费主张）、invoices（票据）、statementBatches（流水批次）、company（公司开票抬头与税号）。' +
-      '只读；不属本人的对象返回 not_found。',
+      '待办清单只有 rmb_work 一个来源，这里不再按类别列待办。只读；不属本人的对象返回 not_found。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -245,14 +256,17 @@ function readTool() {
         const id = args?.id
         switch (args?.objectType) {
           case 'approval':
-            return ok(id ? await client().approval(id, requestId) : await client().approvals(requestId))
+            if (!id) return { status: 'error', message: 'approval 需要 id（备用金申请审批单 id）；待办清单用 rmb_work' }
+            return ok(await client().approval(id, requestId))
           case 'filingApproval':
-            return ok(id ? await client().filingApproval(id, requestId) : await client().filingApprovals(requestId))
+            if (!id) return { status: 'error', message: 'filingApproval 需要 id（报销审批单 id）；待办清单用 rmb_work' }
+            return ok(await client().filingApproval(id, requestId))
           case 'filingApprovalFiling':
             if (!id) return { status: 'error', message: 'filingApprovalFiling 需要 id（报销审批单 id）' }
             return ok(await client().filingApprovalFiling(id, requestId))
           case 'arrangement':
-            return ok(id ? await client().arrangement(id, requestId) : await client().arrangements(requestId))
+            if (!id) return { status: 'error', message: 'arrangement 需要 id（资金安排 id）；待办清单用 rmb_work' }
+            return ok(await client().arrangement(id, requestId))
           case 'candidates':
             if (!id) return { status: 'error', message: 'candidates 需要 id（资金安排 id）' }
             return ok(await client().candidates(id, requestId))
@@ -264,8 +278,8 @@ function readTool() {
             return ok(id ? await client().advanceFiling(id, requestId)
               : await client().advanceFilings({}, requestId))
           case 'advanceSettlement':
-            return ok(id ? await client().advanceSettlement(id, requestId)
-              : await client().advanceSettlements(requestId))
+            if (!id) return { status: 'error', message: 'advanceSettlement 需要 id（备用金申请 id）；待办清单用 rmb_work' }
+            return ok(await client().advanceSettlement(id, requestId))
           case 'statementBatches':
             return ok(await client().statementBatches(requestId))
           case 'company':
@@ -538,8 +552,8 @@ function promptSection() {
         '你的权限不会超过他本人。你看不到别人的单据。',
         '',
         '### 可用工具',
-        '- rmb_work：待办列表；每条带服务端算好的 actions 与卡点原因。**判断「接下来做什么」先看这里。**',
-        '- rmb_read：按对象类型读审批单（备用金申请审批 approval、报销审批 filingApproval 及其整单 filingApprovalFiling）/ 资金安排 / 候选流水 / 有效匹配组。',
+        '- rmb_work：统一任务清单（不传参）与单条任务详情（传 taskId）。**判断「接下来做什么」先看清单，再按 taskId 读详情与 actions。**',
+        '- rmb_read：按对象类型读单条业务事实（审批单 / 资金安排 / 候选流水 / 有效匹配组等）；待办不再从这里按类别列。',
         '- rmb_act：办理动作；action 取对象 actions[].action 的原值（短名与长名等价，工具已归一）。',
         '- rmb_me：确认你现在代表谁、令牌能用多久。',
         '- rmb_applications / rmb_application / rmb_options：备用金申请与申请前置事实。',
@@ -552,7 +566,7 @@ function promptSection() {
         '',
         '### 纪律',
         '- 事实只能来自工具读回；用户口述、会话记忆都不能当事实。读不到就直说读不到。',
-        '- 不要自己从状态推断可办动作：以 actions 为准，没有动作就用 blockedReason 说明卡在哪一步。',
+        '- 不要自己从状态推断可办动作：以任务详情里的 actions 为准，读不到详情就用 blockedReason 说明卡在哪一步。',
         '- 提交、批准、驳回、声明、匹配、解除是确认动作。怎么确认看 rmb_me 的 confirmation：',
         '  in-chat 先展示摘要、员工认可后带 confirm 重试（不需要 confirm 能力）；page 才请员工去页面。',
         '  不要因为令牌里没有 confirm 能力就说这些动作办不了。',

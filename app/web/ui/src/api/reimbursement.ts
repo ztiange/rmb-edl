@@ -180,9 +180,10 @@ export const advanceFilingsApi = {
     api.post<DirectFiling>(`${advanceFilingPath(id)}/abandon`, { reason }),
 };
 
-// 消费登记（UC-02-01）：本人登记的流水，被直报明细征召后不可修改或作废。
+// 消费登记（UC-02-01）：消费自登记起归属唯一一张报销单（REV-EXP-51），被明细征召后不可修改或作废。
 export interface ExpenseEntryItem {
   id: number;
+  filingId: number | null;
   occurredAt: string;
   amount: number;
   currency: string;
@@ -204,7 +205,8 @@ const entryBase = '/api/reimbursement/entries';
 
 export const expenseEntriesApi = {
   list: () => api.get<ExpenseEntryItem[]>(entryBase),
-  create: (payload: ExpenseEntryPayload) => api.post<ExpenseEntryItem>(entryBase, payload),
+  create: (filingId: number, payload: ExpenseEntryPayload) =>
+    api.post<ExpenseEntryItem>(entryBase, { filingId, ...payload }),
   update: (id: number, payload: ExpenseEntryPayload) =>
     api.put<ExpenseEntryItem>(`${entryBase}/${id}`, payload),
   voidEntry: (id: number, reason: string) =>
@@ -267,19 +269,13 @@ export interface PendingFilingApproval {
   dutyLabel: string;
   submittedAt: string;
   outcome: string;
-  taskId: number | null;
   actions: import('./authorder').TaskAction[];
-}
-
-export interface PendingFilingApprovalPage {
-  items: PendingFilingApproval[];
-  total: number;
 }
 
 const approvalBase = '/api/reimbursement/approvals';
 
+// 审批单只按 id 单条读（待办清单由 /api/tasks 提供）。
 export const reimbursementApprovalsApi = {
-  list: () => api.get<PendingFilingApprovalPage>(approvalBase),
   // 审批头信息（轮次、职责、动作）与整单详情分开取：只读详情按审批实例定位，不暴露他人单据
   detail: (id: number) => api.get<PendingFilingApproval>(`${approvalBase}/${id}`),
   filing: (id: number) => api.get<DirectFiling>(`${approvalBase}/${id}/filing`),

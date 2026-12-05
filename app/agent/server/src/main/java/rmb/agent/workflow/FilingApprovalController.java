@@ -1,7 +1,6 @@
 package rmb.agent.workflow;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 
@@ -68,20 +67,6 @@ public class FilingApprovalController {
 
     @Autowired
     private ExpenseApplicationDAO applicationDAO;
-
-    // 本人名下在办的报销审批；没有待办时返回空列表而不是报错
-    @GetMapping
-    @RequiresAgentScope(AgentScopes.READ)
-    @RequiresPermission(resource = Permissions.REIMBURSEMENT, action = Permissions.APPROVE_FILING)
-    @Transactional(readOnly = true)
-    public Facts.ApprovalList list() {
-        subjects.requireEmployee();
-        List<Facts.Approval> items = new ArrayList<>();
-        for (ReimbursementApproval approval : pendingOwned()) {
-            items.add(factOf(approval));
-        }
-        return new Facts.ApprovalList(java.time.Instant.now().toString(), items);
-    }
 
     @GetMapping("/{id}")
     @RequiresAgentScope(AgentScopes.READ)
@@ -152,15 +137,6 @@ public class FilingApprovalController {
                 filingIdOf(approval), factOf(approval));
     }
 
-    // 本人名下仍在办、且尚未出结论的报销审批（与实体任务同一套取数）
-    List<ReimbursementApproval> pendingOwned() {
-        List<ReimbursementApproval> items = new ArrayList<>();
-        for (TaskCenter.EntityTask<ReimbursementApproval> task : taskCenter.myReimbursementApprovals()) {
-            items.add(task.target());
-        }
-        return items;
-    }
-
     // 审批单连同它审的那张报销单 id：助手据此读取整单明细与票据
     public record FilingApprovalDetail(String asOf, Long filingId, Facts.Approval approval) {
     }
@@ -210,7 +186,7 @@ public class FilingApprovalController {
                 approval.getDutyCode() == null ? null : approval.getDutyCode().name(),
                 submittedAt,
                 approval.getOutcome(),
-                "REJECTED".equals(approval.getOutcome()) && filing != null ? filing.getRejectReason() : null,
+                approval.getDecisionComment(),
                 decidedAtOf(approval, filing),
                 actions.forFilingApproval(approval));
     }

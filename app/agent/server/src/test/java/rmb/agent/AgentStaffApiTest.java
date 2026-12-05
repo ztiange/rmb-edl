@@ -293,10 +293,17 @@ class AgentStaffApiTest {
                 .andExpect(jsonPath("$.filing.reimburseTotal").value("800"))
                 .andExpect(jsonPath("$.filing.purpose").value("备用金-差旅"));
 
-        // 3. 待办里出现备用金填报
-        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + token))
+        // 3. 任务清单里出现这张备用金填报的草稿任务；办理对象在详情里
+        String draftWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("advanceFiling"));
+                .andExpect(jsonPath("$.items[0].taskType").value("filingDraft"))
+                .andExpect(jsonPath("$.items[0].taskId").isNumber())
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get("/api/agent/work/" + AgentWriteApiTest.JsonPathValue.taskId(draftWork, "filingDraft"))
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("advanceFiling"))
+                .andExpect(jsonPath("$.objectId").value(filingId));
 
         // 4. 提交 → 待审批；消费与票据被占用
         mockMvc.perform(post("/api/agent/advance-filings/" + filingId + "/submit")
@@ -517,18 +524,24 @@ class AgentStaffApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filing.status").value("abandoned"));
 
-        // 3. 原申请上出现一条合并待办，并同时给出继续报销与发起结清两个动作
-        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+        // 3. 原申请上出现一条合并任务；继续报销与发起结清两个动作在详情里
+        String balanceWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items.length()").value(1))
                 .andExpect(jsonPath("$.items[0].taskType").value("advanceBalance"))
-                .andExpect(jsonPath("$.items[0].objectType").value("advanceBalance"))
-                .andExpect(jsonPath("$.items[0].objectId").value(applicationId))
-                .andExpect(jsonPath("$.items[0].actions.actions.length()").value(2))
-                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("createAdvanceFiling"))
-                .andExpect(jsonPath("$.items[0].actions.actions[0].requiresConfirmation").value(false))
-                .andExpect(jsonPath("$.items[0].actions.actions[1].action").value("initiateRefund"))
-                .andExpect(jsonPath("$.items[0].actions.actions[1].requiresConfirmation").value(true));
+                .andExpect(jsonPath("$.items[0].taskId").isNumber())
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get("/api/agent/work/" + AgentWriteApiTest.JsonPathValue.taskId(balanceWork,
+                                "advanceBalance"))
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("advanceBalance"))
+                .andExpect(jsonPath("$.objectId").value(applicationId))
+                .andExpect(jsonPath("$.detail.actions.actions.length()").value(2))
+                .andExpect(jsonPath("$.detail.actions.actions[0].action").value("createAdvanceFiling"))
+                .andExpect(jsonPath("$.detail.actions.actions[0].requiresConfirmation").value(false))
+                .andExpect(jsonPath("$.detail.actions.actions[1].action").value("initiateRefund"))
+                .andExpect(jsonPath("$.detail.actions.actions[1].requiresConfirmation").value(true));
     }
 
     private String token(String accountId) {

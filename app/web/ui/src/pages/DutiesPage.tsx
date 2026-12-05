@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { dutiesApi, type DutyItem } from '../api/organization';
 import { errorText, formatDate } from '../utils/format';
+import LinkAction from '../components/LinkAction';
 
 // 流程职责配置（步骤 5，UC-11-05、REV-ORG-08）：
 // 职责码随版本由代码声明（财务审批、出纳），运行期只做员工指定，不增删职责。
@@ -120,7 +121,7 @@ export default function DutiesPage() {
               title: '操作',
               width: 140,
               render: (_value, record) => (
-                <a onClick={() => openAssign(record)}>{record.assigneeEmployeeId ? '换派' : '指定负责员工'}</a>
+                <LinkAction onClick={() => openAssign(record)}>{record.assigneeEmployeeId ? '换派' : '指定负责员工'}</LinkAction>
               ),
             },
           ]}

@@ -67,7 +67,8 @@ public class FilingFacts {
         selectedInvoices.sort(invoiceOrder);
         unpairedInvoices.sort(invoiceOrder);
         String status = statusOf(order);
-        // 备用金填报不在单上冗余事由与收款账户：回查所引用申请的生效方案（与页面投影同口径）
+        // 事由与归属名称以单上定格值为准（备用金报销创建时按申请生效方案定格），单上为空才回查申请；
+        // 备用金报销不在单上冗余收款账户，仍回查所引用申请的生效方案（与页面投影同口径）
         String purpose = order.getPurpose();
         String costCenterName = order.getCostCenterName();
         String receivingAccountNo = order.getReceivingAccountNo();
@@ -76,10 +77,10 @@ public class FilingFacts {
             ExpenseApplication application = applicationDAO.findById(order.getSourceApplication().getId());
             ApplicationProposal proposal = application == null ? null : application.getEffectiveProposal();
             if (proposal != null) {
-                purpose = proposal.getPurpose();
-                costCenterName = proposal.getCostCenterName();
+                purpose = purpose == null ? proposal.getPurpose() : purpose;
+                costCenterName = costCenterName == null ? proposal.getCostCenterName() : costCenterName;
             }
-            if (proposal != null && proposal.getReceivingAccount() != null) {
+            if (receivingAccountNo == null && proposal != null && proposal.getReceivingAccount() != null) {
                 receivingAccountNo = proposal.getReceivingAccount().getAccountNo();
                 receivingAccountName = proposal.getReceivingAccount().getAccountName();
             }

@@ -59,19 +59,15 @@ export default function LoginPage() {
   };
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: '#f0f2f5',
-      }}
-    >
-      <Card style={{ width: 380 }}>
-        <Typography.Title level={3} style={{ textAlign: 'center', marginBottom: 24 }}>
-          报销管理
-        </Typography.Title>
+    <div className="login-page">
+      <Card className="login-card">
+        <div className="login-brand">
+          <span className="brand-mark">账</span>
+          <Typography.Title level={3} className="login-title">
+            报销管理
+          </Typography.Title>
+        </div>
+        <p className="login-sub">费用流转与资金执行</p>
         {error && <Alert type="error" message={error} showIcon style={{ marginBottom: 16 }} />}
         <Form onFinish={onFinish} size="large">
           <Form.Item name="accountId" rules={[{ required: true, message: '请输入账号' }]}>

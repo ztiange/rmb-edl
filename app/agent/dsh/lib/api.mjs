@@ -79,18 +79,16 @@ export function createAgentClient(options = {}) {
     options: (requestId) => call('GET', '/api/agent/applications/options', { requestId }),
     company: (requestId) => call('GET', '/api/agent/company', { requestId }),
 
-    // 读：任务驱动入口与各角色事实
+    // 读：统一任务清单与按 taskId 的详情入口（任务壳与业务详情分开）
     work: (requestId) => call('GET', '/api/agent/work', { requestId }),
-    approvals: (requestId) => call('GET', '/api/agent/approvals', { requestId }),
+    task: (taskId, requestId) => call('GET', `/api/agent/work/${idOf(taskId)}`, { requestId }),
+
+    // 读：任务指向的业务对象，均按 id 单条读；清单只有 work 一个来源
     approval: (id, requestId) => call('GET', `/api/agent/approvals/${idOf(id)}`, { requestId }),
-    filingApprovals: (requestId) => call('GET', '/api/agent/filing-approvals', { requestId }),
     filingApproval: (id, requestId) => call('GET', `/api/agent/filing-approvals/${idOf(id)}`, { requestId }),
     filingApprovalFiling: (id, requestId) =>
       call('GET', `/api/agent/filing-approvals/${idOf(id)}/filing`, { requestId }),
-    arrangements: (requestId) => call('GET', '/api/agent/arrangements', { requestId }),
     arrangement: (id, requestId) => call('GET', `/api/agent/arrangements/${idOf(id)}`, { requestId }),
-    // 读：借款人的备用金退款待办（UC-01-03 步骤 4–5、REV-EXP-56）
-    advanceSettlements: (requestId) => call('GET', '/api/agent/advance-settlements', { requestId }),
     advanceSettlement: (id, requestId) =>
       call('GET', `/api/agent/advance-settlements/${idOf(id)}`, { requestId }),
     candidates: (arrangementId, requestId) =>

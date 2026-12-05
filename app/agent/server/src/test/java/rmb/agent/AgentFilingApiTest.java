@@ -185,11 +185,17 @@ class AgentFilingApiTest {
                 .andExpect(jsonPath("$.filing.lineCount").value(1))
                 .andExpect(jsonPath("$.filing.lines[0].entryId").value(entryId));
 
-        // 5. 待办里出现这张填报
-        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + token))
+        // 5. 任务清单里出现这张填报的草稿任务；办理对象与可办动作在详情里
+        String draftWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + token))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("directFiling"))
-                .andExpect(jsonPath("$.items[0].objectId").value(filingId));
+                .andExpect(jsonPath("$.items[0].taskType").value("filingDraft"))
+                .andExpect(jsonPath("$.items[0].taskId").isNumber())
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get("/api/agent/work/" + AgentWriteApiTest.JsonPathValue.taskId(draftWork, "filingDraft"))
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("directFiling"))
+                .andExpect(jsonPath("$.objectId").value(filingId));
 
         // 6. 提交 → 报销单进入待审批，申请同成败
         mockMvc.perform(post("/api/agent/filings/" + filingId + "/submit")
@@ -291,22 +297,28 @@ class AgentFilingApiTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filing.status").value("submitted"));
 
-        // 3. 审批人的待办里出现这条报销审批，带服务端算好的 approveFiling / rejectFiling；申请人待办里没有
+        // 3. 审批人的任务清单里出现这条报销审批；金额、事由与可办动作都在任务详情里。申请人清单里没有
         String approvalWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("reimbursementApproval"))
                 .andExpect(jsonPath("$.items[0].taskType").value("reimbursementApproval"))
                 .andExpect(jsonPath("$.items[0].taskId").isNumber())
-                .andExpect(jsonPath("$.items[0].title").value("报销审批旅程"))
-                .andExpect(jsonPath("$.items[0].amount").value("600"))
-                .andExpect(jsonPath("$.items[0].actions.actions[0].action").value("approveFiling"))
-                .andExpect(jsonPath("$.items[0].actions.actions[0].requiresConfirmation").value(true))
-                .andExpect(jsonPath("$.items[0].actions.actions[1].action").value("rejectFiling"))
                 .andReturn().getResponse().getContentAsString();
-        long approvalId = AgentWriteApiTest.JsonPathValue.objectId(approvalWork);
+        String approvalDetail = mockMvc.perform(
+                        get("/api/agent/work/" + AgentWriteApiTest.JsonPathValue.taskId(approvalWork,
+                                "reimbursementApproval"))
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("reimbursementApproval"))
+                .andExpect(jsonPath("$.detail.purpose").value("报销审批旅程"))
+                .andExpect(jsonPath("$.detail.amount").value("600"))
+                .andExpect(jsonPath("$.detail.actions.actions[0].action").value("approveFiling"))
+                .andExpect(jsonPath("$.detail.actions.actions[0].requiresConfirmation").value(true))
+                .andExpect(jsonPath("$.detail.actions.actions[1].action").value("rejectFiling"))
+                .andReturn().getResponse().getContentAsString();
+        long approvalId = AgentWriteApiTest.JsonPathValue.objectId(approvalDetail);
         mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[?(@.objectType == 'reimbursementApproval')]").isEmpty());
+                .andExpect(jsonPath("$.items[?(@.taskType == 'reimbursementApproval')]").isEmpty());
 
         // 4. 审批人可读审批单（带 filingId）与其所审整单（含明细与票据）；申请人读审批单被权限拒绝
         mockMvc.perform(get("/api/agent/filing-approvals/" + approvalId).header(BEARER, "Bearer " + approver))
@@ -321,7 +333,7 @@ class AgentFilingApiTest {
                 .andExpect(jsonPath("$.filing.id").value(filingId))
                 .andExpect(jsonPath("$.filing.lineCount").value(1))
                 .andExpect(jsonPath("$.filing.lines[0].invoices[0].id").value(invoiceId));
-        mockMvc.perform(get("/api/agent/filing-approvals").header(BEARER, "Bearer " + claimant))
+        mockMvc.perform(get("/api/agent/filing-approvals/" + approvalId).header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isForbidden());
 
         // 5. 不填意见 → 拒绝；填意见批准 → 认账，审批单销办
@@ -337,13 +349,11 @@ class AgentFilingApiTest {
                         .content("{\"comment\":\"同意报销\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.approval.outcome").value("APPROVED"))
+                .andExpect(jsonPath("$.approval.decisionComment").value("同意报销"))
                 .andExpect(jsonPath("$.approval.decidedAt").isNotEmpty())
                 .andExpect(jsonPath("$.approval.actions.actions").isEmpty());
 
-        // 6. 销办后：审批人待办清空，再办同一单按不存在处理；申请人读回报销单已认账
-        mockMvc.perform(get("/api/agent/filing-approvals").header(BEARER, "Bearer " + approver))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items").isEmpty());
+        // 6. 销办后：审批人任务清单清空，再办同一单按不存在处理；申请人读回报销单已认账
         mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty());
@@ -398,12 +408,18 @@ class AgentFilingApiTest {
                         .header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk());
 
-        // 2. 审批人从待办领出审批单并驳回
+        // 2. 审批人从任务清单领出审批单并驳回
         String approvalWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("reimbursementApproval"))
+                .andExpect(jsonPath("$.items[0].taskType").value("reimbursementApproval"))
                 .andReturn().getResponse().getContentAsString();
-        long approvalId = AgentWriteApiTest.JsonPathValue.objectId(approvalWork);
+        long approvalId = AgentWriteApiTest.JsonPathValue.objectId(mockMvc.perform(
+                        get("/api/agent/work/" + AgentWriteApiTest.JsonPathValue.taskId(approvalWork,
+                                "reimbursementApproval"))
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("reimbursementApproval"))
+                .andReturn().getResponse().getContentAsString());
         mockMvc.perform(post("/api/agent/filing-approvals/" + approvalId + "/reject")
                         .header(BEARER, "Bearer " + approver)
                         .contentType(MediaType.APPLICATION_JSON)
@@ -412,16 +428,22 @@ class AgentFilingApiTest {
                 .andExpect(jsonPath("$.approval.outcome").value("REJECTED"))
                 .andExpect(jsonPath("$.approval.decisionComment").value("补充发票"));
 
-        // 3. 报销单回到已驳回，申请人待办里重新出现这张填报，可修订后重提
+        // 3. 报销单回到已驳回，申请人任务清单里重新出现这张填报的修订任务，可修订后重提
         mockMvc.perform(get("/api/agent/filings/" + filingId).header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.filing.status").value("rejected"))
                 .andExpect(jsonPath("$.filing.rejectReason").value("补充发票"))
                 .andExpect(jsonPath("$.filing.actions.actions[5].action").value("submitFiling"));
-        mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
+        String revisionWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + claimant))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.items[0].objectType").value("directFiling"))
-                .andExpect(jsonPath("$.items[0].objectId").value(filingId));
+                .andExpect(jsonPath("$.items[0].taskType").value("filingRevision"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get("/api/agent/work/" + AgentWriteApiTest.JsonPathValue.taskId(revisionWork,
+                                "filingRevision"))
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("directFiling"))
+                .andExpect(jsonPath("$.objectId").value(filingId));
     }
 
     // 负向：明细为空的草稿不能提交，拒绝后仍是草稿。

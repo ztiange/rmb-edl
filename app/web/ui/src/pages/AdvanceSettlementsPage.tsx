@@ -9,6 +9,7 @@ import {
   type SettlementDirection,
 } from '../api/authorder';
 import { errorText, formatDate, formatMoney } from '../utils/format';
+import LinkAction from '../components/LinkAction';
 
 function formatSignedMoney(value: number | null, currency?: string | null): string {
   if (value === null || value === undefined) {
@@ -214,10 +215,10 @@ export default function AdvanceSettlementsPage() {
               render: (_value, record) => {
                 const actions: ReactNode[] = [];
                 if (record.canInitiateRefund) {
-                  actions.push(<a key="refund" onClick={() => setRefundTarget(record)}>发起退款结清</a>);
+                  actions.push(<LinkAction key="refund" onClick={() => setRefundTarget(record)}>发起退款结清</LinkAction>);
                 }
                 if (record.canDeclareRefund) {
-                  actions.push(<a key="declare" onClick={() => openDeclare(record)}>声明已办理</a>);
+                  actions.push(<LinkAction key="declare" onClick={() => openDeclare(record)}>声明已办理</LinkAction>);
                 }
                 if (actions.length === 0) {
                   if (record.refundStatus === 'declared') {

@@ -1,11 +1,5 @@
 package rmb.app.authorder;
 
-import java.math.BigDecimal;
-import java.util.ArrayList;
-import java.util.Date;
-import java.util.List;
-import java.util.Map;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -15,35 +9,24 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.langlab.domain.task.TSKTask;
-import edu.fudan.langlab.domain.workflow.BusinessProcess;
 import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.auth.SessionSystemUserService;
 import rmb.app.common.ApiRejection;
 import rmb.app.core.workflow.ApprovalTaskQuery;
-import rmb.app.core.workflow.TaskAction;
-import rmb.domain.authorder.ApplicationProposal;
-import rmb.domain.authorder.ExpenseApplication;
 import rmb.domain.authorder.ExpenseApplicationApproval;
-import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.Employee;
 
 // 备用金审批工作台（步骤 5，UC-01-01 步骤 5–6）：任务驱动——待办归属读流程启动时快照的 TSKTask，
 // 改派职责不移动在办任务（UC-11-05 V1、WF-R6）。只接受原样全额批准或驳回；办理仍由 approveAdvance
 // 权限门禁（REV-ORG-08：指定不赋权）。驳回释放本轮预算占用由领域流程完成（V3）。
+// 待办清单由统一任务查询给出，这里只保留单条审批的详情与办理。
 @RestController
 @RequestMapping("/api/authorder/advance-approvals")
 public class AdvanceApprovalController {
 
     public record DecisionRequest(String comment) {
-    }
-
-    public record PendingApprovalDto(Long id, String applicantId, String applicantName,
-            String purpose, String costCenter, String costCenterName,
-            BigDecimal amount, String currency, Integer roundNo, String dutyCode, String dutyLabel,
-                    Date submittedAt, String outcome, Long taskId, List<TaskAction> actions) {
     }
 
     @Autowired
@@ -56,48 +39,35 @@ public class AdvanceApprovalController {
     private IObjectFactory objectFactory;
 
     @Autowired
-    private rmb.app.core.workflow.TaskCenter taskCenter;
-
-    // 待审批列表：只呈现本人名下在办的备用金审批任务（归属快照），不暴露他人待办
-    @GetMapping
-    @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
-    @Transactional(readOnly = true)
-    public Map<String, Object> list() {
-        List<PendingApprovalDto> items = new ArrayList<>();
-        for (rmb.app.core.workflow.TaskCenter.EntityTask<ExpenseApplicationApproval> task
-                : taskCenter.myAdvanceApprovals()) {
-            items.add(toDto(task.target(), task.task()));
-        }
-        return Map.of("items", items, "total", items.size());
-    }
+    private AdvanceApprovalView view;
 
     @GetMapping("/{id}")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
     @Transactional(readOnly = true)
-    public PendingApprovalDto detail(@PathVariable long id) {
-        return toDto(requireOwned(id), null);
+    public AdvanceApprovalView.PendingApprovalDto detail(@PathVariable long id) {
+        return view.toDto(requireOwned(id));
     }
 
     // 批准：只接受全额批准，不接收核准金额（UC-01-01 §7）；通过后申请生效并形成放款安排
     @PostMapping("/{id}/approve")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
     @Transactional
-    public PendingApprovalDto approve(@PathVariable long id, @RequestBody DecisionRequest req) {
+    public AdvanceApprovalView.PendingApprovalDto approve(@PathVariable long id, @RequestBody DecisionRequest req) {
         String comment = requireComment(req);
         ExpenseApplicationApproval approval = requireOwned(id);
         approval.pendingApproval_approve(comment);
-        return toDto(approval, null);
+        return view.toDto(approval);
     }
 
     // 驳回：本轮预算占用全额释放，申请退回可修改状态；原方案与原流程保留（V3）
     @PostMapping("/{id}/reject")
     @RequiresPermission(resource = Permissions.AUTHORDER, action = Permissions.APPROVE_ADVANCE)
     @Transactional
-    public PendingApprovalDto reject(@PathVariable long id, @RequestBody DecisionRequest req) {
+    public AdvanceApprovalView.PendingApprovalDto reject(@PathVariable long id, @RequestBody DecisionRequest req) {
         String comment = requireComment(req);
         ExpenseApplicationApproval approval = requireOwned(id);
         approval.pendingApproval_reject(comment);
-        return toDto(approval, null);
+        return view.toDto(approval);
     }
 
     private Employee currentEmployee() {
@@ -120,52 +90,5 @@ public class AdvanceApprovalController {
             throw ApiRejection.badRequest("COMMENT_REQUIRED", "请填写审批意见");
         }
         return comment;
-    }
-
-    private PendingApprovalDto toDto(ExpenseApplicationApproval approval, TSKTask task) {
-        ApplicationProposal proposal = approval.getProposal();
-        ExpenseApplication application = proposal == null ? null : proposal.getApplication();
-        // 待办卡片取流程实例的提交时快照（workflow-integration §1）：驳回修订后 currentProposal 已换成
-        // 新草稿，回查单据会显示下一轮内容；快照缺失的早期实例才回退到审批轮次。
-        String purpose = approval.getPurpose() != null ? approval.getPurpose()
-                : proposal == null ? null : proposal.getPurpose();
-        String currency = approval.getCurrency() != null ? approval.getCurrency()
-                : proposal == null || proposal.getAmount() == null ? null : proposal.getAmount().getCurrency();
-        Integer roundNo = approval.getRoundNo() != null ? approval.getRoundNo()
-                : proposal == null ? null : proposal.getSequenceNo();
-        Date submittedAt = approval.getSubmittedAt() != null ? approval.getSubmittedAt() : approval.getStartDate();
-        return new PendingApprovalDto(
-                approval.getId(),
-                approval.getApplicantId(),
-                applicantNameOf(application),
-                purpose,
-                        approval.getCostCenter(),
-                proposal == null ? null : proposal.getCostCenterName(),
-                approval.getAmount(),
-                currency,
-                        roundNo,
-                approval.getDutyCode() == null ? null : approval.getDutyCode().name(),
-                dutyLabelOf(approval.getDutyCode()),
-                submittedAt,
-                        approval.getOutcome(),
-                task == null ? null : task.getId(),
-                TaskAction.APPROVAL);
-    }
-
-    // 申请人姓名取 ref 快照，不 join 员工档案（跨上下文引用只保存身份与快照）
-    private String applicantNameOf(ExpenseApplication application) {
-        return application == null || application.getApplicant() == null ? null
-                : application.getApplicant().getName();
-    }
-
-    // 职责码随版本由代码声明，界面文案在此集中映射，不入库
-    private String dutyLabelOf(DutyCode code) {
-        if (code == null) {
-            return null;
-        }
-        return switch (code) {
-            case financeApproval -> "财务审批";
-            case cashier -> "出纳";
-        };
     }
 }

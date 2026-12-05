@@ -12,6 +12,7 @@ import {
 import { Access } from '../auth/Access';
 import { PERM } from '../auth/permissions';
 import { errorText, formatDate, formatMoney } from '../utils/format';
+import LinkAction from '../components/LinkAction';
 
 const STATUS_TAGS: Record<DirectFilingStatus, { color: string; text: string }> = {
   draft: { color: 'default', text: '草稿' },
@@ -179,9 +180,9 @@ export default function AdvanceFilingsPage() {
               title: '操作',
               width: 120,
               render: (_value, record) => (
-                <a onClick={() => navigate(`/reimbursement/advance-filings/${record.id}`)}>
+                <LinkAction onClick={() => navigate(`/reimbursement/advance-filings/${record.id}`)}>
                   {record.status === 'draft' || record.status === 'rejected' ? '编辑' : '查看'}
-                </a>
+                </LinkAction>
               ),
             },
           ]}

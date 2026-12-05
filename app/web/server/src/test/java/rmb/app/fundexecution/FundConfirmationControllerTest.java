@@ -27,6 +27,7 @@ import org.springframework.web.context.WebApplicationContext;
 import com.jayway.jsonpath.JsonPath;
 
 import rmb.app.web.auth.AuthInterceptor;
+import rmb.app.web.task.TaskJson;
 import rmb.domain.Money;
 import rmb.domain.accessctl.AccessCatalogService;
 import rmb.domain.accessctl.Account;
@@ -74,6 +75,7 @@ class FundConfirmationControllerTest {
     private static final String APPROVAL_BASE = "/api/authorder/advance-approvals";
     private static final String ARRANGEMENT_BASE = "/api/fundexecution/arrangements";
     private static final String MATCH_BASE = "/api/fundexecution/matches";
+    private static final String TASKS = "/api/tasks";
     private static final String APPLICATION_SOURCE = "rmb.domain.authorder.AdvanceApplication";
     private static final String COMPANY_ACCOUNT = "COMPANY-CONFIRM";
     private static final String COST_CENTER = "CC-CONFIRM";
@@ -153,28 +155,31 @@ class FundConfirmationControllerTest {
         assertNotNull(arrangement);
         assertTrue(Boolean.TRUE.equals(arrangement.isPending()));
 
-        // 3. 未获资金办理权限的申请人不能查看或声明
-        mockMvc.perform(get(ARRANGEMENT_BASE + "/pending-match").session(applicant))
-                .andExpect(status().isForbidden());
+        // 3. 未获资金办理权限的申请人名下没有这条任务，声明也被拒绝
+        mockMvc.perform(get(TASKS).session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementMatching')]").isEmpty());
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + arrangement.getId() + "/declare")
                         .session(applicant)
                         .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isForbidden());
 
-        // 4. 出纳执行确认 → 移出待办理、进入待匹配列表；系统随即登记放款与员工欠款（步骤 8–9、UC-13-02 §7.1）
+        // 4. 出纳执行确认 → 付款办理任务销办、出现待匹配任务；系统随即登记放款与员工欠款（步骤 8–9、UC-13-02 §7.1）
         mockMvc.perform(post(ARRANGEMENT_BASE + "/" + arrangement.getId() + "/declare")
                         .session(cashier)
                         .header(CSRF_HEADER, CSRF_VALUE))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.declaredBy").value("王五"));
-        mockMvc.perform(get(ARRANGEMENT_BASE + "/pending").session(cashier))
+        String cashierTasks = mockMvc.perform(get(TASKS).session(cashier))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.total").value(0));
-        mockMvc.perform(get(ARRANGEMENT_BASE + "/pending-match").session(cashier))
+                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementPending')]").isEmpty())
+                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementMatching')].taskId").isNotEmpty())
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(cashierTasks, "arrangementMatching")).session(cashier))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].amount").value(1000))
-                .andExpect(jsonPath("$.items[0].fundDirection").value("payment"));
+                .andExpect(jsonPath("$.objectType").value("fundArrangement"))
+                .andExpect(jsonPath("$.detail.amount").value(1000))
+                .andExpect(jsonPath("$.detail.fundDirection").value("payment"));
         AdvanceApplication application = applicationDAO.findById(applicationId);
         assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
         assertNotNull(disbursementDAO.findByApplication(applicationId));
@@ -209,8 +214,8 @@ class FundConfirmationControllerTest {
                 .andExpect(jsonPath("$.statements.length()").value(1))
                 .andExpect(jsonPath("$.matchedBy").value("王五"));
         assertTrue(Boolean.TRUE.equals(arrangement.isMatched()));
-        mockMvc.perform(get(ARRANGEMENT_BASE + "/pending-match").session(cashier))
-                .andExpect(jsonPath("$.total").value(0));
+        mockMvc.perform(get(TASKS).session(cashier))
+                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementMatching')]").isEmpty());
 
         // 7. 流水核对不改变已登记的放款、往来余额与申请状态（REV-EXP-54）
         assertTrue(Boolean.TRUE.equals(application.isDisbursed()));
@@ -264,8 +269,8 @@ class FundConfirmationControllerTest {
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("BUSINESS_REJECTED"))
                 .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("匹配净额必须等于安排金额")));
-        mockMvc.perform(get(ARRANGEMENT_BASE + "/pending-match").session(cashier))
-                .andExpect(jsonPath("$.total").value(1));
+        mockMvc.perform(get(TASKS).session(cashier))
+                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementMatching')].taskId").isNotEmpty());
         mockMvc.perform(get(MATCH_BASE + "/active").session(cashier))
                 .andExpect(jsonPath("$.total").value(0));
 
@@ -321,9 +326,14 @@ class FundConfirmationControllerTest {
                 .andExpect(jsonPath("$.id").value(matchId));
         mockMvc.perform(get(MATCH_BASE + "/active").session(cashier))
                 .andExpect(jsonPath("$.total").value(0));
-        mockMvc.perform(get(ARRANGEMENT_BASE + "/pending-match").session(cashier))
+        String cashierTasks = mockMvc.perform(get(TASKS).session(cashier))
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].id").value(arrangement.getId()));
+                .andExpect(jsonPath("$.items[0].taskType").value("arrangementMatching"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(cashierTasks, "arrangementMatching")).session(cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("fundArrangement"))
+                .andExpect(jsonPath("$.objectId").value(arrangement.getId()));
 
         // 4. 解除后流水解除占用，安排可再次匹配（§7.1 解除后恢复）
         mockMvc.perform(post(MATCH_BASE + "/manual")

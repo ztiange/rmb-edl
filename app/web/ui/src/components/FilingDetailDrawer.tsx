@@ -1,20 +1,9 @@
 import { useQuery } from '@tanstack/react-query';
-import { Alert, Button, Descriptions, Drawer, Empty, Space, Table, Tag, Typography } from 'antd';
-import {
-  reimbursementApprovalsApi,
-  type DirectFilingLine,
-  type DirectFilingStatus,
-} from '../api/reimbursement';
+import { Alert, Button, Drawer, Empty, Space, Table, Tag, Typography } from 'antd';
+import { reimbursementApprovalsApi, type DirectFilingLine } from '../api/reimbursement';
 import { errorText, formatDate, formatMoney } from '../utils/format';
-
-const STATUS_TAGS: Record<DirectFilingStatus, { color: string; text: string }> = {
-  draft: { color: 'default', text: '草稿' },
-  rejected: { color: 'red', text: '已驳回' },
-  submitted: { color: 'processing', text: '待审批' },
-  effective: { color: 'green', text: '已认账' },
-  settled: { color: 'default', text: '已结清' },
-  abandoned: { color: 'default', text: '已作废' },
-};
+import Facts from './Facts';
+import { FilingStatusTag } from './Chip';
 
 // 消费日期是业务日期，明细列不展示时分秒（提交、驳回等时点仍按 formatDate 到秒）
 function formatDay(value: string | null): string {
@@ -34,19 +23,17 @@ export default function FilingDetailDrawer(props: {
     enabled: open,
   });
   const filing = filingQuery.data;
-  // 状态标签以服务端文案为准，本地色板只负责配色；出现未知状态时不致空白
-  const statusTag = filing
-    ? STATUS_TAGS[filing.status] ?? { color: 'default', text: filing.statusLabel ?? filing.status }
-    : null;
 
   return (
     <Drawer
       title={filing ? `报销单详情 #${filing.id}` : '报销单详情'}
       open={open}
-      width={840}
+      width={860}
       destroyOnHidden
       onClose={props.onClose}
-      extra={statusTag ? <Tag color={statusTag.color}>{statusTag.text}</Tag> : null}
+      extra={
+        filing ? <FilingStatusTag status={filing.status} label={filing.statusLabel} /> : null
+      }
     >
       <Space direction="vertical" size={16} style={{ width: '100%' }}>
         {filingQuery.isError && (
@@ -63,37 +50,42 @@ export default function FilingDetailDrawer(props: {
         )}
         {filing && (
           <>
-            <Descriptions column={2} size="small" bordered>
-              <Descriptions.Item label="公务事由" span={2}>
-                {filing.purpose ?? '-'}
-              </Descriptions.Item>
-              <Descriptions.Item label="费用归属">
-                {filing.costCenterName ?? filing.costCenter ?? '-'}
-              </Descriptions.Item>
-              <Descriptions.Item label="报销合计">
-                {formatMoney(filing.reimburseTotal, filing.currency)}
-              </Descriptions.Item>
-              <Descriptions.Item label="收款账户">
-                {filing.receivingAccountNo
-                  ? `${filing.receivingAccountNo}（${filing.receivingAccountName ?? '-'}）`
-                  : '-'}
-              </Descriptions.Item>
-              <Descriptions.Item label="提交轮次">
-                {filing.roundNo ? `第 ${filing.roundNo} 轮` : '-'}
-              </Descriptions.Item>
-              <Descriptions.Item label="提交时间">{formatDate(filing.submittedAt)}</Descriptions.Item>
-              <Descriptions.Item label="生效时间">{formatDate(filing.effectiveAt)}</Descriptions.Item>
-              {filing.rejectedAt && (
-                <Descriptions.Item label="最近驳回" span={2}>
-                  <Typography.Text type="danger">
-                    {filing.rejectReason ?? '-'}（{filing.rejectedBy ?? '-'}，
-                    {formatDate(filing.rejectedAt)}）
-                  </Typography.Text>
-                </Descriptions.Item>
-              )}
-            </Descriptions>
+            <Facts
+              items={[
+                { label: '公务事由', value: filing.purpose ?? '-', span: true },
+                { label: '费用归属', value: filing.costCenterName ?? filing.costCenter ?? '-' },
+                {
+                  label: '报销合计',
+                  value: (
+                    <span className="amount">{formatMoney(filing.reimburseTotal, filing.currency)}</span>
+                  ),
+                },
+                {
+                  label: '收款账户',
+                  value: filing.receivingAccountNo
+                    ? `${filing.receivingAccountNo}（${filing.receivingAccountName ?? '-'}）`
+                    : '-',
+                },
+                { label: '提交轮次', value: filing.roundNo ? `第 ${filing.roundNo} 轮` : '-' },
+                { label: '提交时间', value: formatDate(filing.submittedAt) },
+                { label: '生效时间', value: formatDate(filing.effectiveAt) },
+                filing.rejectedAt
+                  ? {
+                      label: '最近驳回',
+                      span: true,
+                      value: (
+                        <Typography.Text type="danger">
+                          {filing.rejectReason ?? '-'}（{filing.rejectedBy ?? '-'}，
+                          {formatDate(filing.rejectedAt)}）
+                        </Typography.Text>
+                      ),
+                    }
+                  : null,
+              ]}
+            />
 
             <Table<DirectFilingLine>
+              className="ledger"
               rowKey="id"
               size="small"
               pagination={false}
@@ -113,14 +105,18 @@ export default function FilingDetailDrawer(props: {
                   dataIndex: 'amount',
                   width: 125,
                   align: 'right',
-                  render: (value: number, record) => formatMoney(value, record.currency),
+                  render: (value: number, record) => (
+                    <span className="amount">{formatMoney(value, record.currency)}</span>
+                  ),
                 },
                 {
                   title: '报销金额',
                   dataIndex: 'reimburseAmount',
                   width: 125,
                   align: 'right',
-                  render: (value: number, record) => formatMoney(value, record.currency),
+                  render: (value: number, record) => (
+                    <span className="amount">{formatMoney(value, record.currency)}</span>
+                  ),
                 },
                 {
                   title: '票据',
@@ -147,3 +143,4 @@ export default function FilingDetailDrawer(props: {
     </Drawer>
   );
 }
+

@@ -27,6 +27,7 @@ import org.springframework.web.context.WebApplicationContext;
 import com.jayway.jsonpath.JsonPath;
 
 import rmb.app.web.auth.AuthInterceptor;
+import rmb.app.web.task.TaskJson;
 import rmb.domain.Money;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccessCatalogService;
@@ -64,7 +65,7 @@ class AdvanceApplicationControllerTest {
     private static final String FINAL_PASSWORD = "FinalPass#123";
     private static final String BASE = "/api/authorder/advance-applications";
     private static final String APPROVAL_BASE = "/api/authorder/advance-approvals";
-    private static final String ARRANGEMENT_BASE = "/api/fundexecution/arrangements/pending";
+    private static final String TASKS = "/api/tasks";
     private static final String APPLICATION_SOURCE = "rmb.domain.authorder.AdvanceApplication";
 
     @Autowired
@@ -166,16 +167,21 @@ class AdvanceApplicationControllerTest {
         AdvanceApplication application = applicationDAO.findById(applicationId);
         assertTrue(Boolean.TRUE.equals(application.getCurrentProposal().isFrozen()));
 
-        // 6. 审批工作台只呈现财务审批人负责的待办；批准只接受全额，金额不可由审批人调整
-        mockMvc.perform(get(APPROVAL_BASE).session(applicant))
-                .andExpect(status().isForbidden())
-                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
-        mockMvc.perform(get(APPROVAL_BASE).session(approver))
+        // 6. 统一任务清单只呈现财务审批人名下的审批任务；批准只接受全额，金额不可由审批人调整
+        mockMvc.perform(get(TASKS).session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.taskType == 'advanceApproval')]").isEmpty());
+        String approverTasks = mockMvc.perform(get(TASKS).session(approver))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].applicantName").value("张三"))
-                .andExpect(jsonPath("$.items[0].amount").value(1200))
-                .andExpect(jsonPath("$.items[0].dutyLabel").value("财务审批"));
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(approverTasks, "advanceApproval")).session(approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("advanceApproval"))
+                .andExpect(jsonPath("$.detail.applicantName").value("张三"))
+                .andExpect(jsonPath("$.detail.amount").value(1200))
+                .andExpect(jsonPath("$.detail.dutyLabel").value("财务审批"));
         long approvalId = approvalIdOf(application);
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(approver)
@@ -201,16 +207,22 @@ class AdvanceApplicationControllerTest {
         assertEquals("6222-A1001", arrangement.getCounterpartyAccount());
         assertAmount("1200", arrangement.getAmount().getAmount());
 
-        // 9. 出纳可见待办理安排；未获资金办理权限的申请人不可见
-        mockMvc.perform(get(ARRANGEMENT_BASE).session(applicant))
-                .andExpect(status().isForbidden());
-        mockMvc.perform(get(ARRANGEMENT_BASE).session(cashier))
+        // 9. 出纳的任务清单里出现付款办理任务，详情给出安排事实；申请人名下没有这条任务
+        mockMvc.perform(get(TASKS).session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[?(@.taskType == 'arrangementPending')]").isEmpty());
+        String cashierTasks = mockMvc.perform(get(TASKS).session(cashier))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].sourceDescription").value("出差调研（改）"))
-                .andExpect(jsonPath("$.items[0].fundDirection").value("payment"))
-                .andExpect(jsonPath("$.items[0].counterpartyAccount").value("6222-A1001"))
-                .andExpect(jsonPath("$.items[0].amount").value(1200));
+                .andExpect(jsonPath("$.items[0].taskType").value("arrangementPending"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(cashierTasks, "arrangementPending")).session(cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("fundArrangement"))
+                .andExpect(jsonPath("$.detail.sourceDescription").value("出差调研（改）"))
+                .andExpect(jsonPath("$.detail.fundDirection").value("payment"))
+                .andExpect(jsonPath("$.detail.counterpartyAccount").value("6222-A1001"))
+                .andExpect(jsonPath("$.detail.amount").value(1200));
     }
 
     // 驳回释放预算并保留原流程；修订复制内容建立新方案，重提重新占用并形成新审批（V3）。
@@ -358,9 +370,16 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.status").value("pending"));
         assertAmount("99000", available(costCenter));
         long approvalId = approvalIdOf(applicationDAO.findById(applicationId));
-        mockMvc.perform(get(APPROVAL_BASE).session(sessionOf(accountDAO.findByAccountId("A2004"))))
+        String approverTasks = mockMvc.perform(get(TASKS).session(sessionOf(accountDAO.findByAccountId("A2004"))))
+                .andExpect(status().isOk())
                 .andExpect(jsonPath("$.total").value(1))
-                .andExpect(jsonPath("$.items[0].id").value(approvalId));
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(approverTasks, "advanceApproval"))
+                        .session(sessionOf(accountDAO.findByAccountId("A2004"))))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("advanceApproval"))
+                .andExpect(jsonPath("$.objectId").value(approvalId));
     }
 
     // 必填与收款账户缺失在保存阶段拒绝；未绑定员工的账号不能申请（V7、REV-AC-11）。
@@ -468,18 +487,18 @@ class AdvanceApplicationControllerTest {
         long applicationId = createAndSubmit(applicant, "出差调研", costCenter, "1000");
         long approvalId = approvalIdOf(applicationDAO.findById(applicationId));
 
-        // 2. 未承担该职责的审批角色账号：列表为空、直接办理按不存在处理
-        mockMvc.perform(get(APPROVAL_BASE).session(bystander))
+        // 2. 未承担该职责的审批角色账号：任务清单里没有这条审批任务，直接办理按不存在处理
+        mockMvc.perform(get(TASKS).session(bystander))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.total").value(0));
+                .andExpect(jsonPath("$.items[?(@.taskType == 'advanceApproval')]").isEmpty());
         mockMvc.perform(post(APPROVAL_BASE + "/" + approvalId + "/approve")
                         .session(bystander)
                         .header(CSRF_HEADER, "XMLHttpRequest")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"comment\":\"越权批准\"}"))
                 .andExpect(status().isNotFound());
-        mockMvc.perform(get(APPROVAL_BASE).session(sessionOf(accountDAO.findByAccountId("A2010"))))
-                .andExpect(jsonPath("$.total").value(1));
+        mockMvc.perform(get(TASKS).session(sessionOf(accountDAO.findByAccountId("A2010"))))
+                .andExpect(jsonPath("$.items[?(@.taskType == 'advanceApproval')].taskId").isNotEmpty());
 
         // 3. 缺少审批意见 → 400；指定审批人填写意见后批准成功
         MockHttpSession assigned = sessionOf(accountDAO.findByAccountId("A2010"));
@@ -499,8 +518,8 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.outcome").value("APPROVED"));
     }
 
-    // 统一待办页的员工侧取数（UC-01-01 步骤 1、REV-EXP-53）：草稿待提交出现在任务驱动的员工待办里，
-    // 提交后销办；卡片只需事由、金额与状态，材料仍在申请页维护。
+    // 统一任务清单的员工侧取数（UC-01-01 步骤 1、REV-EXP-53）：草稿待提交出现在员工名下的任务里，
+    // 提交后销办；清单只给任务壳，事由、金额与状态在详情里，材料仍在申请页维护。
     @Test
     void listsAdvanceDraftInEmployeeTodoUntilSubmitted() throws Exception {
         // 1. 准备申请人并保存草稿
@@ -509,26 +528,29 @@ class AdvanceApplicationControllerTest {
         seedFixtures("A1101", costCenter, "100000");
         long applicationId = createDraft(applicant, "出差调研", costCenter, "1000");
 
-        // 2. 员工待办出现「备用金申请」草稿
-        mockMvc.perform(get("/api/todo/employee").session(applicant))
+        // 2. 员工任务清单出现「备用金申请待提交」任务；详情指向申请并给出草稿事实
+        String tasks = mockMvc.perform(get(TASKS).session(applicant))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.employeeId").value("A1101"))
-                .andExpect(jsonPath("$.items.length()").value(1))
-                .andExpect(jsonPath("$.items[0].objectType").value("advanceApplication"))
-                .andExpect(jsonPath("$.items[0].objectId").value(applicationId))
+                .andExpect(jsonPath("$.total").value(1))
                 .andExpect(jsonPath("$.items[0].taskType").value("advanceDraft"))
-                .andExpect(jsonPath("$.items[0].status").value("draft"))
-                .andExpect(jsonPath("$.items[0].statusLabel").value("草稿"))
-                .andExpect(jsonPath("$.items[0].amount").value(1000));
+                .andExpect(jsonPath("$.items[0].status").value("processing"))
+                .andReturn().getResponse().getContentAsString();
+        mockMvc.perform(get(TASKS + "/" + TaskJson.taskId(tasks, "advanceDraft")).session(applicant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.objectType").value("advanceApplication"))
+                .andExpect(jsonPath("$.objectId").value(applicationId))
+                .andExpect(jsonPath("$.detail.status").value("draft"))
+                .andExpect(jsonPath("$.detail.statusLabel").value("草稿"))
+                .andExpect(jsonPath("$.detail.amount").value(1000));
 
-        // 3. 提交后草稿待办销办 → 员工待办为空（提交要求「财务审批」职责已指定）
+        // 3. 提交后草稿任务销办 → 员工清单为空（提交要求「财务审批」职责已指定）
         newApprover("A2100", "李四", "6222-A2100");
         dutyDAO.assign(DutyCode.financeApproval, "A2100");
         mockMvc.perform(post(BASE + "/" + applicationId + "/submit")
                         .session(applicant)
                         .header(CSRF_HEADER, "XMLHttpRequest"))
                 .andExpect(status().isOk());
-        mockMvc.perform(get("/api/todo/employee").session(applicant))
+        mockMvc.perform(get(TASKS).session(applicant))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.items").isEmpty());
     }

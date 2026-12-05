@@ -3,7 +3,6 @@ import {
   Alert,
   Button,
   Card,
-  Descriptions,
   Empty,
   Form,
   Input,
@@ -36,15 +35,9 @@ import {
   type InvoiceRef,
 } from '../api/reimbursement';
 import { errorText, formatDate, formatMoney } from '../utils/format';
-
-const STATUS_TAGS: Record<DirectFilingStatus, { color: string; text: string }> = {
-  draft: { color: 'default', text: '草稿' },
-  rejected: { color: 'red', text: '已驳回' },
-  submitted: { color: 'processing', text: '待审批' },
-  effective: { color: 'green', text: '已认账' },
-  settled: { color: 'default', text: '已结清' },
-  abandoned: { color: 'default', text: '已作废' },
-};
+import LinkAction from '../components/LinkAction';
+import Facts from '../components/Facts';
+import { FilingStatusTag } from '../components/Chip';
 
 function formatDay(value: string | null): string {
   return value ? new Date(value).toLocaleDateString('zh-CN') : '-';
@@ -305,7 +298,9 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
         expenseType: values.expenseType,
         paymentMethod: values.paymentMethod,
       };
-      return entry === null ? expenseEntriesApi.create(payload) : expenseEntriesApi.update(entry.id, payload);
+      return entry === null
+        ? expenseEntriesApi.create(filingId, payload)
+        : expenseEntriesApi.update(entry.id, payload);
     },
     onSuccess: async (_saved, variables) => {
       setEntryDialogOpen(false);
@@ -371,12 +366,84 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
   // 补报或作废后重建：草稿已绑定既有直报申请，事由、归属与收款账户沿申请只读（V8、REV-EXP-55）
   const boundSupplement = !isAdvance && detail.sourceApplicationId != null && detail.submittedAt == null;
   const options = optionsQuery.data;
-  const entries = entriesQuery.data ?? [];
+  // 消费自登记起归属唯一一张报销单（REV-EXP-51）：本单材料页只呈现本单消费，
+  // 否则会把其它单的消费当成可添加明细，并可从本页修改/作废
+  const entries = (entriesQuery.data ?? []).filter((entry) => entry.filingId === filingId);
   const invoices = invoicesQuery.data ?? [];
   const detailEntryIds = new Set(detail.lines.map((line) => line.entryId));
   const selectedInvoiceIds = new Set(detail.selectedInvoices.map((invoice) => invoice.id));
   const unpairedEvidenceIds = new Set(detail.unpairedInvoices.map((invoice) => invoice.id));
   const total = lines.reduce((sum, line) => sum + line.reimburseAmount, 0);
+
+  // 提交门禁清单：把页面上分散的门禁提示收敛成一份清单，门禁规则本身不变
+  const receivingAccount = detail.receivingAccountNo ?? options?.receivingAccountNo ?? null;
+  const gates = [
+    {
+      ok: Boolean(receivingAccount),
+      text: '收款账户已就绪',
+      why: '员工档案缺少收款账户，不能保存或提交',
+    },
+    {
+      ok: Boolean(options?.companyName && options?.companyTaxpayerNo),
+      text: '公司抬头与税号已配置',
+      why: '缺少公司登记资料时，收票验真与提交都会被拒绝',
+    },
+    {
+      ok: lines.length > 0,
+      text: '至少一条报销明细',
+      why: '还没有明细：先登记消费，再添加到报销明细',
+    },
+    {
+      ok: detail.unpairedInvoices.length === 0,
+      text: '已选票据全部配对',
+      why: `有 ${detail.unpairedInvoices.length} 张已选票据未配对`,
+    },
+    {
+      ok: !dirty,
+      text: '没有未保存的修改',
+      why: '有未保存的修改，保存后才能提交',
+    },
+  ];
+
+  // 办理记录时间线：只用单据上已有的时点事实，按发生顺序排列
+  interface FilingEvent {
+    at: string;
+    text: string;
+    note?: string;
+    bad?: boolean;
+  }
+  const events = ([
+    detail.submittedAt
+      ? {
+          at: detail.submittedAt,
+          text: `提交填报（${isAdvance ? '引用备用金申请' : '成立费用申请并开立往来账户'}）`,
+          note: detail.roundNo > 1 ? `第 ${detail.roundNo} 轮` : undefined,
+        }
+      : null,
+    detail.rejectedAt
+      ? {
+          at: detail.rejectedAt,
+          text: `驳回（${detail.rejectedBy ?? '-'}）`,
+          note: detail.rejectReason ?? undefined,
+          bad: true,
+        }
+      : null,
+    detail.effectiveAt
+      ? { at: detail.effectiveAt, text: '批准并认账', note: '冲减往来、消耗预算' }
+      : null,
+    detail.abandonedAt
+      ? {
+          at: detail.abandonedAt,
+          text: `作废（${detail.abandonedBy ?? '-'}）`,
+          note: detail.abandonReason ?? undefined,
+          bad: true,
+        }
+      : null,
+  ] as Array<FilingEvent | null>)
+    .filter((event): event is FilingEvent => event !== null)
+    .sort((left, right) => new Date(left.at).getTime() - new Date(right.at).getTime());
+
+  const amountText = total.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
   const usedEntryIds = new Set(
     lines.filter((line) => line.key !== editingLineKey).map((line) => line.entryId),
@@ -629,25 +696,15 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
             ? '草稿可整单修改明细；事由、归属与收款账户沿备用金申请定格'
             : '草稿可整单修改；提交前不会产生费用申请与往来账户'
           : detail.statusLabel,
-        tags: <Tag color={STATUS_TAGS[detail.status].color}>{STATUS_TAGS[detail.status].text}</Tag>,
+        tags: <FilingStatusTag status={detail.status} label={detail.statusLabel} />,
         extra: editable
           ? [
-              <Button key="save" type="primary" loading={saveMutation.isPending} onClick={save}>
-                保存草稿
-              </Button>,
-              <Button
-                key="submit"
-                disabled={dirty || lines.length === 0}
-                loading={submitMutation.isPending}
-                onClick={submit}
-              >
-                提交填报
-              </Button>,
               ...(isAdvance || detail.sourceApplicationId === null
                 ? [
                     <Button
                       key="abandon"
                       danger
+                      type="text"
                       onClick={() => {
                         abandonForm.resetFields();
                         setAbandonOpen(true);
@@ -657,11 +714,24 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                     </Button>,
                   ]
                 : []),
+              <Button
+                key="submit"
+                disabled={dirty || lines.length === 0}
+                loading={submitMutation.isPending}
+                onClick={submit}
+              >
+                提交填报
+              </Button>,
+              <Button key="save" type="primary" loading={saveMutation.isPending} onClick={save}>
+                保存草稿
+              </Button>,
             ]
           : undefined,
       }}
     >
-      <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      <div className="editor-layout">
+        <div>
+          <Space direction="vertical" size={16} style={{ width: '100%' }}>
         {dirty && (
           <Alert
             type="warning"
@@ -707,67 +777,76 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
           />
         )}
 
-        <Card title="申请信息">
-          <Descriptions column={2} size="small" style={{ marginBottom: 16 }}>
-            <Descriptions.Item label="申请人">
-              {options?.employeeName ?? '-'}（{options?.employeeId ?? '-'}）
-            </Descriptions.Item>
-            <Descriptions.Item label="收款账户">
-              {detail.receivingAccountNo ?? options?.receivingAccountNo ?? '员工档案缺少收款账户'}
-              {detail.receivingAccountName ? `（${detail.receivingAccountName}）` : ''}
-            </Descriptions.Item>
-            <Descriptions.Item label="公司抬头">{options?.companyName ?? '-'}</Descriptions.Item>
-            <Descriptions.Item label="纳税人识别号">{options?.companyTaxpayerNo ?? '-'}</Descriptions.Item>
-          </Descriptions>
-          {isAdvance ? (
-            <Descriptions column={1} size="small">
-              <Descriptions.Item label="公务事由">{detail.purpose || '-'}</Descriptions.Item>
-              <Descriptions.Item label="费用归属">
-                {detail.costCenterName ?? detail.costCenter ?? '-'}（沿备用金申请定格，不可修改）
-              </Descriptions.Item>
-            </Descriptions>
-          ) : (
-            <Form layout="vertical">
-              <Form.Item label="公务事由" required style={{ marginBottom: 16 }}>
-                <Input.TextArea
-                  value={purpose}
-                  disabled={!editable || boundSupplement}
-                  rows={3}
-                  maxLength={200}
-                  showCount
-                  placeholder="填写本次公务事由"
-                  onChange={(event) => {
-                    setPurpose(event.target.value);
-                    setDirty(true);
-                  }}
-                />
-              </Form.Item>
-              <Form.Item
-                label="费用归属"
-                required
-                style={{ marginBottom: 0 }}
-                extra={boundSupplement ? '补报的事由与费用归属沿原申请，不可修改' : undefined}
-              >
-                <Select
-                  value={costCenter || undefined}
-                  disabled={!editable || boundSupplement}
-                  loading={optionsQuery.isLoading}
-                  placeholder="选择费用归属"
-                  options={(options?.costCenters ?? []).map((item) => ({
-                    value: item.code,
-                    label: `${item.code} ${item.name}`,
-                  }))}
-                  onChange={(value) => {
-                    setCostCenter(value);
-                    setDirty(true);
-                  }}
-                />
-              </Form.Item>
-            </Form>
-          )}
+        <Card className="sheet" title="申请信息">
+          <Facts
+            items={[
+              { label: '申请人', value: `${options?.employeeName ?? '-'}（${options?.employeeId ?? '-'}）` },
+              {
+                label: '收款账户',
+                value: receivingAccount
+                  ? `${receivingAccount}${detail.receivingAccountName ? `（${detail.receivingAccountName}）` : ''}`
+                  : '员工档案缺少收款账户',
+              },
+              { label: '公司抬头', value: options?.companyName ?? '-' },
+              { label: '纳税人识别号', value: options?.companyTaxpayerNo ?? '-' },
+            ]}
+          />
+          <div style={{ marginTop: 16 }}>
+            {isAdvance ? (
+              <Facts
+                columns={1}
+                items={[
+                  { label: '公务事由', value: detail.purpose || '-' },
+                  {
+                    label: '费用归属',
+                    value: `${detail.costCenterName ?? detail.costCenter ?? '-'}（沿备用金申请定格，不可修改）`,
+                  },
+                ]}
+              />
+            ) : (
+              <Form layout="vertical">
+                <Form.Item label="公务事由" required style={{ marginBottom: 16 }}>
+                  <Input.TextArea
+                    value={purpose}
+                    disabled={!editable || boundSupplement}
+                    rows={3}
+                    maxLength={200}
+                    showCount
+                    placeholder="填写本次公务事由"
+                    onChange={(event) => {
+                      setPurpose(event.target.value);
+                      setDirty(true);
+                    }}
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="费用归属"
+                  required
+                  style={{ marginBottom: 0 }}
+                  extra={boundSupplement ? '补报的事由与费用归属沿原申请，不可修改' : undefined}
+                >
+                  <Select
+                    value={costCenter || undefined}
+                    disabled={!editable || boundSupplement}
+                    loading={optionsQuery.isLoading}
+                    placeholder="选择费用归属"
+                    options={(options?.costCenters ?? []).map((item) => ({
+                      value: item.code,
+                      label: `${item.code} ${item.name}`,
+                    }))}
+                    onChange={(value) => {
+                      setCostCenter(value);
+                      setDirty(true);
+                    }}
+                  />
+                </Form.Item>
+              </Form>
+            )}
+          </div>
         </Card>
 
         <Card
+          className="sheet"
           title="报销明细"
           extra={
             editable ? (
@@ -824,8 +903,8 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                       width: 120,
                       render: (_value: unknown, line: LineDraft) => (
                         <Space size={12}>
-                          <a onClick={() => openEditLine(line)}>修改</a>
-                          <a onClick={() => removeLine(line.key)}>移除</a>
+                          <LinkAction onClick={() => openEditLine(line)}>修改</LinkAction>
+                          <LinkAction onClick={() => removeLine(line.key)}>移除</LinkAction>
                         </Space>
                       ),
                     },
@@ -849,7 +928,7 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
         </Card>
 
         {editable && (
-          <Card title="材料">
+          <Card className="sheet" title="材料">
             {detail.unpairedInvoices.length > 0 && (
               <Alert
                 type="warning"
@@ -909,15 +988,15 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                                 <Typography.Text type="secondary">-</Typography.Text>
                               ) : (
                                 <Space size={12}>
-                                  <a onClick={() => openEntryEdit(record)}>修改</a>
-                                  <a
+                                  <LinkAction onClick={() => openEntryEdit(record)}>修改</LinkAction>
+                                  <LinkAction
                                     onClick={() => {
                                       voidForm.resetFields();
                                       setVoidEntryTarget(record);
                                     }}
                                   >
                                     作废
-                                  </a>
+                                  </LinkAction>
                                 </Space>
                               ),
                           },
@@ -993,14 +1072,16 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
                             width: 120,
                             render: (_value, record) => (
                               <Space size={12}>
-                                {record.status === 'rejected' && <a onClick={() => openInvoiceRecheck(record)}>重验</a>}
+                                {record.status === 'rejected' && (
+                                  <LinkAction onClick={() => openInvoiceRecheck(record)}>重验</LinkAction>
+                                )}
                                 {selectedInvoiceIds.has(record.id) && (
-                                  <a onClick={() => removeEvidence(record)}>移出本单</a>
+                                  <LinkAction onClick={() => removeEvidence(record)}>移出本单</LinkAction>
                                 )}
                                 {record.status === 'admitted'
                                   && !selectedInvoiceIds.has(record.id)
                                   && !record.occupied && (
-                                  <a onClick={() => selectEvidence(record)}>选入本单</a>
+                                  <LinkAction onClick={() => selectEvidence(record)}>选入本单</LinkAction>
                                 )}
                               </Space>
                             ),
@@ -1015,27 +1096,102 @@ export default function DirectFilingEditorPage({ variant = 'direct' }: { variant
           </Card>
         )}
 
-        {(detail.status === 'effective' || detail.status === 'settled' || detail.status === 'abandoned') && (
-          <Card title="办理记录">
-            <Descriptions column={2} size="small">
-              <Descriptions.Item label="提交时间">{formatDate(detail.submittedAt)}</Descriptions.Item>
-              <Descriptions.Item label="生效时间">{formatDate(detail.effectiveAt)}</Descriptions.Item>
-              <Descriptions.Item label="费用申请编号">{detail.sourceApplicationId ?? '-'}</Descriptions.Item>
-              <Descriptions.Item label="轮次">{detail.roundNo}</Descriptions.Item>
-              {detail.rejectedAt && (
-                <Descriptions.Item label="最近驳回">
-                  {detail.rejectReason ?? '-'}（{detail.rejectedBy ?? '-'}，{formatDate(detail.rejectedAt)}）
-                </Descriptions.Item>
-              )}
-              {detail.abandonedAt && (
-                <Descriptions.Item label="作废">
-                  {detail.abandonReason ?? '未填写原因'}（{formatDate(detail.abandonedAt)}）
-                </Descriptions.Item>
-              )}
-            </Descriptions>
+        {detail.submittedAt && (
+          <Card className="sheet" title="办理记录">
+            <ul className="timeline">
+              {events.map((event, index) => (
+                <li
+                  key={`${event.at}-${event.text}`}
+                  className={`tl-item${event.bad ? ' is-bad' : ''}${
+                    index === events.length - 1 && !event.bad ? ' is-current' : ''
+                  }`}
+                >
+                  <div className="tl-time">{formatDate(event.at)}</div>
+                  <div className="tl-text">{event.text}</div>
+                  {event.note && <div className="tl-note">{event.note}</div>}
+                </li>
+              ))}
+            </ul>
           </Card>
         )}
-      </Space>
+          </Space>
+        </div>
+
+        <aside className="rail">
+          <div className="rail-card">
+            <div className="amount-hero">
+              <div className="label">报销合计</div>
+              <div className="value">
+                {amountText}
+                <span className="cur">{detail.currency ?? 'CNY'}</span>
+              </div>
+            </div>
+            <div className="rc-body">
+              <Facts
+                columns={1}
+                items={[
+                  { label: '明细', value: `${lines.length} 行` },
+                  { label: '票据', value: `${detail.selectedInvoices.length} 张` },
+                  { label: '提交轮次', value: detail.roundNo > 0 ? `第 ${detail.roundNo} 轮` : '未提交' },
+                  {
+                    label: '费用申请',
+                    value:
+                      detail.sourceApplicationId != null
+                        ? `#${detail.sourceApplicationId}`
+                        : isAdvance
+                          ? '-'
+                          : '提交后成立',
+                  },
+                  {
+                    label: '往来账户',
+                    value: isAdvance ? '沿用放款时开立' : detail.effectiveAt ? '已开立' : '提交后开立',
+                  },
+                ]}
+              />
+            </div>
+          </div>
+
+          {editable ? (
+            <div className="rail-card">
+              <div className="rc-head">提交门禁</div>
+              <div className="rc-body">
+                <ul className="gates">
+                  {gates.map((gate) => (
+                    <li key={gate.text} className={`gate ${gate.ok ? 'is-ok' : 'is-no'}`}>
+                      <span className="gate-mark">{gate.ok ? '✓' : '!'}</span>
+                      <span>
+                        {gate.text}
+                        <span className="gate-why">{gate.ok ? '已满足' : gate.why}</span>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+          ) : (
+            <div className="rail-card">
+              <div className="rc-head">认账结果</div>
+              <div className="rc-body">
+                <Facts
+                  columns={1}
+                  items={[
+                    { label: '生效时间', value: formatDate(detail.effectiveAt) },
+                    { label: '提交时间', value: formatDate(detail.submittedAt) },
+                    {
+                      label: '费用申请',
+                      value: detail.sourceApplicationId != null ? `#${detail.sourceApplicationId}` : '-',
+                    },
+                    {
+                      label: '往来账户',
+                      value: isAdvance ? '沿用放款时开立' : detail.effectiveAt ? '已开立' : '提交后开立',
+                    },
+                  ]}
+                />
+              </div>
+            </div>
+          )}
+        </aside>
+      </div>
 
       <Modal
         title={editingEntry ? '修改消费' : '登记消费'}

@@ -6,32 +6,39 @@ import {
   LogoutOutlined,
   SafetyCertificateOutlined,
   TeamOutlined,
-} from "@ant-design/icons";
-import { ProLayout } from '@ant-design/pro-components';
+} from '@ant-design/icons';
+import { useQuery } from '@tanstack/react-query';
 import { Button, Dropdown, Result, Space, Spin } from 'antd';
 import type { ReactNode } from 'react';
-import { Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { NAV_ROUTES, type NavRoute, type Permission } from '../auth/permissions';
+import { tasksApi } from '../api/tasks';
 
-// 菜单图标按一级菜单声明：侧栏折叠时只显示一级图标，缺图标会退化成名称首字；
-// 二级页面在展开态只显示名称，无需图标。
+// 菜单图标只给一级入口：分组标题与二级页面不带图标，避免同组图标节奏不一致。
 const MENU_ICONS: Record<string, ReactNode> = {
-  "/": <CarryOutOutlined />,
-  "/reimbursement/direct-filings": <FileTextOutlined />,
-  "/advance": <AccountBookOutlined />,
-  "/fundexecution": <BankOutlined />,
-  "/organization": <TeamOutlined />,
-  "/accessctl": <SafetyCertificateOutlined />,
+  '/': <CarryOutOutlined />,
+  '/reimbursement/direct-filings': <FileTextOutlined />,
+  '/advance': <AccountBookOutlined />,
+  '/fundexecution': <BankOutlined />,
+  '/organization': <TeamOutlined />,
+  '/accessctl': <SafetyCertificateOutlined />,
 };
 
-// 主布局：登录守卫 → 待首改分流 → 权限闸门。
+// 应用外壳：登录守卫 → 待首改分流 → 权限闸门，再进侧栏 + 顶栏 + 内容区。
 // 菜单由 NAV_ROUTES 按权限过滤，路由守卫用同一份声明与同一判定；
 // 页面内仍以后端授权为准，菜单隐藏不作为安全边界。
 export default function BasicLayout() {
   const { session, isLoading, permissionStatus, can, canAny, reloadPermissions, logout } = useAuth();
   const location = useLocation();
-  const navigate = useNavigate();
+
+  // 顶栏待办计数与待办页共用同一查询键，不额外制造一次读取
+  const tasksQuery = useQuery({
+    queryKey: ['tasks'],
+    queryFn: () => tasksApi.list(),
+    enabled: session !== null && !session.passwordChangeRequired,
+    staleTime: 30_000,
+  });
 
   if (isLoading) {
     return <FullScreenSpin />;
@@ -76,57 +83,137 @@ export default function BasicLayout() {
 
   // 菜单按模块生成两级：分组自身不持权限，全部子项不可见时整组隐藏，
   // 避免出现点进去只有空子菜单的一级菜单项。
-  const routes = NAV_ROUTES.flatMap((node) => {
+  type MenuEntry =
+    | { kind: 'group'; name: string; path: string; children: readonly NavRoute[] }
+    | { kind: 'leaf'; route: NavRoute };
+  const nodes = NAV_ROUTES.flatMap((node): MenuEntry[] => {
     if ('children' in node) {
-      const children = node.children
-        .filter(visible)
-        .map(({ path, name }) => ({ path, name }));
-      if (children.length === 0) {
-        return [];
-      }
-      return [{ path: node.path, name: node.name, icon: MENU_ICONS[node.path], routes: children }];
+      const children = node.children.filter(visible);
+      return children.length === 0
+        ? []
+        : [{ kind: 'group', name: node.name, path: node.path, children }];
     }
-    return visible(node)
-      ? [{ path: node.path, name: node.name, icon: MENU_ICONS[node.path] }]
-      : [];
+    return visible(node) ? [{ kind: 'leaf', route: node }] : [];
   });
 
+  const isActive = (path: string) =>
+    path === '/' ? location.pathname === '/' : location.pathname.startsWith(path);
+
+  const currentNode = NAV_ROUTES.find((node) => {
+    if ('children' in node) {
+      return node.children.some((child) => isActive(child.path));
+    }
+    return isActive(node.path);
+  });
+  const currentName = currentNode?.name ?? '待办';
+  const todoCount = tasksQuery.data?.items.length ?? 0;
+
   return (
-    <ProLayout
-      title="报销管理"
-      layout="mix"
-      fixSiderbar
-      location={{ pathname: location.pathname }}
-      route={{
-        path: '/',
-        routes,
-      }}
-      menuItemRender={(item, dom) => (
-        <a onClick={() => navigate(item.path ?? '/')}>{dom}</a>
-      )}
-      actionsRender={() => [
-        <Dropdown
-          key="user"
-          menu={{
-            items: [
-              {
-                key: 'logout',
-                icon: <LogoutOutlined />,
-                label: '退出登录',
-                onClick: async () => {
-                  // 登出后 session 置空，由本组件的 !session 守卫统一跳转登录页
-                  await logout();
+    <div className="app">
+      <aside className="sidebar">
+        <Link to="/" className="brand">
+          <span className="brand-mark">账</span>
+          <span>
+            <span className="brand-name">报销管理</span>
+            <span className="brand-sub">RMB · EDL</span>
+          </span>
+        </Link>
+        <nav className="nav">
+          {nodes.map((entry) => {
+            if (entry.kind === 'leaf') {
+              return (
+                <Link
+                  key={entry.route.path}
+                  to={entry.route.path}
+                  className={`nav-item${isActive(entry.route.path) ? ' is-active' : ''}`}
+                >
+                  {MENU_ICONS[entry.route.path]}
+                  <span>{entry.route.name}</span>
+                  {entry.route.path === '/' && todoCount > 0 && <span className="nav-count">{todoCount}</span>}
+                </Link>
+              );
+            }
+            return (
+              <div key={entry.path}>
+                <div className="nav-group-label">{entry.name}</div>
+                {entry.children.map((child) => (
+                  <Link
+                    key={child.path}
+                    to={child.path}
+                    className={`nav-item is-sub${isActive(child.path) ? ' is-active' : ''}`}
+                  >
+                    {child.name}
+                  </Link>
+                ))}
+              </div>
+            );
+          })}
+        </nav>
+        <div className="nav-foot">
+          <span className="avatar">{session.accountId.slice(0, 1).toUpperCase()}</span>
+          <span>
+            <span className="who-name">{session.accountId}</span>
+            <span className="muted"> · 已登录</span>
+          </span>
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: [
+                {
+                  key: 'logout',
+                  icon: <LogoutOutlined />,
+                  label: '退出登录',
+                  onClick: async () => {
+                    // 登出后 session 置空，由本组件的 !session 守卫统一跳转登录页
+                    await logout();
+                  },
                 },
-              },
-            ],
-          }}
-        >
-          <Button type="text">{session.accountId}</Button>
-        </Dropdown>,
-      ]}
-    >
-      <Outlet />
-    </ProLayout>
+              ],
+            }}
+          >
+            <Button type="text" size="small" className="nav-logout" icon={<LogoutOutlined />} aria-label="账号菜单" />
+          </Dropdown>
+        </div>
+      </aside>
+
+      <div className="main">
+        <header className="topbar">
+          <div className="crumb">
+            <span>报销管理</span>
+            <span>/</span>
+            <b>{currentName}</b>
+          </div>
+          <div className="topbar-right">
+            <Link to="/" className="todo-link" title="去待办">
+              待办 <span className="count">{todoCount}</span>
+            </Link>
+            <Dropdown
+              trigger={['click']}
+              menu={{
+                items: [
+                  {
+                    key: 'logout',
+                    icon: <LogoutOutlined />,
+                    label: '退出登录',
+                    onClick: async () => {
+                      await logout();
+                    },
+                  },
+                ],
+              }}
+            >
+              <button type="button" className="who">
+                <span className="who-name">{session.accountId}</span>
+                <span className="who-id">已登录</span>
+              </button>
+            </Dropdown>
+          </div>
+        </header>
+        <main className="content">
+          <Outlet />
+        </main>
+      </div>
+    </div>
   );
 }
 
