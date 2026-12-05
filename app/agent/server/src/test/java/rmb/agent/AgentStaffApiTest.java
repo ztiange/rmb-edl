@@ -438,8 +438,8 @@ class AgentStaffApiTest {
         money.setAmount(new BigDecimal(amount));
         money.setCurrency("CNY");
         AdvanceApplication application = applicationService.createAdvanceApplication(
-                employee, employee, "备用金-差旅", COST_CENTER, money);
-        application.submit(employee, new Date());
+                employee, "备用金-差旅", COST_CENTER, money);
+        application.submit(new Date());
         ApplicationProposal proposal = application.getCurrentProposal();
         application.approve(proposal, new Date());
 

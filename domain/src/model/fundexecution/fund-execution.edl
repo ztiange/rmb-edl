@@ -63,10 +63,40 @@ package rmb.domain.fundexecution {
 
         matchGroup : MatchGroup
 
+        // 安排金额恒为正、方向单列；声明留痕成对出现。
+        invariant facts {
+            amountPositive on amount
+                condition amount !== null && amount.amount.signum() > 0
+                '安排金额必须为正'
+            declarationPaired on declaredBy
+                condition (declaredBy === null) == (declaredAt === null)
+                '声明人与声明时间必须同时登记'
+        }
+
         domain-behavior Status {
             state pending "待办理"
-            state declared "已办理"
-            state matched "已匹配"
+            // 已办理必须留有声明痕迹，且尚未绑定匹配。
+            state declared "已办理" {
+                invariant declareTrace {
+                    declaredByRecorded on declaredBy
+                        condition declaredBy !== null && declaredBy.trim.length > 0
+                        '已办理必须有声明人'
+                    declaredAtRecorded on declaredAt
+                        condition declaredAt !== null
+                        '已办理必须有声明时间'
+                    matchCleared on matchGroup
+                        condition matchGroup === null
+                        '未匹配的安排不得保留匹配组'
+                }
+            }
+            // 已匹配必须绑定匹配组。
+            state matched "已匹配" {
+                invariant matchTrace {
+                    matchBound on matchGroup
+                        condition matchGroup !== null
+                        '已匹配必须绑定匹配组'
+                }
+            }
 
             // 确认已办理：经办人确认安排已按安排金额办理完成
             command declare
@@ -82,8 +112,14 @@ package rmb.domain.fundexecution {
             on pending {
                 // 执行确认：付款安排自此时成立放款或补付；退款安排进入待匹配、等待到账确认。
                 input declare(declaredBy : String, declaredAt : Date) {
-                    Assert(declaredBy !== null && declaredBy.trim.length > 0, '声明人不能为空')
-                    Assert(declaredAt !== null, '声明时间不能为空')
+                    requires {
+                        declaredByFilled on declaredBy
+                            condition declaredBy !== null && declaredBy.trim.length > 0
+                            '声明人不能为空'
+                        declaredAtSet on declaredAt
+                            condition declaredAt !== null
+                            '声明时间不能为空'
+                    }
                     this.declaredBy := declaredBy
                     this.declaredAt := declaredAt
                     next state declared
@@ -148,9 +184,30 @@ package rmb.domain.fundexecution {
         releasedBy : String
         releasedAt : Date
 
+        // 净额是核对结论：必须等于被匹配安排的金额。
+        invariant facts {
+            netAmountMatchesArrangement on netAmount
+                condition arrangement !== null && netAmount !== null
+                    && netAmount.amount.compareTo(arrangement.amount.amount) == 0
+                '匹配净额必须等于安排金额'
+            releasePaired on releasedBy
+                condition (releasedBy === null) == (releasedAt === null)
+                '解除人与解除时间必须同时登记'
+        }
+
         domain-behavior Status {
             state active "有效"
-            state released "已解除"
+            // 已解除必须留有解除痕迹。
+            state released "已解除" {
+                invariant releaseTrace {
+                    releasedByRecorded on releasedBy
+                        condition releasedBy !== null && releasedBy.trim.length > 0
+                        '已解除必须有解除人'
+                    releasedAtRecorded on releasedAt
+                        condition releasedAt !== null
+                        '已解除必须有解除时间'
+                }
+            }
 
             // 解除匹配组：解除后组内流水可重新匹配
             command release
@@ -161,8 +218,14 @@ package rmb.domain.fundexecution {
 
             on active {
                 input release(releasedBy : String, releasedAt : Date) {
-                    Assert(releasedBy !== null && releasedBy.trim.length > 0, '解除人不能为空')
-                    Assert(releasedAt !== null, '解除时间不能为空')
+                    requires {
+                        releasedByFilled on releasedBy
+                            condition releasedBy !== null && releasedBy.trim.length > 0
+                            '解除人不能为空'
+                        releasedAtSet on releasedAt
+                            condition releasedAt !== null
+                            '解除时间不能为空'
+                    }
                     this.releasedBy := releasedBy
                     this.releasedAt := releasedAt
                     next state released

@@ -153,11 +153,11 @@ package rmb.domain.reimbursement {
         private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
                 entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
             for (invoice : invoices) {
-                evidenceService.selectEvidence(operator, rebOrder, invoice)
+                evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(operator, entry)
+            val line := rebOrder.addLine(entry)
             for (invoice : invoices) {
-                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+                evidenceService.pairEvidence(rebOrder, line, invoice)
             }
             line
         }

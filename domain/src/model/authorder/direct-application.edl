@@ -12,7 +12,14 @@ package rmb.domain.authorder {
 
         domain-behavior Lifecycle {
             state draft "草稿"
-            state effective "已登记生效"
+            // UC-02：登记生效必须绑定生效轮次与生效时间。
+            state effective "已登记生效" {
+                invariant effectiveRound {
+                    effectiveRoundSet on effectiveProposal
+                        condition effectiveProposal !== null && effectiveAt !== null
+                        '已生效必须有生效轮次与生效时间'
+                }
+            }
             state abandoned "已作废"
 
             command editDraft
@@ -25,8 +32,7 @@ package rmb.domain.authorder {
             }
 
             on draft {
-                input editDraft(operator : Employee, purpose : String, costCenter : String) {
-                    this.assertOperatedBySelf(operator)
+                input editDraft(purpose : String, costCenter : String) {
                     val proposal := this.currentProposal
                     Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
                     proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
@@ -34,9 +40,12 @@ package rmb.domain.authorder {
                     next state -
                 }
 
-                input submit(operator : Employee, submittedAt : Date) {
-                    this.assertOperatedBySelf(operator)
-                    Assert(submittedAt !== null, '提交时间不能为空')
+                input submit(submittedAt : Date) {
+                    requires {
+                        submittedAtSet on submittedAt
+                            condition submittedAt !== null
+                            '提交时间不能为空'
+                    }
                     val proposal := this.currentProposal
                     Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
                     Assert(proposal.receivingAccount !== null
@@ -56,11 +65,14 @@ package rmb.domain.authorder {
 
             on effective {
                 // 填报驳回后的再次提交建立新轮次，首次开户沿用。
-                input reviseAndSubmit(operator : Employee, purpose : String, costCenter : String,
+                input reviseAndSubmit(purpose : String, costCenter : String,
                         submittedAt : Date) {
-                    this.assertOperatedBySelf(operator)
-                    Assert(submittedAt !== null, '提交时间不能为空')
-                    val proposal := this.openRevision(operator, purpose, costCenter,
+                    requires {
+                        submittedAtSet on submittedAt
+                            condition submittedAt !== null
+                            '提交时间不能为空'
+                    }
+                    val proposal := this.openRevision(purpose, costCenter,
                         null, this.receivingAccountSnapshot())
                     proposal.markSubmitted(submittedAt)
                     this.markEffective(proposal, submittedAt)

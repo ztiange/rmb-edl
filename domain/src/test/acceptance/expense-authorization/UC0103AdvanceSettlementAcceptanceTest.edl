@@ -87,9 +87,9 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.cashier, approver.employeeId)
 
             // 2. 完成备用金申请、审批、放款声明与匹配 → 往来账户余额 1000
-            val application := applicationService.createAdvanceApplication(applicant, applicant,
+            val application := applicationService.createAdvanceApplication(applicant,
                 '出差调研', 'CC-UC0103', money(new BigDecimal('1000')))
-            application.submit(applicant, new Date())
+            application.submit(new Date())
             val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
@@ -173,9 +173,9 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             dutyDAO.assign(DutyCode.cashier, approver.employeeId)
 
-            val application := applicationService.createAdvanceApplication(applicant, applicant,
+            val application := applicationService.createAdvanceApplication(applicant,
                 '补付验收', 'CC-UC0103S', money(new BigDecimal('1000')))
-            application.submit(applicant, new Date())
+            application.submit(new Date())
             val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
@@ -236,9 +236,9 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             dutyDAO.assign(DutyCode.cashier, approver.employeeId)
 
-            val application := applicationService.createAdvanceApplication(applicant, applicant,
+            val application := applicationService.createAdvanceApplication(applicant,
                 '部分报销后退余款', 'CC-UC0103P', money(new BigDecimal('1000')))
-            application.submit(applicant, new Date())
+            application.submit(new Date())
             val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
@@ -305,9 +305,9 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             dutyDAO.assign(DutyCode.cashier, approver.employeeId)
 
-            val application := applicationService.createAdvanceApplication(applicant, applicant,
+            val application := applicationService.createAdvanceApplication(applicant,
                 '零余额平账', 'CC-UC0103B', money(new BigDecimal('1000')))
-            application.submit(applicant, new Date())
+            application.submit(new Date())
             val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
             val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
@@ -399,11 +399,11 @@ package rmb.domain.authorder {
         private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
                 entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
             for (invoice : invoices) {
-                evidenceService.selectEvidence(operator, rebOrder, invoice)
+                evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(operator, entry)
+            val line := rebOrder.addLine(entry)
             for (invoice : invoices) {
-                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+                evidenceService.pairEvidence(rebOrder, line, invoice)
             }
             line
         }

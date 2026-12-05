@@ -71,10 +71,10 @@ public class DirectFilingCommands {
             requireMaterial(materialPurpose, materialCostCenter);
 
             // 收款资料由系统按员工主数据取得，员工不可编辑
-            order.refreshDirectFiling(employee, materialPurpose, materialCostCenter,
+            order.refreshDirectFiling(materialPurpose, materialCostCenter,
                     requireReceivingAccount(employee));
         }
-        lines.replace(order, employee, inputs);
+        lines.replace(order, inputs);
         return order;
     }
 
@@ -84,7 +84,7 @@ public class DirectFilingCommands {
         locks.lock(order);
         access.requireDraft(order);
         CompanyRegistration company = requireCompany();
-        reimbursementService.submitDirectFiling(employee, order, company.getFullName(),
+        reimbursementService.submitDirectFiling(order, company.getFullName(),
                 company.getTaxpayerNo(), new Date());
         return order;
     }

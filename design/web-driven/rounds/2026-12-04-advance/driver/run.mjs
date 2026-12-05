@@ -22,7 +22,8 @@ import {
 } from './lib.mjs';
 
 const REPO = path.resolve(ROOT, '../../../..');
-const FIXTURES = path.join(REPO, 'design/agent-driven/rounds/2026-12-04-advance/fixtures');
+const FIXTURES = process.env.RMB_FIXTURES
+  ?? path.join(REPO, 'design/agent-driven/rounds/2026-12-04-advance/fixtures');
 const FIXTURE_3400 = path.join(FIXTURES, '放款错额3400.xlsx');
 const FIXTURE_3500 = path.join(FIXTURES, '放款3500.xlsx');
 const FIXTURE_REFUND = path.join(FIXTURES, '退款200.xlsx');

@@ -134,7 +134,7 @@ package rmb.domain.authorder {
             assertTrue(myTasks(cashier).isEmpty)
 
             // 6. 员工建 1000 元备用金草稿 → 本人待办里出现「备用金申请待提交」，归属本人、指向这张申请（UC-01-01 步骤 1）
-            val application := applicationService.createAdvanceApplication(employee, employee,
+            val application := applicationService.createAdvanceApplication(employee,
                 '出差调研', 'CC-E2E-ADV', money(new BigDecimal('1000')))
             val draftTask := takeTask(employee, 'AdvanceDraftTask')
             assertEquals(TSKTaskStatus.processing, draftTask.status)
@@ -143,7 +143,7 @@ package rmb.domain.authorder {
             assertEquals('备用金申请草稿待填写并提交', draftTask.description)
 
             // 7. 员工提交 → 草稿待办销办、本人无待办；方案冻结、预算占用；审批待办落到审批人（UC-01-01 步骤 2–3）
-            application.submit(employee, new Date())
+            application.submit(new Date())
             assertTrue(application.currentProposal.isFrozen)
             assertEquals(0, budgetDAO.budgetFor('CC-E2E-ADV', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
             assertEquals(TSKTaskStatus.finished, draftTask.status)
@@ -202,7 +202,7 @@ package rmb.domain.authorder {
             assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
 
             // 12. 员工整单提交 → 报销草稿待办销办、本人无待办；报销审批待办落到审批人（UC-02-02 步骤 4–5、§7.1）
-            reimbursementService.submitAdvanceFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitAdvanceFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(TSKTaskStatus.finished, filingDraftTask.status)
             assertTrue(myTasks(employee).isEmpty)
@@ -338,11 +338,11 @@ package rmb.domain.authorder {
         private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
                 entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
             for (invoice : invoices) {
-                evidenceService.selectEvidence(operator, rebOrder, invoice)
+                evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(operator, entry)
+            val line := rebOrder.addLine(entry)
             for (invoice : invoices) {
-                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+                evidenceService.pairEvidence(rebOrder, line, invoice)
             }
             line
         }

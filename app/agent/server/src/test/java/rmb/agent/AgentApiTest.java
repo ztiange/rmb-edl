@@ -244,7 +244,7 @@ class AgentApiTest {
         money.setAmount(new BigDecimal(amount));
         money.setCurrency("CNY");
         AdvanceApplication application = applicationService.createAdvanceApplication(
-                employee, employee, purpose, COST_CENTER, money);
+                employee, purpose, COST_CENTER, money);
         return application.getId();
     }
 

@@ -30,10 +30,34 @@ package rmb.domain.authorder {
 
         domain-behavior Lifecycle {
             state draft "草稿"
-            state pending "待审批"
+            // UC-01：待审批即材料冻结，且本轮预算占用已登记。
+            state pending "待审批" {
+                invariant pendingRound {
+                    currentRoundFrozen on currentProposal
+                        condition currentProposal !== null && currentProposal.submittedAt !== null
+                        '待审批必须有已提交的当前轮次'
+
+                    budgetOccupied on currentProposal
+                        condition currentProposal !== null && currentProposal.budgetOccupancyRef !== null
+                        '待审批必须有预算占用'
+                }
+            }
             state rejected "已驳回"
-            state awaitingFund "已生效 / 待放款"
-            state disbursed "已放款"
+            // UC-01：已生效必须绑定生效轮次与生效时间。
+            state awaitingFund "已生效 / 待放款" {
+                invariant effectiveRound {
+                    effectiveRoundSet on effectiveProposal
+                        condition effectiveProposal !== null && effectiveAt !== null
+                        '已生效必须有生效轮次与生效时间'
+                }
+            }
+            state disbursed "已放款" {
+                invariant disbursedFact {
+                    disbursedAtRecorded on disbursedAt
+                        condition disbursedAt !== null
+                        '已放款必须有放款时间'
+                }
+            }
             state refundRequested "退款待办理"
             state refundDeclared "退款已办理"
             state economicallySettled "经济结清"
@@ -56,9 +80,12 @@ package rmb.domain.authorder {
 
             on draft {
                 // 草稿编辑保持当前轮次身份，只替换材料内容。
-                input editDraft(operator : Employee, purpose : String, costCenter : String, amount : Money) {
-                    this.assertOperatedBySelf(operator)
-                    Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
+                input editDraft(purpose : String, costCenter : String, amount : Money) {
+                    requires {
+                        amountPositive on amount
+                            condition amount !== null && amount.amount.signum() > 0
+                            '申请金额必须为正'
+                    }
                     val proposal := this.currentProposal
                     Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
                     proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
@@ -67,9 +94,12 @@ package rmb.domain.authorder {
                 }
 
                 // 受理门禁、预算占用、材料冻结和审批启动在同一状态机动作中完成。
-                input submit(operator : Employee, submittedAt : Date) {
-                    this.assertOperatedBySelf(operator)
-                    Assert(submittedAt !== null, '提交时间不能为空')
+                input submit(submittedAt : Date) {
+                    requires {
+                        submittedAtSet on submittedAt
+                            condition submittedAt !== null
+                            '提交时间不能为空'
+                    }
                     val proposal := this.currentProposal
                     Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
                     Assert(proposal.amount !== null && proposal.amount.amount.signum() > 0, '申请金额必须为正')
@@ -114,7 +144,11 @@ package rmb.domain.authorder {
             on pending {
                 // 审批只可作用于绑定的当前冻结轮次，并原样全额生效。
                 input approve(proposal : ApplicationProposal, approvedAt : Date) {
-                    Assert(approvedAt !== null, '批准时间不能为空')
+                    requires {
+                        approvedAtSet on approvedAt
+                            condition approvedAt !== null
+                            '批准时间不能为空'
+                    }
                     Assert(proposal !== null && proposal.isFrozen, '审批轮次尚未提交')
                     Assert(this.currentProposal !== null
                         && this.currentProposal.getId() == proposal.getId(), '只能批准当前提交轮次')
@@ -124,7 +158,11 @@ package rmb.domain.authorder {
                 }
 
                 input reject(proposal : ApplicationProposal, rejectedAt : Date) {
-                    Assert(rejectedAt !== null, '驳回时间不能为空')
+                    requires {
+                        rejectedAtSet on rejectedAt
+                            condition rejectedAt !== null
+                            '驳回时间不能为空'
+                    }
                     Assert(proposal !== null && proposal.isFrozen, '审批轮次尚未提交')
                     Assert(this.currentProposal !== null
                         && this.currentProposal.getId() == proposal.getId(), '只能驳回当前提交轮次')
@@ -136,9 +174,13 @@ package rmb.domain.authorder {
 
             on rejected {
                 // 修订建立下一轮，旧轮与旧审批保持冻结。
-                input revise(operator : Employee, purpose : String, costCenter : String, amount : Money) {
-                    Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
-                    this.openRevision(operator, purpose, costCenter, copyMoney(amount),
+                input revise(purpose : String, costCenter : String, amount : Money) {
+                    requires {
+                        amountPositive on amount
+                            condition amount !== null && amount.amount.signum() > 0
+                            '申请金额必须为正'
+                    }
+                    this.openRevision(purpose, costCenter, copyMoney(amount),
                         this.receivingAccountSnapshot())
                     next state draft
                 }
@@ -146,7 +188,11 @@ package rmb.domain.authorder {
 
             on awaitingFund {
                 input markDisbursed(disbursedAt : Date) {
-                    Assert(disbursedAt !== null, '放款时间不能为空')
+                    requires {
+                        disbursedAtSet on disbursedAt
+                            condition disbursedAt !== null
+                            '放款时间不能为空'
+                    }
                     this.disbursedAt := disbursedAt
                     next state disbursed
                 }
@@ -154,7 +200,11 @@ package rmb.domain.authorder {
 
             on disbursed {
                 input requestRefund(requestedAt : Date) {
-                    Assert(requestedAt !== null, '退款安排成立时间不能为空')
+                    requires {
+                        requestedAtSet on requestedAt
+                            condition requestedAt !== null
+                            '退款安排成立时间不能为空'
+                    }
                     next state refundRequested
                 }
 
@@ -165,7 +215,11 @@ package rmb.domain.authorder {
 
             on refundRequested {
                 input declareRefund(declaredAt : Date) {
-                    Assert(declaredAt !== null, '声明时间不能为空')
+                    requires {
+                        declaredAtSet on declaredAt
+                            condition declaredAt !== null
+                            '声明时间不能为空'
+                    }
                     next state refundDeclared
                 }
 

@@ -135,7 +135,7 @@ package rmb.domain.authorder {
             assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
 
             // 5. 员工整单提交 → 草稿待办销办、本人无待办；申请生效、开户与报销单提交同成败；报销审批待办落到审批人（UC-02-03 步骤 4–6）
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertNotNull(rebOrder.sourceApplication)
             val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(), typeof(DirectApplication).getName())
@@ -259,11 +259,11 @@ package rmb.domain.authorder {
         private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
                 entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
             for (invoice : invoices) {
-                evidenceService.selectEvidence(operator, rebOrder, invoice)
+                evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(operator, entry)
+            val line := rebOrder.addLine(entry)
             for (invoice : invoices) {
-                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+                evidenceService.pairEvidence(rebOrder, line, invoice)
             }
             line
         }

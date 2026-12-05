@@ -89,9 +89,8 @@ package rmb.domain.authorder {
         }
 
         // 驳回修订在同一申请下建立下一轮；入口由具体模式状态机提供。
-        op openRevision(operator : Employee, purpose : String, costCenter : String,
+        op openRevision(purpose : String, costCenter : String,
                 amount : Money, receivingAccount : ReceivingAccount) : ApplicationProposal {
-            this.assertOperatedBySelf(operator)
             val current := this.currentProposal
             Assert(current !== null, '当前提交轮次不存在')
             val proposal := createAndAddtoProposals(current.sequenceNo + 1, purpose, costCenter)
@@ -121,13 +120,6 @@ package rmb.domain.authorder {
             this.currentProposal := proposal
         }
 
-        op assertOperatedBySelf(operator : Employee) : void {
-            Assert(operator !== null && this.applicant !== null, '操作人与申请人不能为空')
-            val applicant := ref-resolve this.applicant
-            Assert(applicant !== null && applicant.getId() == operator.getId(),
-                '费用申请仅限本人办理，不支持代办')
-        }
-
         // 收款账户快照（REV-EXP-19、REV-EXP-28）：账号与户名同时必填，户名须与申请人一致。
         op receivingAccountSnapshot() : ReceivingAccount {
             val employee := ref-resolve this.applicant
@@ -154,7 +146,6 @@ package rmb.domain.authorder {
 
         // 作废审计事实归稳定申请身份；合法阶段由具体模式状态机控制。
         op recordAbandoned(operator : Employee, abandonedAt : Date, reason : String) : void {
-            this.assertOperatedBySelf(operator)
             Assert(operator.name !== null && operator.name.trim.length > 0, '作废人不能为空')
             Assert(abandonedAt !== null, '作废时间不能为空')
             this.abandonedBy := operator.name

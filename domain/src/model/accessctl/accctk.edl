@@ -18,6 +18,17 @@ package rmb.domain.accessctl {
         // UC-12-02 流程 E/G：一个账号可选绑定一个主体
         readonly accountability : AccountabilityRef
 
+        // REV-AC：账号标识与凭证哈希是账号的全局事实。
+        invariant identity {
+            accountIdRequired on accountId
+                condition accountId !== null && accountId.trim.length > 0
+                'Account ID must not be blank'
+
+            passwordHashRequired on passwordHash
+                condition passwordHash !== null && passwordHash.trim.length > 0
+                'Password hash must not be blank'
+        }
+
         inject accountDAO : AccountDAO
 
         // 认证只核验账号状态与凭证，会话由应用层建立（UC-12-03）
@@ -60,10 +71,35 @@ package rmb.domain.accessctl {
         }
 
         domain-behavior Status {
-            state passwordChangeRequired "待首改"
-            state active "正常"
-            state inactive "停用"
-            state terminated "终止"
+            // UC-12-02：停用与恢复点是成对事实——只有停用期间保留恢复点。
+            state passwordChangeRequired "待首改" {
+                invariant noResumePoint {
+                    resumeStateCleared on resumeState
+                        condition resumeState === null
+                        '非停用状态不得保留恢复点'
+                }
+            }
+            state active "正常" {
+                invariant noResumePoint {
+                    resumeStateCleared on resumeState
+                        condition resumeState === null
+                        '非停用状态不得保留恢复点'
+                }
+            }
+            state inactive "停用" {
+                invariant resumePointPresent {
+                    resumeStateRecorded on resumeState
+                        condition resumeState !== null
+                        '停用必须记录恢复点'
+                }
+            }
+            state terminated "终止" {
+                invariant noResumePoint {
+                    resumeStateCleared on resumeState
+                        condition resumeState === null
+                        '终止状态不得保留恢复点'
+                }
+            }
 
             // 自助改密：验旧密码后设置新密码
             command changeOwnPassword

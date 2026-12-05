@@ -110,7 +110,9 @@ export const confirmBtn = (page, text) =>
 export const popBtn = (page, text) =>
   page.locator('.ant-popover:visible button:visible', { hasText: textRe(text) }).last();
 
-export const drawer = (page) => page.locator('.ant-drawer-content:visible').last();
+// 待办详情：桌面端内嵌右侧工作台，窄屏或整单查看仍用 ant-drawer；取最后出现的可见容器
+export const drawer = (page) =>
+  page.locator('.detail-panel:visible, .ant-drawer-content:visible').last();
 
 export const field = (page, label) =>
   page
@@ -118,11 +120,11 @@ export const field = (page, label) =>
     .filter({ has: page.locator('.ant-form-item-label', { hasText: textRe(label) }) })
     .last();
 
-// 待办卡片按任务类型标签精确匹配，避免任务名/说明里出现同类词时选错卡片
-export const taskCard = (page, typeLabel) =>
+// 待办清单一行一个任务，按任务类型标签定位行；点击行在右侧打开工作台
+export const taskRow = (page, typeLabel) =>
   page
-    .locator('.ant-card:visible')
-    .filter({ has: page.locator(`.ant-tag:text-is("${typeLabel}")`) })
+    .locator('.ant-table-row:visible')
+    .filter({ hasText: typeLabel })
     .first();
 
 export async function selectOption(page, fieldLocator, optionText) {
@@ -203,12 +205,12 @@ export class StepContext {
 
   async openTask(typeLabel) {
     await this.goto('/', `待办（${typeLabel}）`);
-    const card = taskCard(this.page, typeLabel);
-    await card.waitFor({ timeout: 10000 });
-    this.note(`待办卡片：${(await card.innerText()).replace(/\s+/g, ' ').slice(0, 160)}`);
-    await this.click(btn(card, '查看／办理'), `查看／办理 ${typeLabel}`);
-    await drawer(this.page).waitFor({ timeout: 10000 });
-    await settle(this.page, 400);
+    const row = taskRow(this.page, typeLabel);
+    await row.waitFor({ timeout: 15000 });
+    this.note(`待办行：${(await row.innerText()).replace(/\s+/g, ' ').slice(0, 160)}`);
+    await this.click(row, `打开任务 ${typeLabel}`);
+    await drawer(this.page).waitFor({ timeout: 15000 });
+    await settle(this.page, 600);
   }
 
   async read(selector) {

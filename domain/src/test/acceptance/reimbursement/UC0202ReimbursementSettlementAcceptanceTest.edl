@@ -100,10 +100,10 @@ package rmb.domain.authorder {
             assertTrue(lineDAO.hasLine(entry.getId()))
             assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             val replacementInvoice := admitInvoice(employee, '04430202D2', new BigDecimal('1000'))
-            rebOrder.removeLine(employee, line)
+            rebOrder.removeLine(line)
             assertFalse(lineDAO.hasLine(entry.getId()))
             assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
-            evidenceService.removeEvidence(employee, rebOrder, invoice)
+            evidenceService.removeEvidence(rebOrder, invoice)
             assertFalse(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(replacementInvoice), money(new BigDecimal('800')))
             assertTrue(lineDAO.hasLine(entry.getId()))
@@ -113,7 +113,7 @@ package rmb.domain.authorder {
             val approver := employeeDAO.^create('UC0202-DIRECT-A', '直报审批人')
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             dutyDAO.assign(DutyCode.cashier, approver.employeeId)
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(),
                 typeof(DirectApplication).getName())
             assertEquals(0, account.balance.amount.compareTo(BigDecimal.ZERO))
@@ -130,7 +130,7 @@ package rmb.domain.authorder {
             assertNull(consumptionDAO.findByRef('REIMB-' + rebOrder.getId() + '-1'))
 
             // 4. 整单重提并批准 → 新轮次新增审批实例并认账 800，形成公司欠款、预算消耗及以报销单为来源的补付安排
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertEquals(2, rebOrder.roundNo)
             assertEquals(2, rebApprovalService.approvalsOf(rebOrder).size)
             assertEquals(2, rebApprovalService.pendingApprovalOf(rebOrder).roundNo)
@@ -283,7 +283,7 @@ package rmb.domain.authorder {
             seedEmployee(employee, 'CC-UC0202U', '6222-UC0202U')
             val rebOrder := reimbursementService.createDirectFiling(employee, '未配对凭证直报', 'CC-UC0202U')
             val unpaired := admitInvoice(employee, '04430202U1', new BigDecimal('100'))
-            evidenceService.selectEvidence(employee, rebOrder, unpaired)
+            evidenceService.selectEvidence(rebOrder, unpaired)
 
             // 2. 保存另一条消费及其配对凭证 → 未配对凭证不被明细并集覆盖或释放
             val entry := registerEntry(rebOrder, new BigDecimal('200'))
@@ -306,7 +306,7 @@ package rmb.domain.authorder {
             // 4. 另一张草稿尝试选入该凭证 → 拒绝，原占用与集合均不变
             val otherOrder := reimbursementService.createDirectFiling(employee, '另一份直报', 'CC-UC0202U')
             try {
-                evidenceService.selectEvidence(employee, otherOrder, unpaired)
+                evidenceService.selectEvidence(otherOrder, unpaired)
                 fail('unpaired selected evidence must remain occupied by its order')
             } catch (e : Exception) {
             }
@@ -329,7 +329,7 @@ package rmb.domain.authorder {
 
             // 2. 尝试把第一行凭证再配到第二行 → 拒绝；两行既有关系不变
             try {
-                evidenceService.pairEvidence(employee, rebOrder, secondLine, firstInvoice)
+                evidenceService.pairEvidence(rebOrder, secondLine, firstInvoice)
                 fail('one evidence must not be paired to two lines')
             } catch (e : Exception) {
             }
@@ -337,15 +337,15 @@ package rmb.domain.authorder {
             assertFalse(secondLine.pairedEvidences.exists[it.getId() == firstInvoice.getId()])
 
             // 3. 解除第一行配对 → 凭证仍由本单占用，并可改配到第二行
-            evidenceService.unpairEvidence(employee, rebOrder, firstLine, firstInvoice)
+            evidenceService.unpairEvidence(rebOrder, firstLine, firstInvoice)
             assertTrue(firstLine.pairedEvidences.isEmpty)
             assertTrue(rebOrder.selectedEvidences.exists[it.getId() == firstInvoice.getId()])
             assertTrue(orderDAO.isEvidenceOccupied(firstInvoice.getId(), 'rmb.domain.evidence.Invoice'))
-            evidenceService.pairEvidence(employee, rebOrder, secondLine, firstInvoice)
+            evidenceService.pairEvidence(rebOrder, secondLine, firstInvoice)
             assertEquals(2, secondLine.pairedEvidences.size)
 
             // 4. 移出已配对凭证 → 自动解除全部行级配对、退出本单集合并释放占用
-            evidenceService.removeEvidence(employee, rebOrder, firstInvoice)
+            evidenceService.removeEvidence(rebOrder, firstInvoice)
             assertFalse(rebOrder.selectedEvidences.exists[it.getId() == firstInvoice.getId()])
             assertFalse(isPairedOnAnyLine(rebOrder, firstInvoice.getId()))
             assertTrue(secondLine.pairedEvidences.exists[it.getId() == secondInvoice.getId()])
@@ -362,11 +362,11 @@ package rmb.domain.authorder {
             val pairedInvoice := admitInvoice(employee, '04430202GU1', new BigDecimal('100'))
             val unpairedInvoice := admitInvoice(employee, '04430202GU2', new BigDecimal('100'))
             val line := addLineWithEvidences(employee, rebOrder, entry, newArrayList(pairedInvoice))
-            evidenceService.selectEvidence(employee, rebOrder, unpairedInvoice)
+            evidenceService.selectEvidence(rebOrder, unpairedInvoice)
 
             // 2. 尝试提交 → 应在申请与开户前被未配对集合阻断
             try {
-                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
                 fail('selected unpaired evidence must block submission')
             } catch (e : Exception) {
             }
@@ -396,7 +396,7 @@ package rmb.domain.authorder {
 
             // 2. 尝试提交 → 应被票面勾稽门禁拒绝，不成立申请、不开户、不进入审批
             try {
-                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
                 fail('face amount short must block submit')
             } catch (e : Exception) {
             }
@@ -414,10 +414,10 @@ package rmb.domain.authorder {
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             dutyDAO.assign(DutyCode.cashier, approver.employeeId)
             val replacementInvoice := admitInvoice(employee, '04430202G2', new BigDecimal('128'))
-            rebOrder.removeLine(employee, line)
-            evidenceService.removeEvidence(employee, rebOrder, invoice)
+            rebOrder.removeLine(line)
+            evidenceService.removeEvidence(rebOrder, invoice)
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(replacementInvoice))
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(1, rebOrder.roundNo)
         }
@@ -458,7 +458,7 @@ package rmb.domain.authorder {
             assertFalse(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             assertTrue(firstOrder.isAbandoned)
             try {
-                reimbursementService.submitDirectFiling(employee, firstOrder, '示例公司', '91310000TEST', new Date())
+                reimbursementService.submitDirectFiling(firstOrder, '示例公司', '91310000TEST', new Date())
                 fail('abandoned direct filing must not be resubmitted')
             } catch (e : Exception) {
             }
@@ -485,7 +485,7 @@ package rmb.domain.authorder {
 
             // 2. 尝试提交 → 应被拒绝，草稿、占用及未开户事实保持，不产生审批实例
             try {
-                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
                 fail('unassigned finance approval duty must block submit')
             } catch (e : Exception) {
             }
@@ -499,7 +499,7 @@ package rmb.domain.authorder {
             val approver := employeeDAO.^create('UC0202-NODUTY-A', '补指定审批人')
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
             dutyDAO.assign(DutyCode.cashier, approver.employeeId)
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(1, rebApprovalService.approvalsOf(rebOrder).size)
             assertNotNull(rebApprovalService.pendingApprovalOf(rebOrder))
@@ -529,7 +529,7 @@ package rmb.domain.authorder {
             assertFalse(arrangementDAO.pendingArrangements.exists[it.counterpartyAccount == '6222-UC0202T'])
 
             // 2. 整单提交 → 报销审批待办成立：待审批列表可查，归属唯一责任人是财务审批人
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             // 提交即销办草稿待办
             assertEquals(TSKTaskStatus.finished, draftTask.status)
             val approval := rebApprovalService.pendingApprovalOf(rebOrder)
@@ -610,8 +610,8 @@ package rmb.domain.authorder {
 
         private op disbursedApplication(employee : Employee, approver : Employee, amount : BigDecimal,
                 bankRef : String) : AdvanceApplication {
-            val application := applicationService.createAdvanceApplication(employee, employee, '备用金验收', 'CC-UC0202A', money(amount))
-            application.submit(employee, new Date())
+            val application := applicationService.createAdvanceApplication(employee, '备用金验收', 'CC-UC0202A', money(amount))
+            application.submit(new Date())
             val approval := approvalService.approvalOf(application.currentProposal)
             approval.pendingApproval_approve('同意备用金申请')
             val arrangement := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
@@ -651,11 +651,11 @@ package rmb.domain.authorder {
         private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
                 entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
             for (invoice : invoices) {
-                evidenceService.selectEvidence(operator, rebOrder, invoice)
+                evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(operator, entry)
+            val line := rebOrder.addLine(entry)
             for (invoice : invoices) {
-                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+                evidenceService.pairEvidence(rebOrder, line, invoice)
             }
             line
         }
@@ -664,11 +664,11 @@ package rmb.domain.authorder {
                 entry : ExpenseEntry, invoices : java.util.List<Invoice>,
                 reimburseAmount : Money) : ReimbursementLine {
             for (invoice : invoices) {
-                evidenceService.selectEvidence(operator, rebOrder, invoice)
+                evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(operator, entry, reimburseAmount)
+            val line := rebOrder.addLine(entry, reimburseAmount)
             for (invoice : invoices) {
-                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+                evidenceService.pairEvidence(rebOrder, line, invoice)
             }
             line
         }

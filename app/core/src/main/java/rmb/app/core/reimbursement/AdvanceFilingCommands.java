@@ -51,7 +51,7 @@ public class AdvanceFilingCommands {
         ReimbursementOrder order = access.requireOwnAdvance(id, employee);
         locks.lock(order);
         access.requireDraft(order);
-        lines.replace(order, employee, inputs);
+        lines.replace(order, inputs);
         return order;
     }
 
@@ -61,7 +61,7 @@ public class AdvanceFilingCommands {
         locks.lock(order);
         access.requireDraft(order);
         CompanyRegistration company = requireCompany();
-        reimbursementService.submitAdvanceFiling(employee, order, company.getFullName(),
+        reimbursementService.submitAdvanceFiling(order, company.getFullName(),
                 company.getTaxpayerNo(), new Date());
         return order;
     }

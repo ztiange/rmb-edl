@@ -36,6 +36,20 @@ package rmb.domain.evidence {
         readonly required dedupKey : String
         duplicate : Invoice
         rejectedReason : String
+
+        // UC-16-01 §4、V1：校验结论与留痕引用自洽——命中必留命中票据，验真或主体不通过必留拒绝原因。
+        invariant trace {
+            duplicateRecorded on duplicate
+                when dedupResult == DedupResult.matched
+                condition duplicate !== null
+                '查重命中必须保留命中的票据引用'
+
+            rejectionRecorded on rejectedReason
+                when verificationResult == VerificationResult.failed
+                    || buyerCheckResult == VerificationResult.failed
+                condition rejectedReason !== null
+                '验真或主体校验不通过必须登记拒绝原因'
+        }
     }
 
     entity Invoice {
@@ -50,6 +64,17 @@ package rmb.domain.evidence {
         buyerTaxpayerNo : String
         part checks : InvoiceCheck[*] opposite invoice
 
+        // UC-16-01 §7：票据归属上传人；本期仅税务发票形态（V4 特殊票据免验挂 TODO）。
+        invariant basics {
+            ownerRequired on owner
+                condition owner !== null
+                '票据归属人不能为空'
+
+            taxInvoiceOnly on form
+                condition form == InvoiceForm.taxInvoice
+                '本期仅支持税务发票'
+        }
+
         op dedupKey() : String {
             if (this.invoiceNo === null || this.invoiceNo.trim.length == 0) {
                 return null
@@ -61,29 +86,60 @@ package rmb.domain.evidence {
             }
         }
 
-        // 票据仅限本人办理，不支持代办（REV-EXP-13）：判定归票据自身，操作人身份按引用身份提供，
-        // 本模块不对组织模块建立类型依赖。
-        private op assertOperatedBySelf(operator : ApplicantRef) : void {
-            Assert(operator !== null && this.owner !== null, '操作人与票据归属人不能为空')
-            Assert(this.owner.getSource() == 'rmb.domain.organization.Employee'
-                && operator.getId() == this.owner.getId(),
-                '票据仅限本人办理，不支持代办')
-        }
-
-        // UC-16-01 V2–V5：本人按实际票面纠正被拒票据后重验；已准入票面定格不可改由状态机保证。
-        op correctFace(operator : ApplicantRef, invoiceNo : String, invoiceCode : String, issuedAt : Date,
-                faceAmount : BigDecimal, faceCurrency : String, buyerName : String,
-                buyerTaxpayerNo : String) : void {
-            assertOperatedBySelf(operator)
-            replaceFace(invoiceNo, invoiceCode, issuedAt, faceAmount, faceCurrency, buyerName, buyerTaxpayerNo)
-        }
-
         domain-behavior Admission {
             state received "收票登记"
-            state rejected "被拒"
-            state admitted "已准入"
+            state rejected "被拒" {
+                // UC-16-01 §4：被拒记录保留拒绝留痕，供修正重验。
+                invariant rejection {
+                    reasonRecorded on checks
+                        condition !checks.isEmpty && checks.last.rejectedReason !== null
+                        '拒绝必须登记原因'
+                }
+            }
+            state admitted "已准入" {
+                // UC-16-01 §4、§7：入池即票面定格，票面必填项与 CNY 币种在准入后恒成立（V6）。
+                invariant admittedFace {
+                    invoiceNoFilled on invoiceNo
+                        condition invoiceNo !== null && invoiceNo.trim.length > 0
+                        '已准入票据必须有发票号码'
 
-            // 纠正票面：本人按实际票面整体修正被拒票据后重验
+                    issuedAtFilled on issuedAt
+                        condition issuedAt !== null
+                        '已准入票据必须有开票日期'
+
+                    positiveFaceAmount on faceAmount
+                        condition faceAmount !== null && faceAmount.signum() > 0
+                        '已准入票据的票面金额必须为正'
+
+                    cnyOnly on faceCurrency
+                        condition faceCurrency == 'CNY'
+                        '本期仅准入CNY票据'
+
+                    buyerNameFilled on buyerName
+                        condition buyerName !== null && buyerName.trim.length > 0
+                        '购买方名称不能为空'
+
+                    buyerTaxpayerNoFilled on buyerTaxpayerNo
+                        condition buyerTaxpayerNo !== null && buyerTaxpayerNo.trim.length > 0
+                        '购买方纳税人识别号不能为空'
+                }
+
+                // UC-16-01 §4、§7：准入以最后一轮校验的验真、主体与查重结论全部通过为前提。
+                invariant admittedChecks {
+                    checksRegistered on checks
+                        condition !checks.isEmpty
+                        '准入前必须登记校验记录'
+
+                    lastCheckPassed on checks
+                        condition checks.last.rejectedReason === null
+                            && checks.last.verificationResult == VerificationResult.passed
+                            && checks.last.buyerCheckResult == VerificationResult.passed
+                            && checks.last.dedupResult == DedupResult.noMatch
+                        '只有全部校验通过才能准入'
+                }
+            }
+
+            // 纠正票面：按实际票面整体修正被拒票据后重验（本人身份由应用入口校验）
             command replaceFace
             // 准入：校验通过后进入可用凭证池，本期仅税务发票
             command admit
@@ -109,23 +165,20 @@ package rmb.domain.evidence {
                 }
 
                 input admit() {
-                    Assert(this.form == InvoiceForm.taxInvoice, '本期仅支持税务发票')
-                    Assert(this.invoiceNo !== null && this.invoiceNo.trim.length > 0, '发票号码不能为空')
-                    Assert(this.issuedAt !== null, '开票日期不能为空')
-                    Assert(this.faceAmount !== null && this.faceAmount.signum() > 0, '票面金额必须为正')
-                    Assert('CNY' == this.faceCurrency, '本期仅准入CNY票据')
-                    Assert(this.buyerName !== null && this.buyerName.trim.length > 0, '购买方名称不能为空')
-                    Assert(this.buyerTaxpayerNo !== null && this.buyerTaxpayerNo.trim.length > 0, '购买方纳税人识别号不能为空')
-                    Assert(!this.checks.isEmpty, '准入前必须登记校验记录')
-                    val check := this.checks.last
-                    Assert(check.rejectedReason === null && check.verificationResult == VerificationResult.passed
-                        && check.buyerCheckResult == VerificationResult.passed && check.dedupResult == DedupResult.noMatch,
-                        '只有全部校验通过才能准入')
+                    // UC-16-01 §3 前置条件、§7.1：准入以目标状态不变量成立为门禁。
+                    // 公司登记资料已配置由收票校验服务 check(invoice, company, ...) 的入参保证，不在实体契约里读 DAO。
+                    requires {
+                        conforms state admitted
+                    }
+
                     next state admitted
                 }
 
                 input reject() {
-                    Assert(!this.checks.isEmpty && this.checks.last.rejectedReason !== null, '拒绝必须登记原因')
+                    requires {
+                        conforms state rejected
+                    }
+
                     next state rejected
                 }
             }

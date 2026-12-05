@@ -68,7 +68,7 @@ public class FilingEvidenceCommands {
         access.requireDraft(order);
         Invoice invoice = invoiceCommands.requireOwn(invoiceId, employee);
         locks.lock(invoice);
-        evidenceService.selectEvidence(employee, order, invoice);
+        evidenceService.selectEvidence(order, invoice);
         return order;
     }
 
@@ -78,7 +78,7 @@ public class FilingEvidenceCommands {
         ReimbursementLine line = requireLine(order, lineId);
         Invoice invoice = invoiceCommands.requireOwn(invoiceId, employee);
         locks.lock(invoice);
-        evidenceService.pairEvidence(employee, order, line, invoice);
+        evidenceService.pairEvidence(order, line, invoice);
         return order;
     }
 
@@ -88,7 +88,7 @@ public class FilingEvidenceCommands {
         ReimbursementLine line = requireLine(order, lineId);
         Invoice invoice = invoiceCommands.requireOwn(invoiceId, employee);
         locks.lock(invoice);
-        evidenceService.unpairEvidence(employee, order, line, invoice);
+        evidenceService.unpairEvidence(order, line, invoice);
         return order;
     }
 
@@ -97,7 +97,7 @@ public class FilingEvidenceCommands {
         access.requireDraft(order);
         Invoice invoice = invoiceCommands.requireOwn(invoiceId, employee);
         locks.lock(invoice);
-        evidenceService.removeEvidence(employee, order, invoice);
+        evidenceService.removeEvidence(order, invoice);
         return order;
     }
 

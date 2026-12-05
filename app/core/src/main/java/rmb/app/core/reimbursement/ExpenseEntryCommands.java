@@ -51,7 +51,7 @@ public class ExpenseEntryCommands {
         locks.lock(order);
         access.requireDraft(order);
         requireMaterial(input);
-        return entryService.register(employee, filingId, input.occurredAt(), money(input.amount()),
+        return entryService.register(filingId, input.occurredAt(), money(input.amount()),
                 trim(input.scene()), trim(input.expenseType()), trim(input.paymentMethod()));
     }
 
@@ -61,7 +61,7 @@ public class ExpenseEntryCommands {
         locks.lock(entry.getReimbursementOrder());
         locks.refresh(entry);
         requireMaterial(input);
-        entry.revise(employee, input.occurredAt(), money(input.amount()),
+        entry.revise(input.occurredAt(), money(input.amount()),
                 trim(input.scene()), trim(input.expenseType()), trim(input.paymentMethod()));
         return entry;
     }

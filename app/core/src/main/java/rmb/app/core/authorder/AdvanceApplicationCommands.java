@@ -40,7 +40,7 @@ public class AdvanceApplicationCommands {
         String materialPurpose = trim(purpose);
         String materialCostCenter = trim(costCenter);
         requireMaterial(materialPurpose, materialCostCenter, amount);
-        return applicationService.createAdvanceApplication(employee, employee, materialPurpose, materialCostCenter,
+        return applicationService.createAdvanceApplication(employee, materialPurpose, materialCostCenter,
                 money(amount));
     }
 
@@ -51,14 +51,14 @@ public class AdvanceApplicationCommands {
         String materialPurpose = trim(purpose);
         String materialCostCenter = trim(costCenter);
         requireMaterial(materialPurpose, materialCostCenter, amount);
-        application.editDraft(employee, materialPurpose, materialCostCenter, money(amount));
+        application.editDraft(materialPurpose, materialCostCenter, money(amount));
         return application;
     }
 
     // 提交受理：额度与预算门禁通过后冻结方案，并同步建立审批流程与待办（步骤 3–4、V5、V7）
     public AdvanceApplication submit(Employee employee, long id) {
         AdvanceApplication application = requireOwn(id, employee);
-        application.submit(employee, new Date());
+        application.submit(new Date());
         return application;
     }
 
@@ -69,7 +69,7 @@ public class AdvanceApplicationCommands {
         String materialPurpose = trim(purpose);
         String materialCostCenter = trim(costCenter);
         requireMaterial(materialPurpose, materialCostCenter, amount);
-        application.revise(employee, materialPurpose, materialCostCenter, money(amount));
+        application.revise(materialPurpose, materialCostCenter, money(amount));
         return application;
     }
 

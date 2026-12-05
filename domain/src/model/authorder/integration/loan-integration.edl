@@ -64,10 +64,9 @@ package rmb.domain.authorder.integration {
         inject arrangementDAO : FundArrangementDAO
 
         // 步骤 1：创建备用金申请；收款账户与费用归属名称由申请单向外部主数据取快照。
-        op createAdvanceApplication(operator : Employee, employee : Employee, purpose : String,
+        op createAdvanceApplication(employee : Employee, purpose : String,
                 costCenter : String, amount : Money) : AdvanceApplication {
             Assert(employee !== null, '员工档案不能为空')
-            assertOperatedBySelf(operator, employee)
             Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
             Assert(amount !== null && amount.amount.signum() > 0, '申请金额必须为正')
@@ -79,10 +78,9 @@ package rmb.domain.authorder.integration {
         }
 
         // UC-01-02 步骤 1：直报只登记事由、费用归属与收款账户，不填写金额、不占预算、不审批。
-        op createDirectApplication(operator : Employee, employee : Employee, purpose : String,
+        op createDirectApplication(employee : Employee, purpose : String,
                 costCenter : String) : DirectApplication {
             Assert(employee !== null, '员工档案不能为空')
-            assertOperatedBySelf(operator, employee)
             Assert(purpose !== null && purpose.trim.length > 0, '公务事由不能为空')
             Assert(costCenter !== null && costCenter.trim.length > 0, '费用归属不能为空')
 
@@ -114,12 +112,6 @@ package rmb.domain.authorder.integration {
             account.postTransaction(transaction, copyMoney(proposal.amount), disbursedAt)
             application.markDisbursed(disbursedAt)
             account
-        }
-
-        // 建档前校验：操作人即申请人（REV-EXP-13）；建档后由申请单自身的守卫承担。
-        private op assertOperatedBySelf(operator : Employee, employee : Employee) : void {
-            Assert(operator !== null && operator.getId() == employee.getId(),
-                '费用申请仅限本人办理，不支持代办')
         }
 
         // 金额是嵌入值对象，建档时复制一份，避免与调用方共享同一实例。

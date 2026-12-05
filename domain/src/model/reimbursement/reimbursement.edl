@@ -42,32 +42,54 @@ package rmb.domain.reimbursement {
         voidedAt : Date
         voidReason : String
 
-        // 消费明细仅限本人办理，不支持代办（REV-EXP-13）：归属人由所属报销单的申请人派生，
-        // 与报销单同属一张（REV-EXP-51），因此不再单独持有归属人引用。
-        private op assertOperatedBySelf(operator : Employee) : void {
-            Assert(operator !== null && this.reimbursementOrder !== null && this.reimbursementOrder.applicant !== null,
-                '操作人与所属报销单不能为空')
-            Assert(operator.getId() == this.reimbursementOrder.applicant.getId()
-                && this.reimbursementOrder.applicant.getSource() == 'rmb.domain.organization.Employee',
-                '消费明细仅限本人办理，不支持代办')
+        // UC-02-01 步骤 1–3：消费明细的必填事实对任何状态的实例都成立。
+        invariant details {
+            occurredAtRequired on occurredAt
+                condition occurredAt !== null
+                '消费时间不能为空'
+
+            amountPositive on amount
+                condition amount !== null && amount.amount.signum() > 0
+                '消费金额必须为正'
+
+            sceneRequired on scene
+                condition scene !== null && scene.trim.length > 0
+                '消费场景不能为空'
+
+            expenseTypeRequired on expenseType
+                condition expenseType !== null && expenseType.trim.length > 0
+                '费用类型不能为空'
+
+            paymentMethodRequired on paymentMethod
+                condition paymentMethod !== null && paymentMethod.trim.length > 0
+                '支付方式不能为空'
         }
 
-        // V1：单据为草稿时本人整体替换消费明细；单据提交后不可改由状态机保证。
-        op revise(operator : Employee, occurredAt : Date, amount : Money, scene : String,
+        // V1：单据为草稿时整体替换消费明细；单据提交后不可改由状态机保证。
+        op revise(occurredAt : Date, amount : Money, scene : String,
                 expenseType : String, paymentMethod : String) : void {
-            assertOperatedBySelf(operator)
             replaceDetail(occurredAt, amount, scene, expenseType, paymentMethod)
         }
 
-        // V2：单据为草稿时本人作废消费明细，留痕不物理删除；单据提交后不可作废由状态机保证。
+        // V2：单据为草稿时作废消费明细，留痕不物理删除；单据提交后不可作废由状态机保证。
         op voidBy(operator : Employee, voidedAt : Date, reason : String) : void {
-            assertOperatedBySelf(operator)
             invalidate(operator.name, voidedAt, reason)
         }
 
         domain-behavior Lifecycle {
             state registered "已登记"
-            state voided "已作废"
+            // UC-02-01 V2：作废必须留下作废人与作废时间。
+            state voided "已作废" {
+                invariant voidTrace {
+                    voidedByRecorded on voidedBy
+                        condition voidedBy !== null && voidedBy.trim.length > 0
+                        '作废人不能为空'
+
+                    voidedAtRecorded on voidedAt
+                        condition voidedAt !== null
+                        '作废时间不能为空'
+                }
+            }
 
             // 替换消费明细：草稿内整体替换
             command replaceDetail
@@ -81,12 +103,24 @@ package rmb.domain.reimbursement {
             on registered {
                 // V1：单据为草稿时整体替换消费明细；提交后不可改。
                 input replaceDetail(occurredAt : Date, amount : Money, scene : String, expenseType : String, paymentMethod : String) {
+                    requires {
+                        occurredAtSet on occurredAt
+                            condition occurredAt !== null
+                            '消费时间不能为空'
+                        amountPositive on amount
+                            condition amount !== null && amount.amount.signum() > 0
+                            '消费金额必须为正'
+                        sceneFilled on scene
+                            condition scene !== null && scene.trim.length > 0
+                            '消费场景不能为空'
+                        expenseTypeFilled on expenseType
+                            condition expenseType !== null && expenseType.trim.length > 0
+                            '费用类型不能为空'
+                        paymentMethodFilled on paymentMethod
+                            condition paymentMethod !== null && paymentMethod.trim.length > 0
+                            '支付方式不能为空'
+                    }
                     Assert(this.reimbursementOrder !== null && this.reimbursementOrder.isDraft, '所属报销单不可写，消费明细不可修改')
-                    Assert(occurredAt !== null, '消费时间不能为空')
-                    Assert(amount !== null && amount.amount.signum() > 0, '消费金额必须为正')
-                    Assert(scene !== null && scene.trim.length > 0, '消费场景不能为空')
-                    Assert(expenseType !== null && expenseType.trim.length > 0, '费用类型不能为空')
-                    Assert(paymentMethod !== null && paymentMethod.trim.length > 0, '支付方式不能为空')
                     this.occurredAt := occurredAt
                     this.amount := amount
                     this.scene := scene
@@ -97,9 +131,15 @@ package rmb.domain.reimbursement {
 
                 // V2：单据为草稿时作废留痕不物理删除；提交后不可作废。
                 input invalidate(voidedBy : String, voidedAt : Date, reason : String) {
+                    requires {
+                        voidedByFilled on voidedBy
+                            condition voidedBy !== null && voidedBy.trim.length > 0
+                            '作废人不能为空'
+                        voidedAtSet on voidedAt
+                            condition voidedAt !== null
+                            '作废时间不能为空'
+                    }
                     Assert(this.reimbursementOrder !== null && this.reimbursementOrder.isDraft, '所属报销单不可写，消费明细不可作废')
-                    Assert(voidedBy !== null && voidedBy.trim.length > 0, '作废人不能为空')
-                    Assert(voidedAt !== null, '作废时间不能为空')
                     this.voidedBy := voidedBy
                     this.voidedAt := voidedAt
                     this.voidReason := reason
@@ -157,21 +197,17 @@ package rmb.domain.reimbursement {
         // 报销单已批准：公司认账生效，进入待结算。
         event approved(approvedBy : String, approvedAt : Date)
 
-        // 填报仅限本人办理且只作用于草稿（REV-EXP-13）；类别前提由具体入口补充。
-        private op assertDraftOperator(operator : Employee) : void {
-            Assert(operator !== null && this.applicant !== null, '操作人与填报人不能为空')
+        // 单据可写性只作用于草稿；类别前提由具体入口补充。
+        private op assertDraft() : void {
             Assert(this.isDraft, '只有草稿可执行此操作')
-            Assert(operator.getId() == this.applicant.getId()
-                && this.applicant.getSource() == 'rmb.domain.organization.Employee',
-                '报销填报仅限本人办理，不支持代办')
         }
 
         // 直报填报整单保存（UC-02-03 V1、§7）：收款资料由系统按员工主数据取得后写入，员工不可编辑；
         // 费用归属名称取保存时的外部目录值（REV-ORG-05）。建档、编辑与提交共用本入口。
         // 补报或作废后重建的草稿绑定已生效申请，事由、归属与收款账户沿申请只读（V8、REV-EXP-55）。
-        op refreshDirectFiling(operator : Employee, purpose : String, costCenter : String,
+        op refreshDirectFiling(purpose : String, costCenter : String,
                 account : EmployeeReceivingAccount) : void {
-            assertDraftOperator(operator)
+            assertDraft()
             Assert(this.directFiling, '只有直报填报可更新直报信息')
             Assert(this.sourceApplication === null || this.submittedAt !== null,
                 '补报的事由、费用归属与收款账户沿申请，不能修改')
@@ -189,8 +225,8 @@ package rmb.domain.reimbursement {
         }
 
         // 备用金填报入口（UC-02-02 步骤 3）：事由、归属与收款账户沿申请定格，不可改。
-        op assertAdvanceDraftOf(operator : Employee) : void {
-            assertDraftOperator(operator)
+        op assertAdvanceDraft() : void {
+            assertDraft()
             Assert(!this.directFiling, '只有备用金报销可执行此操作')
         }
 
@@ -206,13 +242,13 @@ package rmb.domain.reimbursement {
         }
 
         // 步骤 2 / UC-02-03 步骤 3：默认沿用消费金额装配明细；草稿允许暂缺凭证配对，提交时由门禁把关。
-        op addLine(operator : Employee, entry : ExpenseEntry) : ReimbursementLine {
-            addLine(operator, entry, copyOf(entry.amount))
+        op addLine(entry : ExpenseEntry) : ReimbursementLine {
+            addLine(entry, copyOf(entry.amount))
         }
 
         // 也可显式录入不超过消费金额的报销金额；建立明细不自动选入或配对凭证。
-        op addLine(operator : Employee, entry : ExpenseEntry, reimburseAmount : Money) : ReimbursementLine {
-            assertDraftOperator(operator)
+        op addLine(entry : ExpenseEntry, reimburseAmount : Money) : ReimbursementLine {
+            assertDraft()
             Assert(entry !== null, '消费明细不能为空')
             Assert(entry.isRegistered, '消费明细须有效')
             Assert(entry.reimbursementOrder !== null && entry.reimbursementOrder.getId() == this.getId(),
@@ -227,8 +263,8 @@ package rmb.domain.reimbursement {
         }
 
         // 2.b/V14：把来源绑定构造出的权威快照选入本单；选入后立即独占，可与明细暂时无关。
-        op selectEvidence(operator : Employee, evidence : ConsumptionEvidenceRef) : void {
-            assertDraftOperator(operator)
+        op selectEvidence(evidence : ConsumptionEvidenceRef) : void {
+            assertDraft()
             assertEvidenceSnapshot(evidence)
             Assert(claimPort.isEvidenceAdmittedAndOwned(evidence.getId(), evidence.getSource(),
                 this.applicant.getId(), this.applicant.getSource()),
@@ -241,9 +277,9 @@ package rmb.domain.reimbursement {
         }
 
         // 2.c：只能配对本单已选凭证；凭证可暂时未配对，也可从一行解除后改配另一行。
-        op pairEvidence(operator : Employee, line : ReimbursementLine,
+        op pairEvidence(line : ReimbursementLine,
                 evidence : ConsumptionEvidenceRef) : void {
-            assertDraftOperator(operator)
+            assertDraft()
             Assert(line !== null && this.lines.contains(line), '报销明细不属于本报销单')
             val selected := selectedEvidence(evidence)
             for (other : this.lines) {
@@ -257,17 +293,17 @@ package rmb.domain.reimbursement {
         }
 
         // 解除配对只改变行级关系，凭证仍由本单占用。
-        op unpairEvidence(operator : Employee, line : ReimbursementLine,
+        op unpairEvidence(line : ReimbursementLine,
                 evidence : ConsumptionEvidenceRef) : void {
-            assertDraftOperator(operator)
+            assertDraft()
             Assert(line !== null && this.lines.contains(line), '报销明细不属于本报销单')
             val selected := selectedEvidence(evidence)
             line.removeFromPairedEvidences(selected)
         }
 
         // 移出凭证先解除全部行级配对，再释放本单单级占用；失败由事务整体回滚。
-        op removeEvidence(operator : Employee, evidence : ConsumptionEvidenceRef) : void {
-            assertDraftOperator(operator)
+        op removeEvidence(evidence : ConsumptionEvidenceRef) : void {
+            assertDraft()
             val selected := selectedEvidence(evidence)
             for (line : this.lines) {
                 line.removeFromPairedEvidences(selected)
@@ -276,8 +312,8 @@ package rmb.domain.reimbursement {
         }
 
         // V1：草稿删行只解除该行凭证配对，已选凭证仍属本单；消费明细仍属本单。
-        op removeLine(operator : Employee, line : ReimbursementLine) : void {
-            assertDraftOperator(operator)
+        op removeLine(line : ReimbursementLine) : void {
+            assertDraft()
             Assert(line !== null && this.lines.contains(line), '报销明细不属于本报销单')
             line.removeAllPairedEvidences()
             this.removeFromLines(line)
@@ -287,7 +323,7 @@ package rmb.domain.reimbursement {
         // 消费归属本单不可移出，因此「删行」与「作废消费」在这里是同一动作的两个视角：
         // 只想换一种配票方式时按 removeLine 删行，消费仍留在本单可再次成行。
         op voidEntry(operator : Employee, entry : ExpenseEntry, voidedAt : Date, reason : String) : void {
-            assertDraftOperator(operator)
+            assertDraft()
             Assert(entry !== null && entry.reimbursementOrder !== null && entry.reimbursementOrder.getId() == this.getId(),
                 '消费明细不属于本报销单')
             for (line : new java.util.ArrayList<ReimbursementLine>(this.lines)) {
@@ -303,7 +339,7 @@ package rmb.domain.reimbursement {
         // V2：作废草稿。解除全部配对、移出全部已选凭证并释放占用，同时本单消费一并作废：
         // 消费归属本单不可移出，作废是它的终态；凭证回到凭证池可被其他单据选入。
         op abandonBy(operator : Employee, reason : String) : void {
-            assertDraftOperator(operator)
+            assertDraft()
             val abandonedAt := new Date()
             for (line : new java.util.ArrayList<ReimbursementLine>(this.lines)) {
                 line.removeAllPairedEvidences()
@@ -418,10 +454,57 @@ package rmb.domain.reimbursement {
 
         domain-behavior Lifecycle {
             state draft "草稿"
-            state submitted "待审批"
-            state effective "已认账，待结算"
-            state settled "本张报销已结清"
-            state abandoned "已作废"
+            // UC-02-02 步骤 4：提交即冻结材料，至少一行且每行已配对凭证。
+            state submitted "待审批" {
+                invariant frozenMaterials {
+                    submittedAtRecorded on submittedAt
+                        condition submittedAt !== null
+                        '待审批必须有提交时间'
+
+                    hasLines on lines
+                        condition !lines.isEmpty
+                        '报销明细不能为空'
+
+                    linesPaired each line in lines
+                        condition !line.pairedEvidences.isEmpty
+                        '每行消费须至少配对一张消费凭证'
+                }
+            }
+            // UC-02-02 步骤 7：认账生效须留下审批人与生效时间。
+            state effective "已认账，待结算" {
+                invariant recognized {
+                    approverRecorded on approvedBy
+                        condition approvedBy !== null && approvedBy.trim.length > 0
+                        '审批人不能为空'
+
+                    approvedAtRecorded on approvedAt
+                        condition approvedAt !== null
+                        '批准时间不能为空'
+
+                    effectiveAtRecorded on effectiveAt
+                        condition effectiveAt !== null
+                        '生效时间不能为空'
+                }
+            }
+            state settled "本张报销已结清" {
+                invariant settledFact {
+                    settledAtRecorded on settledAt
+                        condition settledAt !== null
+                        '已结清必须有结清时间'
+                }
+            }
+            // UC-02-02 V2：作废留痕。
+            state abandoned "已作废" {
+                invariant abandonTrace {
+                    abandonedByRecorded on abandonedBy
+                        condition abandonedBy !== null && abandonedBy.trim.length > 0
+                        '作废人不能为空'
+
+                    abandonedAtRecorded on abandonedAt
+                        condition abandonedAt !== null
+                        '作废时间不能为空'
+                }
+            }
 
             // 调整明细与凭证：草稿内整体替换明细及其票据绑定
             command replaceLines
@@ -449,7 +532,11 @@ package rmb.domain.reimbursement {
                 // 步骤 3–4：受理门禁。通过后提交生效、材料冻结、保持草稿已建立的票据绑定。
                 // 直报必须由编排层先成立并绑定申请；本输入不创建申请或账户。
                 input submit(companyName : String, companyTaxpayerNo : String, submittedAt : Date) {
-                    Assert(submittedAt !== null, '提交时间不能为空')
+                    requires {
+                        submittedAtSet on submittedAt
+                            condition submittedAt !== null
+                            '提交时间不能为空'
+                    }
                     Assert(this.sourceApplication !== null, '报销单未关联费用申请')
                     this.assertSubmittable(companyName, companyTaxpayerNo)
 
@@ -463,8 +550,14 @@ package rmb.domain.reimbursement {
 
                 // V2：作废草稿留痕，流程终止，另起新报销单。
                 input abandon(abandonedBy : String, abandonedAt : Date, reason : String) {
-                    Assert(abandonedBy !== null && abandonedBy.trim.length > 0, '作废人不能为空')
-                    Assert(abandonedAt !== null, '作废时间不能为空')
+                    requires {
+                        abandonedByFilled on abandonedBy
+                            condition abandonedBy !== null && abandonedBy.trim.length > 0
+                            '作废人不能为空'
+                        abandonedAtSet on abandonedAt
+                            condition abandonedAt !== null
+                            '作废时间不能为空'
+                    }
                     this.abandonedBy := abandonedBy
                     this.abandonedAt := abandonedAt
                     this.abandonReason := reason
@@ -475,8 +568,14 @@ package rmb.domain.reimbursement {
             on submitted {
                 // 步骤 7：登记批准结果＝公司认账生效；认账记账与差额派生由批准事件监听器编排（见 integration）。
                 input approve(approvedBy : String, approvedAt : Date) {
-                    Assert(approvedBy !== null && approvedBy.trim.length > 0, '审批人不能为空')
-                    Assert(approvedAt !== null, '批准时间不能为空')
+                    requires {
+                        approvedByFilled on approvedBy
+                            condition approvedBy !== null && approvedBy.trim.length > 0
+                            '审批人不能为空'
+                        approvedAtSet on approvedAt
+                            condition approvedAt !== null
+                            '批准时间不能为空'
+                    }
                     this.approvedBy := approvedBy
                     this.approvedAt := approvedAt
                     this.effectiveAt := approvedAt
@@ -486,8 +585,14 @@ package rmb.domain.reimbursement {
 
                 // V3：驳回回同一报销单草稿，保留明细及其票据绑定，可修改后按新轮次重提。
                 input reject(rejectedBy : String, rejectedAt : Date, reason : String) {
-                    Assert(rejectedBy !== null && rejectedBy.trim.length > 0, '审批人不能为空')
-                    Assert(rejectedAt !== null, '驳回时间不能为空')
+                    requires {
+                        rejectedByFilled on rejectedBy
+                            condition rejectedBy !== null && rejectedBy.trim.length > 0
+                            '审批人不能为空'
+                        rejectedAtSet on rejectedAt
+                            condition rejectedAt !== null
+                            '驳回时间不能为空'
+                    }
                     this.rejectedBy := rejectedBy
                     this.rejectedAt := rejectedAt
                     this.rejectReason := reason
@@ -498,7 +603,11 @@ package rmb.domain.reimbursement {
             on effective {
                 // 步骤 13 / V5 / V7：差额结算完成（补付执行确认或退款匹配成立）或平账/中间张无差额→结清。
                 input settle(settledAt : Date) {
-                    Assert(settledAt !== null, '结清时间不能为空')
+                    requires {
+                        settledAtSet on settledAt
+                            condition settledAt !== null
+                            '结清时间不能为空'
+                    }
                     this.settledAt := settledAt
                     next state settled
                 }

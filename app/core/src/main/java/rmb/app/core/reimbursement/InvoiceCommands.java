@@ -49,7 +49,7 @@ public class InvoiceCommands {
         Invoice invoice = requireOwn(id, employee);
         locks.lock(invoice);
         requireMaterial(input);
-        receiptService.recheck(employee, invoice, trim(input.invoiceNo()), trim(input.invoiceCode()),
+        receiptService.recheck(invoice, trim(input.invoiceNo()), trim(input.invoiceCode()),
                 input.issuedAt(), input.faceAmount(), currency(input.faceCurrency()),
                 trim(input.buyerName()), trim(input.buyerTaxpayerNo()), new Date());
         return invoice;

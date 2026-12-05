@@ -33,7 +33,7 @@ package rmb.domain.organization {
             assertTrue(candidates.exists[it.code == 'CC-RD-PLATFORM'])
 
             // 4. 费用申请取得收款账户快照，并按编码保存费用归属与名称快照
-            val application := applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-RD-PLATFORM')
+            val application := applicationService.createDirectApplication(employee, '直报差旅', 'CC-RD-PLATFORM')
             assertEquals('6222 0202 0000 1234', application.currentProposal.receivingAccount.accountNo)
             assertEquals('CC-RD-PLATFORM', application.currentProposal.costCenter)
             assertEquals('研发中心-平台组', application.currentProposal.costCenterName)
@@ -82,7 +82,7 @@ package rmb.domain.organization {
 
             // 2. 尝试以缺失账户创建直报 → 应被拒绝
             try {
-                applicationService.createDirectApplication(employee, employee, '直报差旅', 'CC-RD-PLATFORM')
+                applicationService.createDirectApplication(employee, '直报差旅', 'CC-RD-PLATFORM')
                 fail('missing receiving account must block direct application creation')
             } catch (e : Exception) {
             }
@@ -92,7 +92,7 @@ package rmb.domain.organization {
             updated.changeProfile('王六', '6222-0202-0000-9999', '王六')
             assertEquals('UC1101-LATER', updated.employeeId)
             assertTrue(updated.hasReceivingAccount)
-            val application := applicationService.createDirectApplication(updated, updated, '直报差旅', 'CC-RD-PLATFORM')
+            val application := applicationService.createDirectApplication(updated, '直报差旅', 'CC-RD-PLATFORM')
             assertEquals('6222-0202-0000-9999', application.currentProposal.receivingAccount.accountNo)
         }
     }

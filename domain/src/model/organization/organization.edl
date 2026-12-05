@@ -27,6 +27,27 @@ package  rmb.domain.organization{
         accountNo : String
         accountName : String
 
+        // REV-ORG-03、UC-11-01 V1–V3：档案事实对任何阶段的实例都成立。
+        invariant profile {
+            employeeIdRequired on employeeId
+                condition employeeId !== null && employeeId.trim.length > 0
+                'Employee ID must not be blank'
+
+            nameRequired on name
+                condition name !== null && name.trim.length > 0
+                'Employee name must not be blank'
+
+            accountPaired on accountNo
+                condition (accountNo === null || accountNo.trim.length == 0)
+                    == (accountName === null || accountName.trim.length == 0)
+                '收款账号与户名必须同时填写'
+
+            accountNameMatchesName on accountName
+                when accountNo !== null && accountNo.trim.length > 0
+                condition accountName !== null && accountName.trim == name.trim
+                '收款户名须与员工姓名一致'
+        }
+
         op hasReceivingAccount() : Boolean {
             accountNo !== null && accountName !== null && accountNo.trim.length > 0
         }
@@ -54,7 +75,23 @@ package  rmb.domain.organization{
                 // 整体维护（UC-11-01 V3）：姓名与收款账户一次校验、一次落值，不依赖事务回滚撤销半写入；
                 // 费用归属候选归外部系统（REV-ORG-05），不在档案维护。
                 input changeProfile(newName : String, newAccountNo : String, newAccountName : String) {
-                    Assert(newName !== null && newName.trim.length > 0, 'Employee name must not be blank')
+                    // 入参是档案事实的投影：先按参数校验，避免写入后才发现违规。
+                    requires {
+                        nameFilled on newName
+                            condition newName !== null && newName.trim.length > 0
+                            'Employee name must not be blank'
+
+                        accountPaired on newAccountNo
+                            condition (newAccountNo === null || newAccountNo.trim.length == 0)
+                                == (newAccountName === null || newAccountName.trim.length == 0)
+                            '收款账号与户名必须同时填写'
+
+                        accountNameMatchesName on newAccountName
+                            when newAccountNo !== null && newAccountNo.trim.length > 0
+                            condition newAccountName !== null && newAccountName.trim == newName.trim
+                            '收款户名须与员工姓名一致'
+                    }
+
                     val trimmedName := newName.trim
                     var no = ''
                     if (newAccountNo !== null) {
@@ -63,10 +100,6 @@ package  rmb.domain.organization{
                     var nm = ''
                     if (newAccountName !== null) {
                         nm = newAccountName.trim
-                    }
-                    Assert((no.length == 0) == (nm.length == 0), '收款账号与户名必须同时填写')
-                    if (no.length > 0) {
-                        Assert(nm == trimmedName, '收款户名须与员工姓名一致')
                     }
                     name := trimmedName
                     if (no.length == 0) {

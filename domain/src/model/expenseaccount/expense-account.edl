@@ -51,9 +51,28 @@ package rmb.domain.expenseaccount {
         // 往来交易已登记：账户余额已按该笔金额变动。
         event transactionPosted(transactionId : Long)
 
+        // 账户余额币种本期固定 CNY。
+        invariant facts {
+            currencyCny on balance
+                condition balance === null || balance.currency == 'CNY'
+                '往来账户币种只能是 CNY'
+        }
+
         domain-behavior Lifecycle {
-            state open "进行中"
-            state closed "已关闭"
+            state open "进行中" {
+                invariant notClosed {
+                    closedAtCleared on closedAt
+                        condition closedAt === null
+                        '进行中的账户不得有关闭时间'
+                }
+            }
+            state closed "已关闭" {
+                invariant closedTrace {
+                    closedAtRecorded on closedAt
+                        condition closedAt !== null
+                        '已关闭的账户必须有闭户时间'
+                }
+            }
 
             // 登记往来交易：按有符号金额累计余额，余额变动即往来事实
             command postTransaction
@@ -67,11 +86,21 @@ package rmb.domain.expenseaccount {
             on open {
 
                 input postTransaction(transaction : CurrentAccountTransaction, amount : Money, occurredAt : Date) {
-                    Assert(transaction !== null, '往来交易不能为空')
-                    Assert(amount !== null && amount.amount.compareTo(0bd) != 0, '流水金额不能为零')
-                    Assert(amount.currency == balance.currency, '流水币种必须与账户币种一致')
-                    Assert(occurredAt !== null, '发生时间不能为空')
-
+                    requires {
+                        transactionPresent on transaction
+                            condition transaction !== null
+                            '往来交易不能为空'
+                        amountNonZero on amount
+                            condition amount !== null && amount.amount.signum() != 0
+                            '流水金额不能为零'
+                        currencyMatchesBalance on amount
+                            condition amount !== null && balance !== null
+                                && amount.currency == balance.currency
+                            '流水币种必须与账户币种一致'
+                        occurredAtSet on occurredAt
+                            condition occurredAt !== null
+                            '发生时间不能为空'
+                    }
                     createAndAddtoEntries(amount, occurredAt, transaction)
                     balance.amount := balance.amount.add(amount.amount)
                     next state -
@@ -80,6 +109,11 @@ package rmb.domain.expenseaccount {
 
                 // 关闭是被动动作：不判断余额与关闭时点，前置条件归调用方；已关闭状态未声明 close，再次关闭由状态机默认拒绝。
                 input close(voucherNo : String, closedAt : Date) {
+                    requires {
+                        closedAtSet on closedAt
+                            condition closedAt !== null
+                            '关闭时间不能为空'
+                    }
                     this.closedAt := closedAt
                     next state closed
                 }

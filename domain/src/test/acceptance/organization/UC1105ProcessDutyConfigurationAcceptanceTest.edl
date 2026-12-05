@@ -105,12 +105,12 @@ package rmb.domain.organization {
             val approver := newEmployee('后补审批人')
             seedFixtures(applicant, 'CC-UC1105-V4')
             assertNull(dutyDAO.findByCode(DutyCode.financeApproval))
-            val application := applicationService.createAdvanceApplication(applicant, applicant,
+            val application := applicationService.createAdvanceApplication(applicant,
                 '出差调研', 'CC-UC1105-V4', money(new BigDecimal('1000')))
 
             // 2. 尝试提交 → 应被拒绝
             try {
-                application.submit(applicant, new Date())
+                application.submit(new Date())
                 fail('submission without finance approver must be rejected')
             } catch (e : Exception) {
             }
@@ -124,7 +124,7 @@ package rmb.domain.organization {
 
             // 4. 指定审批人后重新提交 → 占用预算并进入待审批
             dutyDAO.assign(DutyCode.financeApproval, approver.employeeId)
-            application.submit(applicant, new Date())
+            application.submit(new Date())
             assertTrue(application.isPending)
             assertEquals(0, budgetDAO.budgetFor('CC-UC1105-V4', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
             assertEquals(1, approvalService.approvalsOf(application).size)
@@ -162,9 +162,9 @@ package rmb.domain.organization {
         }
 
         private op submitAdvance(applicant : Employee, costCenter : String, amount : BigDecimal) : ExpenseApplication {
-            val application := applicationService.createAdvanceApplication(applicant, applicant,
+            val application := applicationService.createAdvanceApplication(applicant,
                 '出差调研', costCenter, money(amount))
-            application.submit(applicant, new Date())
+            application.submit(new Date())
             application
         }
 

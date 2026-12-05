@@ -13,7 +13,6 @@ import rmb.app.common.ApiRejection;
 import rmb.domain.Money;
 import rmb.domain.evidence.Invoice;
 import rmb.domain.evidence.InvoiceDAO;
-import rmb.domain.organization.Employee;
 import rmb.domain.reimbursement.ExpenseEntry;
 import rmb.domain.reimbursement.ExpenseEntryDAO;
 import rmb.domain.reimbursement.ReimbursementLine;
@@ -48,17 +47,17 @@ public class FilingLines {
      * 整单替换只替换明细与行级配对，不改本单已选凭证集合。
      * 所有输入先在内存中校验，再删除旧行；未出现在新行中的已选凭证继续留作本单未配对凭证。
      */
-    public void replace(ReimbursementOrder order, Employee employee, List<LineInput> lines) {
+    public void replace(ReimbursementOrder order, List<LineInput> lines) {
         List<ResolvedLine> resolved = resolve(order, lines);
         for (ReimbursementLine line : new ArrayList<>(order.getLines())) {
-            order.removeLine(employee, line);
+            order.removeLine(line);
         }
         for (ResolvedLine input : resolved) {
             Money amount = input.amount() == null ? copyMoney(input.entry().getAmount())
                     : money(input.amount());
-            ReimbursementLine line = order.addLine(employee, input.entry(), amount);
+            ReimbursementLine line = order.addLine(input.entry(), amount);
             for (Invoice invoice : input.invoices()) {
-                evidenceService.pairEvidence(employee, order, line, invoice);
+                evidenceService.pairEvidence(order, line, invoice);
             }
         }
     }

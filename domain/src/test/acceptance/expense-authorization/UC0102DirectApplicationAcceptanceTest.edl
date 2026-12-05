@@ -19,7 +19,7 @@ package rmb.domain.authorder {
             // 1. 申请人填写并保存事由与费用归属 → 草稿可编辑，无预算占用
             val applicant := employeeDAO.^create('UC0102-MAIN', '直报申请人')
             employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102', applicant.name)
-            val application := applicationService.createDirectApplication(applicant, applicant, '直报差旅', 'CC-UC0102')
+            val application := applicationService.createDirectApplication(applicant, '直报差旅', 'CC-UC0102')
             assertTrue(application.currentProposal.isDraft)
             assertTrue(application.isDraft)
             assertNull(application.currentProposal.budgetOccupancyRef)
@@ -27,7 +27,7 @@ package rmb.domain.authorder {
             assertEquals('直报申请人', application.currentProposal.receivingAccount.accountName)
 
             // 2. 申请人提交登记 → 当前方案冻结并成为生效方案，无审批流程
-            application.submit(applicant, new Date())
+            application.submit(new Date())
             assertTrue(application.currentProposal.isFrozen)
             assertTrue(application.isEffective)
             assertEquals(application.currentProposal.getId(), application.effectiveProposal.getId())
@@ -56,10 +56,10 @@ package rmb.domain.authorder {
             // 1. 申请人保存直报草稿并整体修改 → 同一方案承载新内容，新直报形式仍为草稿
             val applicant := employeeDAO.^create('UC0102-DRAFT', '直报草稿人')
             employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102D', applicant.name)
-            val application := applicationService.createDirectApplication(applicant, applicant, '原始直报事由', 'CC-UC0102D')
+            val application := applicationService.createDirectApplication(applicant, '原始直报事由', 'CC-UC0102D')
             val proposal := application.currentProposal
             val originalDirectId := application.getId()
-            application.editDraft(applicant, '修改后直报事由', 'CC-UC0102D-NEW')
+            application.editDraft('修改后直报事由', 'CC-UC0102D-NEW')
             assertEquals(proposal.getId(), application.currentProposal.getId())
             assertEquals(originalDirectId, application.getId())
             assertEquals('修改后直报事由', application.currentProposal.purpose)
@@ -77,12 +77,12 @@ package rmb.domain.authorder {
 
             // 3. 尝试修改或提交已作废草稿 → 应被拒绝，作废与无账户事实不变
             try {
-                application.editDraft(applicant, '再次修改', 'CC-UC0102D')
+                application.editDraft('再次修改', 'CC-UC0102D')
                 fail('abandoned direct draft must not be edited')
             } catch (e : Exception) {
             }
             try {
-                application.submit(applicant, new Date())
+                application.submit(new Date())
                 fail('abandoned direct draft must not be submitted')
             } catch (e : Exception) {
             }
@@ -91,50 +91,12 @@ package rmb.domain.authorder {
             assertNull(accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName()))
         }
 
-        // 他人代填、代修改和代提交均被拒绝，原直报内容与草稿状态不变（UC-01-02 V10、REV-EXP-13）。
-        test-op rejectsAnotherEmployeeActingForApplicant() : void {
-            // 1. 准备申请人与代办人，并由本人保存原始直报草稿
-            val applicant := employeeDAO.^create('UC0102-SELF', '直报本人')
-            val other := employeeDAO.^create('UC0102-OTHER', '直报代办人')
-            employeeDAO.updateReceivingAccount(applicant.employeeId, '6222-0102S', applicant.name)
-            val application := applicationService.createDirectApplication(applicant, applicant, '本人直报事由', 'CC-UC0102S')
-
-            // 2. 尝试由他人代填 → 应被拒绝，不产生新申请
-            try {
-                applicationService.createDirectApplication(other, applicant, '他人代填', 'CC-UC0102S')
-                fail('another employee must not create a direct application')
-            } catch (e : Exception) {
-            }
-
-            // 3. 尝试由他人代修改 → 应被拒绝，原方案内容与草稿状态不变
-            try {
-                application.editDraft(other, '他人修改', 'CC-UC0102S-OTHER')
-                fail('another employee must not edit a direct application')
-            } catch (e : Exception) {
-            }
-            assertEquals('本人直报事由', application.currentProposal.purpose)
-            assertEquals('CC-UC0102S', application.currentProposal.costCenter)
-            assertTrue(application.isDraft)
-
-            // 4. 尝试由他人代提交 → 应被拒绝，不生效、不开户、不产生处理记录
-            try {
-                application.submit(other, new Date())
-                fail('another employee must not submit a direct application')
-            } catch (e : Exception) {
-            }
-            assertTrue(application.currentProposal.isDraft)
-            assertTrue(application.isDraft)
-            assertNull(application.effectiveProposal)
-            assertNull(accountDAO.findByApplication(application.getId(), typeof(DirectApplication).getName()))
-            assertEquals(0, approvalService.approvalsOf(application).size)
-        }
-
         // 收款账号缺失时拒绝保存；户名不符在员工档案层即被拒绝（UC-01-02 V11、UC-11-01 V3、REV-EXP-28）。
         test-op rejectsMissingOrMismatchedReceivingAccount() : void {
             // 1. 员工档案未登记收款账户 → 创建直报草稿应被拒绝
             val missing := employeeDAO.^create('UC0102-ACCOUNT-MISS', '缺账户人')
             try {
-                applicationService.createDirectApplication(missing, missing, '直报差旅', 'CC-UC0102A')
+                applicationService.createDirectApplication(missing, '直报差旅', 'CC-UC0102A')
                 fail('missing receiving account must block direct application creation')
             } catch (e : Exception) {
             }
@@ -147,7 +109,7 @@ package rmb.domain.authorder {
             } catch (e : Exception) {
             }
             try {
-                applicationService.createDirectApplication(mismatched, mismatched, '直报差旅', 'CC-UC0102B')
+                applicationService.createDirectApplication(mismatched, '直报差旅', 'CC-UC0102B')
                 fail('mismatched receiving account name must block direct application creation')
             } catch (e : Exception) {
             }

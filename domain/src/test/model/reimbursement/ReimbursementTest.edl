@@ -95,7 +95,7 @@ package rmb.domain.reimbursement {
 
             // 2. 检查草稿已排他占用，提交后继续保留占用
             assertTrue(lineDAO.hasLine(entry.getId()))
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertTrue(lineDAO.hasLine(entry.getId()))
 
@@ -127,7 +127,7 @@ package rmb.domain.reimbursement {
             val entry := registerEntry(employee, rebOrder, new BigDecimal('1000'), '差旅', '住宿', '支付宝')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420203', '0442', new BigDecimal('1000'))
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             val account := accountDAO.findByApplication(rebOrder.sourceApplication.getId(),
                 typeof(DirectApplication).getName())
             assertNotNull(account)
@@ -258,7 +258,7 @@ package rmb.domain.reimbursement {
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420207', '0442', new BigDecimal('100'))
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
 
             // 2. 检查占用及既有准入事实保留
@@ -278,7 +278,7 @@ package rmb.domain.reimbursement {
 
             // 2. 尝试提交 → 票面 80 < 报销 128 应被拒绝，报销单仍草稿、既有草稿占用保留
             try {
-                reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+                reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
                 fail('face amount short should block submit')
             } catch (e : Exception) {
             }
@@ -318,7 +318,7 @@ package rmb.domain.reimbursement {
             val entry := registerEntry(employee, rebOrder, new BigDecimal('100'), '差旅', '交通', '支付宝')
             val invoice := admitInvoice(employee, InvoiceForm.taxInvoice, '04420211', '0442', new BigDecimal('100'))
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(lineDAO.hasLine(entry.getId()))
 
             // 2. 驳回 → 回同一报销单草稿，明细及征召占用保留
@@ -328,7 +328,7 @@ package rmb.domain.reimbursement {
             assertTrue(lineDAO.hasLine(entry.getId()))
 
             // 3. 修改后重提 → 新轮次（roundNo 2）待审批，征召占用持续存在
-            reimbursementService.submitDirectFiling(employee, rebOrder, '示例公司', '91310000TEST', new Date())
+            reimbursementService.submitDirectFiling(rebOrder, '示例公司', '91310000TEST', new Date())
             assertTrue(rebOrder.isSubmitted)
             assertEquals(2, rebOrder.roundNo)
             assertTrue(lineDAO.hasLine(entry.getId()))
@@ -488,11 +488,11 @@ package rmb.domain.reimbursement {
         private op addLineWithEvidences(operator : Employee, rebOrder : ReimbursementOrder,
                 entry : ExpenseEntry, invoices : java.util.List<Invoice>) : ReimbursementLine {
             for (invoice : invoices) {
-                evidenceService.selectEvidence(operator, rebOrder, invoice)
+                evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(operator, entry)
+            val line := rebOrder.addLine(entry)
             for (invoice : invoices) {
-                evidenceService.pairEvidence(operator, rebOrder, line, invoice)
+                evidenceService.pairEvidence(rebOrder, line, invoice)
             }
             line
         }
@@ -560,8 +560,8 @@ package rmb.domain.reimbursement {
         private op disbursedApplication(employee : Employee, amount : BigDecimal, costCenter : String,
                 bankRef : String) : AdvanceApplication {
             ensureFinanceApprover()
-            val application := applicationService.createAdvanceApplication(employee, employee, '出差调研', costCenter, money(amount))
-            application.submit(employee, new Date())
+            val application := applicationService.createAdvanceApplication(employee, '出差调研', costCenter, money(amount))
+            application.submit(new Date())
             application.approve(application.currentProposal, new Date())
             disburse(application, bankRef, 'COMPANY-001')
             application
