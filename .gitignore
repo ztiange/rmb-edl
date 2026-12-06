@@ -14,6 +14,9 @@ spike-agent-demo/
 # Git worktrees
 .worktrees/
 
+# 并行 worktree 的 Maven head 仓库（mvn install 只写这里，见 scripts/rmb-slot.sh）
+.m2-head/
+
 # 本机固定 EDL 工具链（编译器副本，不入库；运行时模型与实现由 maven 依赖 jar 提供，见 domain/build.sh 注释）
 domain/tools/
 

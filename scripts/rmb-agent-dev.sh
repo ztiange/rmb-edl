@@ -34,9 +34,13 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ -f "$ROOT/scripts/rmb-slot.sh" ] || { printf '错误: 缺少 scripts/rmb-slot.sh\n' >&2; exit 1; }
+# 并行 worktree 隔离：按槽位给运行目录、端口、数据库与 Maven 本地仓库默认值（见 scripts/rmb-slot.sh）
+. "$ROOT/scripts/rmb-slot.sh"
 APP="$ROOT/app"
 DEV_SCRIPT="$ROOT/scripts/rmb-dev.sh"
 RUN_DIR="${RMB_RUN_DIR:-/tmp/rmb-run}"
+STAGE="$RUN_DIR/jars"
 DB_CONTAINER="${RMB_PG_CONTAINER:-rmb-postgres}"
 DB_PORT="${RMB_DB_PORT:-5433}"
 DB_NAME="${RMB_DB_NAME:-rmb_edl}"
@@ -45,8 +49,8 @@ DB_PASSWORD="${RMB_DB_PASSWORD:-postgres}"
 # 子进程 scripts/rmb-dev.sh 也读同一组 RMB_* 覆盖项。
 export RMB_PG_CONTAINER="$DB_CONTAINER" RMB_DB_PORT="$DB_PORT" RMB_DB_NAME="$DB_NAME" \
        RMB_DB_USER="$DB_USER" RMB_DB_PASSWORD="$DB_PASSWORD"
-WEB_PORT=8081
-AGENT_PORT=8082
+WEB_PORT="${RMB_WEB_PORT:-8081}"
+AGENT_PORT="${RMB_AGENT_PORT:-8082}"
 WEB_BASE="http://127.0.0.1:$WEB_PORT"
 AGENT_BASE="http://127.0.0.1:$AGENT_PORT"
 TOKEN_TTL="${RMB_AGENT_TOKEN_TTL:-86400}"
@@ -61,7 +65,8 @@ die() { printf '错误: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || die "找不到命令：$1"; }
 
 port_listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
-pid_on_port() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1; }
+# 端口没人听时 lsof 退出 1；pipefail 下会连带整个赋值失败，让 set -e 静默退出脚本。
+pid_on_port() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1 || true; }
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 
 wait_port() {
@@ -88,6 +93,11 @@ stop_agent_only() {
   pid=$(cat "$RUN_DIR/agent.pid" 2>/dev/null || true)
   alive "$pid" || pid=$(pid_on_port "$AGENT_PORT")
   if alive "$pid"; then
+    # 端口兜底可能落到别的 checkout 的进程上：不属于本 checkout 就不动它。
+    if ! rmb_pid_belongs "$pid" "$STAGE"; then
+      warn "助手通道端口 $AGENT_PORT 上的 PID $pid 不属于本 checkout，不重启"
+      return 0
+    fi
     info "助手通道：重启以切换 dev-confirm 模式（PID ${pid}）"
     kill -TERM "$pid" 2>/dev/null || true
     for _ in $(seq 1 20); do alive "$pid" || break; sleep 1; done
@@ -468,7 +478,7 @@ cmd_doctor() {
   for c in java mvn node npm curl lsof python3 dsh docker; do check_cmd "$c"; done
   check_cmd open
   for p in "$DB_PORT" "$WEB_PORT" "$AGENT_PORT"; do check_port "$p"; done
-  for p in 3080 3081; do
+  for p in "${RMB_AGENT_PAGE_PORT_E1001:-3080}" "${RMB_AGENT_PAGE_PORT_E1002:-3081}"; do
     if port_listening "$p"; then info "ok   agent 页面端口 $p 在监听"; else warn "agent 页面端口 $p 未监听（可在终端运行 scripts/rmb-agent-pages.sh restart）"; fi
   done
   for f in "$WEB_JAR" "$AGENT_JAR"; do

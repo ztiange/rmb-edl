@@ -63,16 +63,16 @@ package rmb.domain.authorder {
             state economicallySettled "经济结清"
             state abandoned "已作废"
 
-            command editDraft
-            command submit
-            command revise
-            command approve
-            command reject
-            command abandon
-            command markDisbursed
-            command requestRefund
-            command declareRefund
-            command markEconomicallySettled
+            command editDraft(purpose : String, costCenter : String, amount : Money): void
+            command submit(submittedAt : Date): void
+            command revise(purpose : String, costCenter : String, amount : Money): void
+            command approve(proposal : ApplicationProposal, approvedAt : Date): void
+            command reject(proposal : ApplicationProposal, rejectedAt : Date): void
+            command abandon(operator : Employee, abandonedAt : Date, reason : String): void
+            command markDisbursed(disbursedAt : Date): void
+            command requestRefund(requestedAt : Date): void
+            command declareRefund(declaredAt : Date): void
+            command markEconomicallySettled(): void
 
             start() {
                 requires {
@@ -85,7 +85,7 @@ package rmb.domain.authorder {
 
             on draft {
                 // 草稿编辑保持当前轮次身份，只替换材料内容。
-                input editDraft(purpose : String, costCenter : String, amount : Money) {
+                input editDraft(purpose, costCenter, amount) {
                     requires {
                         amountPositive on amount
                             condition amount !== null && amount.amount.signum() > 0
@@ -101,7 +101,7 @@ package rmb.domain.authorder {
                 }
 
                 // 受理门禁、预算占用、材料冻结和审批启动在同一状态机动作中完成。
-                input submit(submittedAt : Date) {
+                input submit(submittedAt) {
                     requires {
                         submittedAtSet on submittedAt
                             condition submittedAt !== null
@@ -155,7 +155,7 @@ package rmb.domain.authorder {
                     emit submittedForApproval(submittedAt)
                 }
 
-                input abandon(operator : Employee, abandonedAt : Date, reason : String) {
+                input abandon(operator, abandonedAt, reason) {
                     this.recordAbandoned(operator, abandonedAt, reason)
                     next state abandoned
                 }
@@ -163,7 +163,7 @@ package rmb.domain.authorder {
 
             on pending {
                 // 审批只可作用于绑定的当前冻结轮次，并原样全额生效。
-                input approve(proposal : ApplicationProposal, approvedAt : Date) {
+                input approve(proposal, approvedAt) {
                     requires {
                         approvedAtSet on approvedAt
                             condition approvedAt !== null
@@ -181,7 +181,7 @@ package rmb.domain.authorder {
                     emit approved(approvedAt)
                 }
 
-                input reject(proposal : ApplicationProposal, rejectedAt : Date) {
+                input reject(proposal, rejectedAt) {
                     requires {
                         rejectedAtSet on rejectedAt
                             condition rejectedAt !== null
@@ -204,7 +204,7 @@ package rmb.domain.authorder {
 
             on rejected {
                 // 修订建立下一轮，旧轮与旧审批保持冻结。
-                input revise(purpose : String, costCenter : String, amount : Money) {
+                input revise(purpose, costCenter, amount) {
                     requires {
                         amountPositive on amount
                             condition amount !== null && amount.amount.signum() > 0
@@ -217,7 +217,7 @@ package rmb.domain.authorder {
             }
 
             on awaitingFund {
-                input markDisbursed(disbursedAt : Date) {
+                input markDisbursed(disbursedAt) {
                     requires {
                         disbursedAtSet on disbursedAt
                             condition disbursedAt !== null
@@ -229,7 +229,7 @@ package rmb.domain.authorder {
             }
 
             on disbursed {
-                input requestRefund(requestedAt : Date) {
+                input requestRefund(requestedAt) {
                     requires {
                         requestedAtSet on requestedAt
                             condition requestedAt !== null
@@ -238,13 +238,13 @@ package rmb.domain.authorder {
                     next state refundRequested
                 }
 
-                input markEconomicallySettled() {
+                input markEconomicallySettled {
                     next state economicallySettled
                 }
             }
 
             on refundRequested {
-                input declareRefund(declaredAt : Date) {
+                input declareRefund(declaredAt) {
                     requires {
                         declaredAtSet on declaredAt
                             condition declaredAt !== null
@@ -253,13 +253,13 @@ package rmb.domain.authorder {
                     next state refundDeclared
                 }
 
-                input markEconomicallySettled() {
+                input markEconomicallySettled {
                     next state economicallySettled
                 }
             }
 
             on refundDeclared {
-                input markEconomicallySettled() {
+                input markEconomicallySettled {
                     next state economicallySettled
                 }
             }

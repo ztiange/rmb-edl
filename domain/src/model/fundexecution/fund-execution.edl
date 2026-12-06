@@ -99,11 +99,11 @@ package rmb.domain.fundexecution {
             }
 
             // 确认已办理：经办人确认安排已按安排金额办理完成
-            command declare
+            command declare(declaredBy : String, declaredAt : Date): void
             // 登记匹配：流水核对成立，记录匹配关系
-            command markMatched
+            command markMatched(matchGroup : MatchGroup): void
             // 解除匹配：撤销匹配关系，回到已办理
-            command restoreMatching
+            command restoreMatching(): void
 
             start() {
                 requires {
@@ -131,7 +131,7 @@ package rmb.domain.fundexecution {
 
             on pending {
                 // 执行确认：付款安排自此时成立放款或补付；退款安排进入待匹配、等待到账确认。
-                input declare(declaredBy : String, declaredAt : Date) {
+                input declare(declaredBy, declaredAt) {
                     requires {
                         declaredByFilled on declaredBy
                             condition declaredBy !== null && declaredBy.trim.length > 0
@@ -148,7 +148,7 @@ package rmb.domain.fundexecution {
 
             on declared {
                 // 流水核对成立：只记录匹配关系；付款安排不因此改变已成立的资金事实。
-                input markMatched(matchGroup : MatchGroup) {
+                input markMatched(matchGroup) {
                     requires {
                         matchGroupSet on matchGroup
                             condition matchGroup !== null
@@ -163,7 +163,7 @@ package rmb.domain.fundexecution {
             }
 
             on matched {
-                input restoreMatching() {
+                input restoreMatching {
                     this.matchGroup := null
                     next state declared
                 }
@@ -236,14 +236,14 @@ package rmb.domain.fundexecution {
             }
 
             // 解除匹配组：解除后组内流水可重新匹配
-            command release
+            command release(releasedBy : String, releasedAt : Date): void
 
             start() {
                 next state active
             }
 
             on active {
-                input release(releasedBy : String, releasedAt : Date) {
+                input release(releasedBy, releasedAt) {
                     requires {
                         releasedByFilled on releasedBy
                             condition releasedBy !== null && releasedBy.trim.length > 0

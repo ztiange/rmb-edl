@@ -81,9 +81,9 @@ package rmb.domain.reimbursement {
             }
 
             // 替换消费明细：草稿内整体替换
-            command replaceDetail
+            command replaceDetail(occurredAt : Date, amount : Money, scene : String, expenseType : String, paymentMethod : String): void
             // 作废消费明细：草稿内作废留痕，不物理删除
-            command invalidate
+            command invalidate(voidedBy : String, voidedAt : Date, reason : String): void
 
             start() {
                 requires {
@@ -111,7 +111,7 @@ package rmb.domain.reimbursement {
 
             on registered {
                 // V1：单据为草稿时整体替换消费明细；提交后不可改。
-                input replaceDetail(occurredAt : Date, amount : Money, scene : String, expenseType : String, paymentMethod : String) {
+                input replaceDetail(occurredAt, amount, scene, expenseType, paymentMethod) {
                     requires {
                         occurredAtSet on occurredAt
                             condition occurredAt !== null
@@ -141,7 +141,7 @@ package rmb.domain.reimbursement {
                 }
 
                 // V2：单据为草稿时作废留痕不物理删除；提交后不可作废。
-                input invalidate(voidedBy : String, voidedAt : Date, reason : String) {
+                input invalidate(voidedBy, voidedAt, reason) {
                     requires {
                         voidedByFilled on voidedBy
                             condition voidedBy !== null && voidedBy.trim.length > 0
@@ -364,33 +364,33 @@ package rmb.domain.reimbursement {
             }
 
             // 直报填报整单保存：草稿内刷新事由、归属与收款资料
-            command refreshDirectFiling
+            command refreshDirectFiling(purpose : String, costCenter : String, account : EmployeeReceivingAccount): void
             // 装配报销明细：草稿内建立明细行
-            command addLine
+            command addLine(entry : ExpenseEntry, reimburseAmount : Money): ReimbursementLine
             // 选入消费凭证：草稿内选入并占用
-            command selectEvidence
+            command selectEvidence(evidence : ConsumptionEvidenceRef): void
             // 配对本单已选凭证：草稿内行级配对
-            command pairEvidence
+            command pairEvidence(line : ReimbursementLine, evidence : ConsumptionEvidenceRef): void
             // 解除行级配对：凭证仍由本单占用
-            command unpairEvidence
+            command unpairEvidence(line : ReimbursementLine, evidence : ConsumptionEvidenceRef): void
             // 移出已选凭证：解除全部行级配对并释放占用
-            command removeEvidence
+            command removeEvidence(evidence : ConsumptionEvidenceRef): void
             // 删行：只解除该行配对，凭证与消费仍属本单
-            command removeLine
+            command removeLine(line : ReimbursementLine): void
             // 作废消费明细：随同移除其明细行
-            command voidEntry
+            command voidEntry(operator : Employee, entry : ExpenseEntry, voidedAt : Date, reason : String): void
             // 绑定来源费用申请：直报提交时绑定，此后不得改绑
-            command bindSourceApplication
+            command bindSourceApplication(application : ExpenseApplicationRef): void
             // 提交审批：门禁通过后冻结材料，进入待审批
-            command submit
+            command submit(companyName : String, companyTaxpayerNo : String, submittedAt : Date): void
             // 作废：草稿阶段终止报销单
-            command abandon
+            command abandon(abandonedBy : String, abandonedAt : Date, reason : String): void
             // 批准认账：公司认账生效，进入待结算
-            command approve
+            command approve(approvedBy : String, approvedAt : Date): void
             // 驳回：回到草稿并保留材料，可修订后按新轮次重提
-            command reject
+            command reject(rejectedBy : String, rejectedAt : Date, reason : String): void
             // 结清：差额结算完成，或平账 / 无差额
-            command settle
+            command settle(settledAt : Date): void
 
             start() {
                 requires {
@@ -414,8 +414,7 @@ package rmb.domain.reimbursement {
                 // 直报填报整单保存（UC-02-03 V1、§7）：收款资料由系统按员工主数据取得后写入，员工不可编辑；
                 // 费用归属名称取保存时的外部目录值（REV-ORG-05）。建档、编辑与提交共用本入口。
                 // 补报或作废后重建的草稿绑定已生效申请，事由、归属与收款账户沿申请只读（V8、REV-EXP-55）。
-                input refreshDirectFiling(purpose : String, costCenter : String,
-                        account : EmployeeReceivingAccount) {
+                input refreshDirectFiling(purpose, costCenter, account) {
                     requires {
                         directFilingOnly on directFiling
                             condition directFiling
@@ -446,7 +445,7 @@ package rmb.domain.reimbursement {
 
                 // 步骤 2 / UC-02-03 步骤 3：按显式报销金额装配明细（默认沿用消费金额由调用方传入）；
                 // 建立明细不自动选入或配对凭证，草稿允许暂缺配对，提交时由门禁把关。
-                input addLine(entry : ExpenseEntry, reimburseAmount : Money) : ReimbursementLine {
+                input addLine(entry, reimburseAmount) {
                     requires {
                         entrySet on entry
                             condition entry !== null
@@ -477,7 +476,7 @@ package rmb.domain.reimbursement {
                 }
 
                 // 2.b/V14：把来源绑定构造出的权威快照选入本单；选入后立即独占，可与明细暂时无关。
-                input selectEvidence(evidence : ConsumptionEvidenceRef) {
+                input selectEvidence(evidence) {
                     assertEvidenceSnapshot(evidence)
                     Assert(claimPort.isEvidenceAdmittedAndOwned(evidence.getId(), evidence.getSource(),
                         this.applicant.getId(), this.applicant.getSource()),
@@ -491,8 +490,7 @@ package rmb.domain.reimbursement {
                 }
 
                 // 2.c：只能配对本单已选凭证；凭证可暂时未配对，也可从一行解除后改配另一行。
-                input pairEvidence(line : ReimbursementLine,
-                        evidence : ConsumptionEvidenceRef) {
+                input pairEvidence(line, evidence) {
                     requires {
                         lineInOrder on line
                             condition line !== null && lines.contains(line)
@@ -511,8 +509,7 @@ package rmb.domain.reimbursement {
                 }
 
                 // 解除配对只改变行级关系，凭证仍由本单占用。
-                input unpairEvidence(line : ReimbursementLine,
-                        evidence : ConsumptionEvidenceRef) {
+                input unpairEvidence(line, evidence) {
                     requires {
                         lineInOrder on line
                             condition line !== null && lines.contains(line)
@@ -524,7 +521,7 @@ package rmb.domain.reimbursement {
                 }
 
                 // 移出凭证先解除全部行级配对，再释放本单单级占用；失败由事务整体回滚。
-                input removeEvidence(evidence : ConsumptionEvidenceRef) {
+                input removeEvidence(evidence) {
                     val selected := selectedEvidence(evidence)
                     for (line : this.lines) {
                         line.removeFromPairedEvidences(selected)
@@ -534,7 +531,7 @@ package rmb.domain.reimbursement {
                 }
 
                 // V1：草稿删行只解除该行凭证配对，已选凭证仍属本单；消费明细仍属本单。
-                input removeLine(line : ReimbursementLine) {
+                input removeLine(line) {
                     requires {
                         lineInOrder on line
                             condition line !== null && lines.contains(line)
@@ -548,7 +545,7 @@ package rmb.domain.reimbursement {
                 // V2：作废本单消费明细；其报销明细随同移除、凭证配对解除，凭证仍留本单（REV-EXP-51、REV-EXP-52）。
                 // 消费归属本单不可移出，因此「删行」与「作废消费」在这里是同一动作的两个视角：
                 // 只想换一种配票方式时按 removeLine 删行，消费仍留在本单可再次成行。
-                input voidEntry(operator : Employee, entry : ExpenseEntry, voidedAt : Date, reason : String) {
+                input voidEntry(operator, entry, voidedAt, reason) {
                     requires {
                         entrySameOrder on entry
                             condition entry !== null && entry.reimbursementOrder !== null
@@ -567,7 +564,7 @@ package rmb.domain.reimbursement {
 
                 // 直报提交时绑定本单成立的费用申请；已绑定后只允许刷新同一申请的引用快照。
                 // 绑定同一性依赖 ref 契约身份成员，不能进入 requires（§4.5.1 探针结论）。
-                input bindSourceApplication(application : ExpenseApplicationRef) {
+                input bindSourceApplication(application) {
                     requires {
                         applicationSet on application
                             condition application !== null
@@ -583,7 +580,7 @@ package rmb.domain.reimbursement {
 
                 // 步骤 3–4：受理门禁。通过后提交生效、材料冻结、保持草稿已建立的票据绑定。
                 // 直报必须由编排层先成立并绑定申请；本输入不创建申请或账户。
-                input submit(companyName : String, companyTaxpayerNo : String, submittedAt : Date) {
+                input submit(companyName, companyTaxpayerNo, submittedAt) {
                     requires {
                         submittedAtSet on submittedAt
                             condition submittedAt !== null
@@ -604,7 +601,7 @@ package rmb.domain.reimbursement {
 
                 // V2：作废草稿留痕，流程终止，另起新报销单。解除全部配对、移出全部已选凭证并释放占用，
                 // 同时本单消费一并作废：消费归属本单不可移出，作废是它的终态；凭证回到凭证池可被其他单据选入。
-                input abandon(abandonedBy : String, abandonedAt : Date, reason : String) {
+                input abandon(abandonedBy, abandonedAt, reason) {
                     requires {
                         abandonedByFilled on abandonedBy
                             condition abandonedBy !== null && abandonedBy.trim.length > 0
@@ -637,7 +634,7 @@ package rmb.domain.reimbursement {
 
             on submitted {
                 // 步骤 7：登记批准结果＝公司认账生效；认账记账与差额派生由批准事件监听器编排（见 integration）。
-                input approve(approvedBy : String, approvedAt : Date) {
+                input approve(approvedBy, approvedAt) {
                     requires {
                         approvedByFilled on approvedBy
                             condition approvedBy !== null && approvedBy.trim.length > 0
@@ -654,7 +651,7 @@ package rmb.domain.reimbursement {
                 }
 
                 // V3：驳回回同一报销单草稿，保留明细及其票据绑定，可修改后按新轮次重提。
-                input reject(rejectedBy : String, rejectedAt : Date, reason : String) {
+                input reject(rejectedBy, rejectedAt, reason) {
                     requires {
                         rejectedByFilled on rejectedBy
                             condition rejectedBy !== null && rejectedBy.trim.length > 0
@@ -672,7 +669,7 @@ package rmb.domain.reimbursement {
 
             on effective {
                 // 步骤 13 / V5 / V7：差额结算完成（补付执行确认或退款匹配成立）或平账/中间张无差额→结清。
-                input settle(settledAt : Date) {
+                input settle(settledAt) {
                     requires {
                         settledAtSet on settledAt
                             condition settledAt !== null

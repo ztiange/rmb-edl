@@ -140,11 +140,11 @@ package rmb.domain.evidence {
             }
 
             // 纠正票面：按实际票面整体修正被拒票据后重验（本人身份由应用入口校验）
-            command replaceFace
+            command replaceFace(invoiceNo : String, invoiceCode : String, issuedAt : Date, faceAmount : BigDecimal, faceCurrency : String, buyerName : String, buyerTaxpayerNo : String): void
             // 准入：校验通过后进入可用凭证池，本期仅税务发票
-            command admit
+            command admit(): void
             // 拒绝：校验不通过，保留票面并留痕
-            command reject
+            command reject(): void
 
             start() {
                 requires {
@@ -156,9 +156,7 @@ package rmb.domain.evidence {
             }
 
             on received, rejected {
-                input replaceFace(invoiceNo : String, invoiceCode : String, issuedAt : Date,
-                        faceAmount : BigDecimal, faceCurrency : String, buyerName : String,
-                        buyerTaxpayerNo : String) {
+                input replaceFace(invoiceNo, invoiceCode, issuedAt, faceAmount, faceCurrency, buyerName, buyerTaxpayerNo) {
                     this.invoiceNo := invoiceNo
                     this.invoiceCode := invoiceCode
                     this.issuedAt := issuedAt
@@ -169,7 +167,7 @@ package rmb.domain.evidence {
                     next state received
                 }
 
-                input admit() {
+                input admit {
                     // UC-16-01 §3 前置条件、§7.1：准入以目标状态不变量成立为门禁。
                     // 公司登记资料已配置由收票校验服务 check(invoice, company, ...) 的入参保证，不在实体契约里读 DAO。
                     requires {
@@ -179,7 +177,7 @@ package rmb.domain.evidence {
                     next state admitted
                 }
 
-                input reject() {
+                input reject {
                     requires {
                         conforms state rejected
                     }

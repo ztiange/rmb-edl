@@ -42,9 +42,9 @@ package rmb.domain.authorder {
             }
 
             // 替换草稿内容：草稿轮次整体替换材料
-            command replaceDraftContent
+            command replaceDraftContent(newPurpose : String, newCostCenter : String, newCostCenterName : String, newAmount : Money, newReceivingAccount : ReceivingAccount, draftedAt : Date): void
             // 提交轮次：提交后冻结
-            command markSubmitted
+            command markSubmitted(submittedAt : Date): void
 
             start() {
                 requires {
@@ -57,8 +57,7 @@ package rmb.domain.authorder {
 
             on draft {
                 // 草稿轮次整体替换材料；必填事由、归属与起草时间在此把关。
-                input replaceDraftContent(newPurpose : String, newCostCenter : String, newCostCenterName : String,
-                        newAmount : Money, newReceivingAccount : ReceivingAccount, draftedAt : Date) {
+                input replaceDraftContent(newPurpose, newCostCenter, newCostCenterName, newAmount, newReceivingAccount, draftedAt) {
                     requires {
                         purposeFilled on newPurpose
                             condition newPurpose !== null && newPurpose.trim.length > 0
@@ -80,7 +79,7 @@ package rmb.domain.authorder {
                 }
 
                 // 提交后轮次冻结，旧轮及其审批不再改写。
-                input markSubmitted(submittedAt : Date) {
+                input markSubmitted(submittedAt) {
                     requires {
                         submittedAtSet on submittedAt
                             condition submittedAt !== null

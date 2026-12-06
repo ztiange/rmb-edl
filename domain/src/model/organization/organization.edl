@@ -58,9 +58,9 @@ package  rmb.domain.organization{
             state resigned "离职"
 
             // 离职：在职 → 离职；离职后档案只读，工号终身占用
-            command resign
+            command resign(): void
             // 维护档案：整体维护姓名与收款账户，一次校验一次落值
-            command changeProfile
+            command changeProfile(newName : String, newAccountNo : String, newAccountName : String): void
 
             start() {
                 requires {
@@ -76,13 +76,13 @@ package  rmb.domain.organization{
 
             // 离职员工档案只读由状态适用范围结构性保证，不在 dao / service 重复断言（UC-11-01 V6）
             on onjob {
-                input resign() {
+                input resign {
                     next state resigned
                 }
 
                 // 整体维护（UC-11-01 V3）：姓名与收款账户一次校验、一次落值，不依赖事务回滚撤销半写入；
                 // 费用归属候选归外部系统（REV-ORG-05），不在档案维护。
-                input changeProfile(newName : String, newAccountNo : String, newAccountName : String) {
+                input changeProfile(newName, newAccountNo, newAccountName) {
                     // 入参是档案事实的投影：先按参数校验，避免写入后才发现违规。
                     requires {
                         nameFilled on newName

@@ -23,7 +23,7 @@ package rmb.domain.organization {
             state assigned "已指定"
 
             // 替换指定员工
-            command reassign
+            command reassign(newAssignee : Employee, assignedAtValue : Date): void
 
             start() {
                 requires {
@@ -42,7 +42,7 @@ package rmb.domain.organization {
 
             on assigned {
                 // 替换指定员工；只影响之后的解析，不改派已在办任务（UC-11-05 V1）。
-                input reassign(newAssignee : Employee, assignedAtValue : Date) {
+                input reassign(newAssignee, assignedAtValue) {
                     requires {
                         assigneeSet on newAssignee
                             condition newAssignee !== null

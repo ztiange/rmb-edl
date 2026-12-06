@@ -88,6 +88,33 @@ cd .. && mvn package
 
 只构建 / 测试一个通道及其依赖：`mvn -pl app/web/server -am package` 或 `mvn -pl app/agent/server -am package`。
 
+### 并行 worktree 隔离
+
+多个 worktree 并行跑任务时，共享资源会互相污染：`domain/build.sh` 的 `mvn install` 把
+`edu.fudan.lang.edl:rmb:1.0.0-SNAPSHOT` 写进共享 `~/.m2`（版本号相同，别的 checkout 的 app 会静默用上别人的
+领域模型）、`/tmp/rmb-run` 里的 pid 与 jar 副本是全局的、端口与数据库也是固定的。
+
+`scripts/rmb-slot.sh` 按 checkout 派生槽位（linked worktree 取「上级目录名-目录名」，主仓库为空槽、行为不变），
+`scripts/rmb-dev.sh`、`rmb-agent-dev.sh`、`rmb-agent-pages.sh` 与 `domain/build.sh` 会自动 source 它。
+**手工跑根级 `mvn`（package / test）前必须先 `source scripts/rmb-slot.sh`**，否则 app 仍从共享仓库解析 rmb jar。
+
+| 资源 | 主仓库 | worktree |
+|---|---|---|
+| Maven 本地仓库 | `<root>/.m2-head` + tail `~/.m2/repository` | 同左（install 只写自己的 head，第三方依赖仍读共享仓库） |
+| 运行目录 | `/tmp/rmb-run` | `/tmp/rmb-run-<slot>` |
+| 页面 / 助手通道 | 8081 / 8082 | 8100+偏移 / 8101+偏移 |
+| agent 页面 | 3080 / 3081 | 3100+偏移 / 3101+偏移 |
+| PostgreSQL | 容器 `rmb-postgres`、`5433`、库 `rmb_edl` | 容器 `rmb-postgres-<slot>`、`5500+偏移`、库 `rmb_edl_<slot>` |
+
+偏移由槽位哈希得出（撞车概率 1/100，撞了用 `RMB_*` 显式覆盖）；`RMB_SLOT`、`RMB_RUN_DIR`、`RMB_WEB_PORT`、
+`RMB_AGENT_PORT`、`RMB_AGENT_PAGE_PORT_E1001`、`RMB_AGENT_PAGE_PORT_E1002`、`RMB_DB_PORT`、`RMB_DB_NAME`、
+`RMB_PG_CONTAINER`、`RMB_MAVEN_REPO_LOCAL` 都可显式覆盖。按端口兜底的 `adopt` / `stop` 只动本 checkout 的进程
+（命令行或工作目录命中本 checkout），不会误杀别的 worktree 的通道。链式本地仓库需要 Maven 3.9+。
+
+仍未隔离的两处：DSH profile `~/.dsh/profiles/rmb-agent-web` 是全局的（`dsh-rmb-agent` 软链指向某个 checkout）；
+`domain/tools/edl-compiler.jar` 是 gitignore 的本机工具链，新 worktree 里没有它时 `build.sh` 会回退到
+`~/Projects/lang-edl-v5` 的构建产物——那是别的 worktree 的在途产物，语法可能不匹配，报成一堆模型解析错误。
+
 两个通道是两个进程，必须连同一个数据库（令牌与业务事实都要跨进程可见）。开发运行使用 Docker 里的
 PostgreSQL 16 容器 `rmb-postgres`（`127.0.0.1:5433`），数据库 `rmb_edl`；容器已存在时脚本直接复用，
 不存在时按默认镜像创建。测试仍用 HSQLDB 内存库，生产是 MySQL，三者互不影响。

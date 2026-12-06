@@ -22,10 +22,10 @@ package rmb.domain.authorder {
             }
             state abandoned "已作废"
 
-            command editDraft
-            command submit
-            command reviseAndSubmit
-            command abandon
+            command editDraft(purpose : String, costCenter : String): void
+            command submit(submittedAt : Date): void
+            command reviseAndSubmit(purpose : String, costCenter : String, submittedAt : Date): void
+            command abandon(operator : Employee, abandonedAt : Date, reason : String): void
 
             start() {
                 requires {
@@ -37,7 +37,7 @@ package rmb.domain.authorder {
             }
 
             on draft {
-                input editDraft(purpose : String, costCenter : String) {
+                input editDraft(purpose, costCenter) {
                     requires {
                         draftRound on currentProposal
                             condition currentProposal !== null && currentProposal.submittedAt === null
@@ -49,7 +49,7 @@ package rmb.domain.authorder {
                     next state -
                 }
 
-                input submit(submittedAt : Date) {
+                input submit(submittedAt) {
                     requires {
                         submittedAtSet on submittedAt
                             condition submittedAt !== null
@@ -70,7 +70,7 @@ package rmb.domain.authorder {
                     emit activated(submittedAt)
                 }
 
-                input abandon(operator : Employee, abandonedAt : Date, reason : String) {
+                input abandon(operator, abandonedAt, reason) {
                     this.recordAbandoned(operator, abandonedAt, reason)
                     next state abandoned
                 }
@@ -78,8 +78,7 @@ package rmb.domain.authorder {
 
             on effective {
                 // 填报驳回后的再次提交建立新轮次，首次开户沿用。
-                input reviseAndSubmit(purpose : String, costCenter : String,
-                        submittedAt : Date) {
+                input reviseAndSubmit(purpose, costCenter, submittedAt) {
                     requires {
                         submittedAtSet on submittedAt
                             condition submittedAt !== null

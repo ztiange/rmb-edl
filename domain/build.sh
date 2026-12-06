@@ -4,6 +4,13 @@ set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$PROJECT_DIR/.." && pwd)"
 
+# 并行 worktree 隔离：mvn install 只写本 checkout 的 head 仓库，第三方依赖仍读共享 ~/.m2
+# （见 scripts/rmb-slot.sh）。根级 mvn 也要先 source 它，否则 app 会解析到别的 checkout 的 rmb jar。
+if [[ -f "$REPO_DIR/scripts/rmb-slot.sh" ]]; then
+  # shellcheck disable=SC1091
+  . "$REPO_DIR/scripts/rmb-slot.sh"
+fi
+
 MVN="${MVN:-mvn}"
 MVN_OPTS="${MVN_OPTS:-}"
 

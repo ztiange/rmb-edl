@@ -75,9 +75,9 @@ package rmb.domain.expenseaccount {
             }
 
             // 登记往来交易：按有符号金额累计余额，余额变动即往来事实
-            command postTransaction
+            command postTransaction(transaction : CurrentAccountTransaction, amount : Money, occurredAt : Date): void
             // 关闭账户：被动关闭，前置条件由调用方保证
-            command close
+            command close(voucherNo : String, closedAt : Date): void
 
             start() {
                 requires {
@@ -102,7 +102,7 @@ package rmb.domain.expenseaccount {
 
             on open {
 
-                input postTransaction(transaction : CurrentAccountTransaction, amount : Money, occurredAt : Date) {
+                input postTransaction(transaction, amount, occurredAt) {
                     requires {
                         transactionPresent on transaction
                             condition transaction !== null
@@ -125,7 +125,7 @@ package rmb.domain.expenseaccount {
                 }
 
                 // 关闭是被动动作：不判断余额与关闭时点，前置条件归调用方；已关闭状态未声明 close，再次关闭由状态机默认拒绝。
-                input close(voucherNo : String, closedAt : Date) {
+                input close(voucherNo, closedAt) {
                     requires {
                         closedAtSet on closedAt
                             condition closedAt !== null

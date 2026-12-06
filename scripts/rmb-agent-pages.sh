@@ -26,6 +26,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ -f "$ROOT/scripts/rmb-slot.sh" ] || { printf '错误: 缺少 scripts/rmb-slot.sh\n' >&2; exit 1; }
+# 并行 worktree 隔离：按槽位给运行目录与端口默认值（见 scripts/rmb-slot.sh）
+. "$ROOT/scripts/rmb-slot.sh"
 APP="$ROOT/app"
 RUN_DIR="${RMB_RUN_DIR:-/tmp/rmb-run}"
 DEV_SCRIPT="$ROOT/scripts/rmb-agent-dev.sh"
@@ -35,7 +38,7 @@ BACKEND_PORT="${RMB_AGENT_PORT:-8082}"
 USERS=("e1001" "e1002")
 NAMES=("张三" "李四")
 ACCOUNTS=("E1001" "E1002")
-PORTS=(3080 3081)
+PORTS=("${RMB_AGENT_PAGE_PORT_E1001:-3080}" "${RMB_AGENT_PAGE_PORT_E1002:-3081}")
 LOGS=("$APP/logs/session-dsh-e1001.log" "$APP/logs/session-dsh-e1002.log")
 
 info() { printf '%s\n' "$*"; }
@@ -188,6 +191,11 @@ stop_one() {
   pid=$(cat "$pidfile" 2>/dev/null || true)
   alive "$pid" || pid=$(pid_on_port "$port")
   if alive "$pid"; then
+    # 端口兜底可能落到别的 checkout 的 dsh 实例上：工作目录不是本 checkout 就不动它。
+    if ! rmb_pid_belongs "$pid" "$ROOT"; then
+      warn "${name}（${port}）：PID $pid 不属于本 checkout，不停止"
+      return 0
+    fi
     info "${name}（${port}）：停止 PID $pid"
     kill -TERM "$pid" 2>/dev/null || true
     for _ in $(seq 1 20); do alive "$pid" || break; sleep 1; done
@@ -204,6 +212,10 @@ start_one() {
   local urlfile="$RUN_DIR/dsh-$user.url" dshlog="$RUN_DIR/dsh-$user.log"
   local url pid
   if port_listening "$port"; then
+    local holder; holder=$(pid_on_port "$port")
+    if [ -n "$holder" ] && ! rmb_pid_belongs "$holder" "$ROOT"; then
+      die "${name}（${port}）：端口被其它 checkout 的实例占用（PID $holder）；请先在那个 checkout 停止它"
+    fi
     info "${name}（${port}）：已在运行，跳过"
     return 0
   fi

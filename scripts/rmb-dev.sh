@@ -33,6 +33,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+[ -f "$ROOT/scripts/rmb-slot.sh" ] || { printf '错误: 缺少 scripts/rmb-slot.sh\n' >&2; exit 1; }
+# 并行 worktree 隔离：按槽位给 RMB_RUN_DIR 与 Maven 本地仓库默认值（见 scripts/rmb-slot.sh）
+. "$ROOT/scripts/rmb-slot.sh"
 APP="$ROOT/app"
 RUN_DIR="${RMB_RUN_DIR:-/tmp/rmb-run}"
 STAGE="$RUN_DIR/jars"
@@ -49,8 +52,8 @@ DB_DRIVER=org.postgresql.Driver
 WEB_JAR="$APP/web/server/target/rmb-web.jar"
 AGENT_JAR="$APP/agent/server/target/rmb-agent.jar"
 
-WEB_PORT=8081
-AGENT_PORT=8082
+WEB_PORT="${RMB_WEB_PORT:-8081}"
+AGENT_PORT="${RMB_AGENT_PORT:-8082}"
 
 info() { printf '%s\n' "$*"; }
 warn() { printf '警告: %s\n' "$*" >&2; }
@@ -149,16 +152,18 @@ stop_db() {
 
 # --- 进程接管 -------------------------------------------------------------
 # 端口上已经有进程（例如手工启动的）时，把它记进 pid 文件，让 status/stop 能管到它。
+# 进程必须属于本 checkout（命令行里出现本运行目录的 jar 副本路径），否则并行 worktree
+# 会把别人的通道当成自己的接管下来。
 adopt() {
   local name=$1 port=$2 pidfile="$RUN_DIR/$1.pid" pid
   alive "$(cat "$pidfile" 2>/dev/null || true)" && return 0
   pid=$(pid_on_port "$port")
-  if [ -n "$pid" ]; then
-    echo "$pid" > "$pidfile"
-    warn "$name 端口 $port 已被 PID $pid 占用（非本脚本启动），已接管"
-    return 0
-  fi
-  return 1
+  [ -n "$pid" ] || return 1
+  rmb_pid_belongs "$pid" "$STAGE" \
+    || die "$name 端口 $port 被其它 checkout 的进程占用（PID $pid）；请先在那个 checkout 停止它"
+  echo "$pid" > "$pidfile"
+  warn "$name 端口 $port 已被 PID $pid 占用（非本脚本启动），已接管"
+  return 0
 }
 
 
@@ -273,6 +278,11 @@ stop_one() {
     rm -f "$pidfile"
     return 0
   fi
+  # 端口兜底可能落到别的 checkout 的进程上：不属于本 checkout 就不动它。
+  if ! rmb_pid_belongs "$pid" "$STAGE"; then
+    warn "${name}：端口 $port 上的 PID $pid 不属于本 checkout，不停止"
+    return 0
+  fi
   info "${name}：停止（PID ${pid}）"
   kill -TERM "$pid" 2>/dev/null || true
   for i in $(seq 1 20); do
@@ -304,6 +314,10 @@ cmd_status() {
     name=${pair%%:*}; rest=${pair#*:}; port=${rest%%:*}; src=${rest#*:}
     pidfile="$RUN_DIR/$name.pid"
     pid=$(cat "$pidfile" 2>/dev/null || pid_on_port "$port")
+    if alive "$pid" && ! rmb_pid_belongs "$pid" "$STAGE"; then
+      printf '%-8s %-6s %-8s %-10s %s\n' "$name" "$pid" "$port" "外部进程" "属于其它 checkout"
+      continue
+    fi
     if alive "$pid"; then
       staged="$STAGE/$name.sha"
       if [ ! -f "$src" ]; then
