@@ -2,6 +2,7 @@ package rmb.domain.accessctl {
 
     import rmb.domain.accessctl.PasswordPolicy
 
+    // 账号主体引用：账号可选绑定一个主体，比如员工档案或供应商档案，账号的认证与授权由绑定的主体决定（UC-12-02 流程 E/G）。
     ref-contract AccountabilityRef {
         displayName : String
     }
