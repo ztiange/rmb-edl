@@ -28,6 +28,11 @@ package rmb.domain.accessctl {
             passwordHashRequired on passwordHash
                 condition passwordHash !== null && passwordHash.trim.length > 0
                 'Password hash must not be blank'
+
+            // 账号标识全局唯一且停用不释放（UC-11-01 V7、UC-12-02 V7、§7）
+            accountIdUnique on accountId
+                condition #[from Account as a where a.accountId = {this.accountId}].list.size <= 1
+                'Account ID already exists'
         }
 
         inject accountDAO : AccountDAO
