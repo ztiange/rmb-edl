@@ -25,3 +25,4 @@ domain/tools/
 
 # 根级运行日志与审计记录
 /logs/
+edl-model.json
