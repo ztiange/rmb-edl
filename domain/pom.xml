@@ -11,7 +11,7 @@
   <name>RMB EDL project</name>
 
   <properties>
-    <langlab.version>5.0.0</langlab.version>
+    <langlab.version>5.0.1</langlab.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <maven.compiler.release>17</maven.compiler.release>
   </properties>
