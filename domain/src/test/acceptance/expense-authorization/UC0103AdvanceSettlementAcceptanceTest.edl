@@ -273,7 +273,7 @@ package rmb.domain.authorder {
             assertEquals(secondOrder.getId(), (secondFilingTask.extension as CaseTaskExtension).targetId)
 
             // 4. 作废下一张空白草稿后，二选一待办再次成立，此时选择退款结清
-            secondOrder.abandonBy(applicant, '改走余额结清')
+            secondOrder.abandon(applicant.name, new Date(), '改走余额结清')
             assertEquals(TSKTaskStatus.finished, secondFilingTask.status)
             val refundChoiceTask := takeTask(applicant, 'AdvanceBalanceTask')
             val refund := settlementInitiateService.initiateRefund(application)
@@ -401,7 +401,7 @@ package rmb.domain.authorder {
             for (invoice : invoices) {
                 evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(entry)
+            val line := rebOrder.addLine(entry, entry.amount)
             for (invoice : invoices) {
                 evidenceService.pairEvidence(rebOrder, line, invoice)
             }

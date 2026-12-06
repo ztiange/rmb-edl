@@ -454,7 +454,7 @@ package rmb.domain.reimbursement {
             assertEquals(draft.getId(), reimbursementService.ensureOrder(employee, application).getId())
 
             // 3. 作废后释放名额 → 新建成功；新建后再次建单仍被拒绝
-            draft.abandonBy(employee, '暂不报销')
+            draft.abandon(employee.name, new Date(), '暂不报销')
             val rebuilt := reimbursementService.createOrder(employee, application)
             assertTrue(rebuilt.isDraft)
             try {
@@ -490,7 +490,7 @@ package rmb.domain.reimbursement {
             for (invoice : invoices) {
                 evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(entry)
+            val line := rebOrder.addLine(entry, entry.amount)
             for (invoice : invoices) {
                 evidenceService.pairEvidence(rebOrder, line, invoice)
             }

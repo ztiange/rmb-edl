@@ -75,7 +75,7 @@ package rmb.domain.authorder {
             // 3. 提交 → 方案冻结、进入待审批、预算被占用
             application.submit(new Date())
             assertTrue(advanceForm(application).isPending)
-            assertTrue(application.currentProposal.isFrozen)
+            assertTrue(application.currentProposal.isSubmitted)
             assertTrue(application.isPending)
             assertNotNull(application.currentProposal.submittedAt)
             assertNotNull(application.currentProposal.budgetOccupancyRef)
@@ -97,7 +97,7 @@ package rmb.domain.authorder {
                 fail('submitted proposal content replacement should be rejected')
             } catch (e : Exception) {
             }
-            assertTrue(application.currentProposal.isFrozen)
+            assertTrue(application.currentProposal.isSubmitted)
             assertEquals('出差调研', application.currentProposal.purpose)
             assertEquals(0, application.currentProposal.amount.amount.compareTo(new BigDecimal('1000')))
         }
@@ -112,7 +112,7 @@ package rmb.domain.authorder {
             assertTrue(application.isDraft)
             application.submit(new Date())
             assertTrue(advanceForm(application).isPending)
-            assertTrue(application.currentProposal.isFrozen)
+            assertTrue(application.currentProposal.isSubmitted)
             assertNotNull(application.currentProposal.budgetOccupancyRef)
         }
 
@@ -186,7 +186,7 @@ package rmb.domain.authorder {
             // 2. 驳回 → 本轮占用释放，旧轮次仍冻结
             application.reject(application.currentProposal, new Date())
             assertTrue(advanceForm(application).isRejected)
-            assertTrue(firstProposal.isFrozen)
+            assertTrue(firstProposal.isSubmitted)
             assertTrue(occupancyDAO.findByRef(firstOccupancyRef).released)
             assertEquals(0, budgetDAO.budgetFor('CC-004', 'CNY').available.amount.compareTo(new BigDecimal('10000')))
 
@@ -596,7 +596,7 @@ package rmb.domain.authorder {
 
             // 2. 提交 → 直接登记生效，无审批、无借款
             application.submit(new Date())
-            assertTrue(application.currentProposal.isFrozen)
+            assertTrue(application.currentProposal.isSubmitted)
             assertTrue(application.isEffective)
             assertEquals(application.currentProposal.getId(), application.effectiveProposal.getId())
 

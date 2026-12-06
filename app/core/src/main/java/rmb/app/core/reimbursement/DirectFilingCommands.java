@@ -94,7 +94,7 @@ public class DirectFilingCommands {
         ReimbursementOrder order = access.requireOwnDirect(id, employee);
         locks.lock(order);
         access.requireDraft(order);
-        order.abandonBy(employee, trim(reason));
+        order.abandon(employee.getName(), new Date(), trim(reason));
         return order;
     }
 

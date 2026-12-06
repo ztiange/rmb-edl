@@ -144,7 +144,7 @@ package rmb.domain.authorder {
 
             // 7. 员工提交 → 草稿待办销办、本人无待办；方案冻结、预算占用；审批待办落到审批人（UC-01-01 步骤 2–3）
             application.submit(new Date())
-            assertTrue(application.currentProposal.isFrozen)
+            assertTrue(application.currentProposal.isSubmitted)
             assertEquals(0, budgetDAO.budgetFor('CC-E2E-ADV', 'CNY').available.amount.compareTo(new BigDecimal('9000')))
             assertEquals(TSKTaskStatus.finished, draftTask.status)
             assertTrue(myTasks(employee).isEmpty)
@@ -340,7 +340,7 @@ package rmb.domain.authorder {
             for (invoice : invoices) {
                 evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(entry)
+            val line := rebOrder.addLine(entry, entry.amount)
             for (invoice : invoices) {
                 evidenceService.pairEvidence(rebOrder, line, invoice)
             }

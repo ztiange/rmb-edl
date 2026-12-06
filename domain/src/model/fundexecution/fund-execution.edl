@@ -106,6 +106,26 @@ package rmb.domain.fundexecution {
             command restoreMatching
 
             start() {
+                requires {
+                    sourceFilled on source
+                        condition source !== null
+                        '资金来源不能为空'
+                    directionSet on fundDirection
+                        condition fundDirection !== null
+                        '收付方向不能为空'
+                    counterpartyFilled on counterpartyAccount
+                        condition counterpartyAccount !== null && counterpartyAccount.trim.length > 0
+                        '对方账号不能为空'
+                    amountPositive on amount
+                        condition amount !== null && amount.amount.signum() > 0
+                        '安排金额必须为正'
+                    matchingDateSet on matchingDate
+                        condition matchingDate !== null
+                        '匹配基准日期不能为空'
+                    purposeSet on purpose
+                        condition purpose !== null
+                        '安排用途不能为空'
+                }
                 next state pending
             }
 
@@ -129,8 +149,14 @@ package rmb.domain.fundexecution {
             on declared {
                 // 流水核对成立：只记录匹配关系；付款安排不因此改变已成立的资金事实。
                 input markMatched(matchGroup : MatchGroup) {
-                    Assert(matchGroup !== null, '匹配组不能为空')
-                    Assert(matchGroup.isActive, '只能使用有效匹配组')
+                    requires {
+                        matchGroupSet on matchGroup
+                            condition matchGroup !== null
+                            '匹配组不能为空'
+                        matchGroupActive on matchGroup
+                            condition matchGroup !== null && matchGroup.isActive
+                            '只能使用有效匹配组'
+                    }
                     this.matchGroup := matchGroup
                     next state matched
                 }
@@ -273,12 +299,6 @@ package rmb.domain.fundexecution {
         }
 
         op ^create(source : FundSourceRef, fundDirection : FundDirection, counterpartyAccount : String, amount : Money, matchingDate : Date, purpose : FundPurpose) : FundArrangement {
-            Assert(source !== null, '资金来源不能为空')
-            Assert(fundDirection !== null, '收付方向不能为空')
-            Assert(counterpartyAccount !== null && counterpartyAccount.trim.length > 0, '对方账号不能为空')
-            Assert(amount !== null && amount.amount.signum() > 0, '安排金额必须为正')
-            Assert(matchingDate !== null, '匹配基准日期不能为空')
-            Assert(purpose !== null, '安排用途不能为空')
             create FundArrangement(source, fundDirection, counterpartyAccount, amount, matchingDate, purpose)
         }
 

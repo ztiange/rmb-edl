@@ -44,7 +44,7 @@ package rmb.domain.authorder {
         activity pendingApproval() '待审批'
 
         start(proposal : ApplicationProposal, applicant : Employee) : pendingApproval {
-            Assert(proposal !== null && proposal.isFrozen, '只有已提交轮次可进入审批')
+            Assert(proposal !== null && proposal.isSubmitted, '只有已提交轮次可进入审批')
             val application := proposal.application as AdvanceApplication
             Assert(application !== null, '审批轮次必须属于备用金申请')
             Assert(application.isPending, '备用金申请不在待审批状态')
@@ -97,7 +97,7 @@ package rmb.domain.authorder {
     service ExpenseApplicationApprovalService {
 
         op startApproval(proposal : ApplicationProposal, applicant : Employee) : ExpenseApplicationApproval {
-            Assert(proposal !== null && proposal.isFrozen, '只有已提交轮次可进入审批')
+            Assert(proposal !== null && proposal.isSubmitted, '只有已提交轮次可进入审批')
             val application := proposal.application as AdvanceApplication
             Assert(application !== null, '审批轮次必须属于备用金申请')
             Assert(application.isPending, '备用金申请不在待审批状态')

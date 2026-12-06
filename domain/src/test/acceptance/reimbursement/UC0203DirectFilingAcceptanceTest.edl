@@ -115,7 +115,7 @@ package rmb.domain.reimbursement {
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice), money(new BigDecimal('200')))
 
             // 2. 作废草稿 → 留痕、释放占用、不成立申请、不开户
-            rebOrder.abandonBy(employee, '不再报销')
+            rebOrder.abandon(employee.name, new Date(), '不再报销')
             assertTrue(rebOrder.isAbandoned)
             assertFalse(lineDAO.hasLine(entry.getId()))
             assertFalse(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
@@ -149,7 +149,7 @@ package rmb.domain.reimbursement {
             assertTrue(rebOrder.isDraft)
 
             // 2. 作废驳回后的草稿 → 终态并释放占用；原申请与账户保留，报销单不可再提交
-            rebOrder.abandonBy(employee, '不再报销')
+            rebOrder.abandon(employee.name, new Date(), '不再报销')
             assertTrue(rebOrder.isAbandoned)
             assertFalse(lineDAO.hasLine(entry.getId()))
             assertEquals(firstApplicationId, rebOrder.sourceApplication.getId())
@@ -350,7 +350,7 @@ package rmb.domain.reimbursement {
             for (invoice : invoices) {
                 evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(entry)
+            val line := rebOrder.addLine(entry, entry.amount)
             for (invoice : invoices) {
                 evidenceService.pairEvidence(rebOrder, line, invoice)
             }

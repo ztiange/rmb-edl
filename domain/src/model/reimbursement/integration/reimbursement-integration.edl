@@ -58,7 +58,7 @@ package rmb.domain.reimbursement.integration {
     }
 
     // UC-02-01 登记入口：消费在报销单草稿内登记，归属由 belongs to 固定（REV-EXP-51）。
-    // 修改与作废归消费明细自身（revise / voidBy），本人身份由应用入口校验；单内查询归 entity-dao。
+    // 修改与作废归消费明细自身（replaceDetail / invalidate），本人身份由应用入口校验；单内查询归 entity-dao。
     service ExpenseEntryService {
         inject entryDAO : ExpenseEntryDAO
         inject orderDAO : ReimbursementOrderDAO
@@ -219,7 +219,7 @@ package rmb.domain.reimbursement.integration {
             if (active !== null && active.isDraft && active.submittedAt === null
                     && active.lines.isEmpty && active.selectedEvidences.isEmpty
                     && !orderDAO.hasEntries(active.getId())) {
-                active.voidEmptyDraftBySystem()
+                active.abandon('系统', new Date(), '结清发起时自动作废空白草稿')
             }
         }
 

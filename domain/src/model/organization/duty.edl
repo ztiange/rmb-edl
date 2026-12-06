@@ -19,12 +19,43 @@ package rmb.domain.organization {
         required assignee : Employee
         assignedAt : Date
 
-        // 替换指定员工；只影响之后的解析，不改派已在办任务（UC-11-05 V1）。
-        op reassign(newAssignee : Employee, assignedAtValue : Date) : void {
-            Assert(newAssignee !== null, '员工档案不能为空')
-            Assert(assignedAtValue !== null, '指定时间不能为空')
-            this.assignee := newAssignee
-            this.assignedAt := assignedAtValue
+        domain-behavior Assignment {
+            state assigned "已指定"
+
+            // 替换指定员工
+            command reassign
+
+            start() {
+                requires {
+                    codeSet on code
+                        condition code !== null
+                        '职责码不能为空'
+                    assigneeSet on assignee
+                        condition assignee !== null
+                        '员工档案不能为空'
+                    assignedAtSet on assignedAt
+                        condition assignedAt !== null
+                        '指定时间不能为空'
+                }
+                next state assigned
+            }
+
+            on assigned {
+                // 替换指定员工；只影响之后的解析，不改派已在办任务（UC-11-05 V1）。
+                input reassign(newAssignee : Employee, assignedAtValue : Date) {
+                    requires {
+                        assigneeSet on newAssignee
+                            condition newAssignee !== null
+                            '员工档案不能为空'
+                        assignedAtSet on assignedAtValue
+                            condition assignedAtValue !== null
+                            '指定时间不能为空'
+                    }
+                    this.assignee := newAssignee
+                    this.assignedAt := assignedAtValue
+                    next state -
+                }
+            }
         }
     }
 
@@ -33,11 +64,8 @@ package rmb.domain.organization {
         inject employeeDAO : EmployeeDAO
 
         op ^create(code : DutyCode, assignee : Employee, assignedAt : Date) : DutyAssignment {
-            Assert(code !== null, '职责码不能为空')
-            Assert(assignee !== null, '员工档案不能为空')
-            Assert(assignedAt !== null, '指定时间不能为空')
             Assert(findByCode(code) === null, '该职责已有指定员工')
-            create DutyAssignment(code, assignee)=>[
+            create DutyAssignment(code, assignee)[
                 it.assignedAt := assignedAt
             ]
         }

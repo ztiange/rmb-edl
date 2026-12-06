@@ -61,7 +61,7 @@ public class ExpenseEntryCommands {
         locks.lock(entry.getReimbursementOrder());
         locks.refresh(entry);
         requireMaterial(input);
-        entry.revise(input.occurredAt(), money(input.amount()),
+        entry.replaceDetail(input.occurredAt(), money(input.amount()),
                 trim(input.scene()), trim(input.expenseType()), trim(input.paymentMethod()));
         return entry;
     }

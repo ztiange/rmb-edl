@@ -71,7 +71,7 @@ public class AdvanceFilingCommands {
         ReimbursementOrder order = access.requireOwnAdvance(id, employee);
         locks.lock(order);
         access.requireDraft(order);
-        order.abandonBy(employee, reason == null ? "" : reason.trim());
+        order.abandon(employee.getName(), new Date(), reason == null ? "" : reason.trim());
         return order;
     }
 

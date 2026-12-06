@@ -80,6 +80,23 @@ package rmb.domain.expenseaccount {
             command close
 
             start() {
+                requires {
+                    applicationSet on application
+                        condition application !== null
+                        '费用申请标识不能为空'
+                    employeeSet on employee
+                        condition employee !== null
+                        '员工身份不能为空'
+                    sourceTypeSet on sourceType
+                        condition sourceType !== null
+                        '来源类型不能为空'
+                    openedAtSet on openedAt
+                        condition openedAt !== null
+                        '开立时间不能为空'
+                    balanceCurrencyCny on balance
+                        condition balance !== null && balance.currency == 'CNY'
+                        '本期往来账户仅支持 CNY'
+                }
                 next state open
             }
 
@@ -126,13 +143,9 @@ package rmb.domain.expenseaccount {
         // 账户由费用申请开立：同一费用申请至多一个账户；开立余额为零，币种由申请定格。
         op ^create(application : ExpenseApplicationRef, employee : ApplicantRef,
                 sourceType : ExpenseAccountSourceType, openedAt : Date, currency : String) : ExpenseCurrentAccount {
-            Assert(application !== null, '费用申请标识不能为空')
-            Assert(employee !== null, '员工身份不能为空')
-            Assert(sourceType !== null, '来源类型不能为空')
-            Assert(openedAt !== null, '开立时间不能为空')
-            Assert(currency !== null && currency.trim.length > 0, '币种不能为空')
-            Assert(currency == 'CNY', '本期往来账户仅支持 CNY')
-            Assert(findByApplication(application.getId(), application.getSource()) === null, '同一费用申请至多一个往来账户')
+            if (application !== null) {
+                Assert(findByApplication(application.getId(), application.getSource()) === null, '同一费用申请至多一个往来账户')
+            }
             create ExpenseCurrentAccount(application, employee, sourceType, openedAt)[
                 it.balance.amount := 0bd
                 it.balance.currency := currency

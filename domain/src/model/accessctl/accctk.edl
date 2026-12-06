@@ -123,21 +123,36 @@ package rmb.domain.accessctl {
             command revokeRole
 
             start() {
+                requires {
+                    accountIdFilled on accountId
+                        condition accountId !== null && accountId.trim.length > 0
+                        'Account ID must not be blank'
+                }
                 next state passwordChangeRequired
             }
 
             on passwordChangeRequired, active {
                 // 自助改密须验旧；新密码通过强度校验后只保存哈希（UC-12-02 流程 A）
                 input changeOwnPassword(oldPassword : String, newPassword : String) {
-                    Assert(PasswordPolicy.matches(oldPassword, passwordHash), 'Old password does not match')
-                    Assert(PasswordPolicy.isStrong(newPassword), 'Password must be 8-64 chars with letters and digits')
+                    requires {
+                        oldPasswordMatches on passwordHash
+                            condition PasswordPolicy.matches(oldPassword, passwordHash)
+                            'Old password does not match'
+                        newPasswordStrong on newPassword
+                            condition PasswordPolicy.isStrong(newPassword)
+                            'Password must be 8-64 chars with letters and digits'
+                    }
                     passwordHash := PasswordPolicy.hash(newPassword)
                     next state active
                 }
 
                 // 管理员重置临时密码；停用账号须先启用（UC-12-02 流程 B）
                 input resetToTemporaryPassword(temporaryPassword : String) {
-                    Assert(PasswordPolicy.isStrong(temporaryPassword), 'Password must be 8-64 chars with letters and digits')
+                    requires {
+                        temporaryPasswordStrong on temporaryPassword
+                            condition PasswordPolicy.isStrong(temporaryPassword)
+                            'Password must be 8-64 chars with letters and digits'
+                    }
                     passwordHash := PasswordPolicy.hash(temporaryPassword)
                     next state passwordChangeRequired
                 }
@@ -159,7 +174,11 @@ package rmb.domain.accessctl {
 
             on inactive {
                 input enableAccount() {
-                    Assert(resumeState !== null, 'Account resume state is missing')
+                    requires {
+                        resumePointRecorded on resumeState
+                            condition resumeState !== null
+                            'Account resume state is missing'
+                    }
                     if (resumeState == AccountResumeState.passwordChangeRequired) {
                         next state passwordChangeRequired
                     } else {
@@ -178,8 +197,12 @@ package rmb.domain.accessctl {
 
                 // 手工绑定遇到任一侧已有绑定时拒绝（UC-12-02 流程 E、V8/V9）
                 input bindAccountability(candidate : AccountabilityRef) {
+                    requires {
+                        accountabilityFree on accountability
+                            condition accountability === null
+                            '账号已绑定主体'
+                    }
                     checkAccountability(candidate)
-                    Assert(accountability === null, '账号已绑定主体')
                     Assert(accountDAO.findByAccountability(candidate) === null, '该主体已绑定其他账号')
                     accountability := candidate
                     next state -
@@ -256,6 +279,11 @@ package rmb.domain.accessctl {
             command revokeGrant
 
             start() {
+                requires {
+                    codeFilled on code
+                        condition code !== null && code.trim.length > 0
+                        'Role code must not be blank'
+                }
                 next state active
             }
 
@@ -316,14 +344,25 @@ package rmb.domain.accessctl {
             command createAction
 
             start() {
+                requires {
+                    codeFilled on code
+                        condition code !== null && code.trim.length > 0
+                        'Resource code must not be blank'
+                }
                 next state registered
             }
 
             on registered {
                 // 由发布时的权限点目录登记（UC-12-01、REV-AC-08）
                 input createAction(code : String, name : String) : Action {
-                    Assert(code !== null && code.trim.length > 0, 'Action code must not be blank')
-                    Assert(!actions.exists[it.code == code], 'Action code already exists in this resource')
+                    requires {
+                        codeFilled on code
+                            condition code !== null && code.trim.length > 0
+                            'Action code must not be blank'
+                        codeUnique on actions
+                            condition !actions.exists[it.code == code]
+                            'Action code already exists in this resource'
+                    }
                     next state -
                     createAndAddtoActions(code, name)
                 }
@@ -401,7 +440,6 @@ package rmb.domain.accessctl {
         }
 
         op ^create(accountId : String) : Account {
-            Assert(accountId !== null && accountId.trim.length > 0, 'Account ID must not be blank')
             Assert(findByAccountId(accountId) === null, 'Account ID already exists')
             create Account(accountId, PasswordPolicy.hash(PasswordPolicy.randomInitialPassword()))
         }
@@ -432,7 +470,6 @@ package rmb.domain.accessctl {
         }
 
         op ^create(code : String, name : String) : Role {
-            Assert(code !== null && code.trim.length > 0, 'Role code must not be blank')
             Assert(findByCode(code) === null, 'Role code already exists')
             create Role(code, name)
         }
@@ -445,7 +482,6 @@ package rmb.domain.accessctl {
         }
 
         op ^create(code : String, name : String) : Resource {
-            Assert(code !== null && code.trim.length > 0, 'Resource code must not be blank')
             Assert(findByCode(code) === null, 'Resource code already exists')
             create Resource(code, name)
         }

@@ -96,7 +96,7 @@ package rmb.domain.authorder.integration {
             Assert(application !== null, '费用申请不能为空')
             Assert(disbursedAt !== null, '放款时间不能为空')
             val proposal := application.effectiveProposal
-            Assert(proposal !== null && proposal.isFrozen, '生效方案不存在')
+            Assert(proposal !== null && proposal.isSubmitted, '生效方案不存在')
             Assert(application.isAwaitingFund, '备用金申请不在待放款状态')
 
             val sourceName := typeof(AdvanceApplication).getName()
@@ -247,7 +247,7 @@ package rmb.domain.authorder.integration {
             val application := ^entity
             if (application !== null && ^entity.isPending) {
                 val proposal := application.currentProposal
-                Assert(proposal !== null && proposal.isFrozen, '当前提交轮次不存在')
+                Assert(proposal !== null && proposal.isSubmitted, '当前提交轮次不存在')
                 val applicant := ref-resolve application.applicant
                 Assert(applicant !== null, '申请人员工档案不存在')
                 approvalService.startApproval(proposal, applicant)

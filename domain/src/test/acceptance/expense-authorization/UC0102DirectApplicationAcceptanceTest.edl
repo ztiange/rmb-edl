@@ -28,7 +28,7 @@ package rmb.domain.authorder {
 
             // 2. 申请人提交登记 → 当前方案冻结并成为生效方案，无审批流程
             application.submit(new Date())
-            assertTrue(application.currentProposal.isFrozen)
+            assertTrue(application.currentProposal.isSubmitted)
             assertTrue(application.isEffective)
             assertEquals(application.currentProposal.getId(), application.effectiveProposal.getId())
             assertNotNull(application.effectiveAt)

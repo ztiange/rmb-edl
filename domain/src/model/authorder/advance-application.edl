@@ -75,6 +75,11 @@ package rmb.domain.authorder {
             command markEconomicallySettled
 
             start() {
+                requires {
+                    applicantSet on applicant
+                        condition applicant !== null
+                        '申请人身份不能为空'
+                }
                 next state draft
             }
 
@@ -85,9 +90,11 @@ package rmb.domain.authorder {
                         amountPositive on amount
                             condition amount !== null && amount.amount.signum() > 0
                             '申请金额必须为正'
+                        draftRound on currentProposal
+                            condition currentProposal !== null && currentProposal.submittedAt === null
+                            '当前轮次不存在或已提交'
                     }
                     val proposal := this.currentProposal
-                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
                     proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
                         copyMoney(amount), this.receivingAccountSnapshot(), new Date())
                     next state -
@@ -99,15 +106,28 @@ package rmb.domain.authorder {
                         submittedAtSet on submittedAt
                             condition submittedAt !== null
                             '提交时间不能为空'
+                        draftRound on currentProposal
+                            condition currentProposal !== null && currentProposal.submittedAt === null
+                            '当前轮次不存在或已提交'
+                        amountPositive on currentProposal
+                            condition currentProposal !== null && currentProposal.amount !== null
+                                && currentProposal.amount.amount.signum() > 0
+                            '申请金额必须为正'
+                        receivingAccountSet on currentProposal
+                            condition currentProposal !== null && currentProposal.receivingAccount !== null
+                            '收款账户不能为空'
+                        accountNoFilled on currentProposal
+                            condition currentProposal !== null && currentProposal.receivingAccount !== null
+                                && currentProposal.receivingAccount.accountNo !== null
+                                && currentProposal.receivingAccount.accountNo.trim.length > 0
+                            '收款账号不能为空'
+                        accountNameFilled on currentProposal
+                            condition currentProposal !== null && currentProposal.receivingAccount !== null
+                                && currentProposal.receivingAccount.accountName !== null
+                                && currentProposal.receivingAccount.accountName.trim.length > 0
+                            '收款户名不能为空'
                     }
                     val proposal := this.currentProposal
-                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
-                    Assert(proposal.amount !== null && proposal.amount.amount.signum() > 0, '申请金额必须为正')
-                    Assert(proposal.receivingAccount !== null, '收款账户不能为空')
-                    Assert(proposal.receivingAccount.accountNo !== null
-                        && proposal.receivingAccount.accountNo.trim.length > 0, '收款账号不能为空')
-                    Assert(proposal.receivingAccount.accountName !== null
-                        && proposal.receivingAccount.accountName.trim.length > 0, '收款户名不能为空')
 
                     val employee := ref-resolve this.applicant
                     Assert(employee !== null, '申请人员工档案不存在')
@@ -148,10 +168,14 @@ package rmb.domain.authorder {
                         approvedAtSet on approvedAt
                             condition approvedAt !== null
                             '批准时间不能为空'
+                        submittedRound on proposal
+                            condition proposal !== null && proposal.submittedAt !== null
+                            '审批轮次尚未提交'
+                        currentRound on proposal
+                            condition this.currentProposal !== null && proposal !== null
+                                && this.currentProposal.getId() == proposal.getId()
+                            '只能批准当前提交轮次'
                     }
-                    Assert(proposal !== null && proposal.isFrozen, '审批轮次尚未提交')
-                    Assert(this.currentProposal !== null
-                        && this.currentProposal.getId() == proposal.getId(), '只能批准当前提交轮次')
                     this.markEffective(proposal, approvedAt)
                     next state awaitingFund
                     emit approved(approvedAt)
@@ -162,11 +186,17 @@ package rmb.domain.authorder {
                         rejectedAtSet on rejectedAt
                             condition rejectedAt !== null
                             '驳回时间不能为空'
+                        submittedRound on proposal
+                            condition proposal !== null && proposal.submittedAt !== null
+                            '审批轮次尚未提交'
+                        currentRound on proposal
+                            condition this.currentProposal !== null && proposal !== null
+                                && this.currentProposal.getId() == proposal.getId()
+                            '只能驳回当前提交轮次'
+                        budgetOccupied on proposal
+                            condition proposal !== null && proposal.budgetOccupancyRef !== null
+                            '本轮预算占用不存在'
                     }
-                    Assert(proposal !== null && proposal.isFrozen, '审批轮次尚未提交')
-                    Assert(this.currentProposal !== null
-                        && this.currentProposal.getId() == proposal.getId(), '只能驳回当前提交轮次')
-                    Assert(proposal.budgetOccupancyRef !== null, '本轮预算占用不存在')
                     budgetPort.release(proposal.budgetOccupancyRef)
                     next state rejected
                 }
@@ -245,7 +275,6 @@ package rmb.domain.authorder {
 
     entity-dao AdvanceApplicationDAO for AdvanceApplication {
         op ^create(applicant : ApplicantRef) : AdvanceApplication {
-            Assert(applicant !== null, '申请人身份不能为空')
             create AdvanceApplication(applicant)
         }
 

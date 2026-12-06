@@ -28,13 +28,22 @@ package rmb.domain.authorder {
             command abandon
 
             start() {
+                requires {
+                    applicantSet on applicant
+                        condition applicant !== null
+                        '申请人身份不能为空'
+                }
                 next state draft
             }
 
             on draft {
                 input editDraft(purpose : String, costCenter : String) {
+                    requires {
+                        draftRound on currentProposal
+                            condition currentProposal !== null && currentProposal.submittedAt === null
+                            '当前轮次不存在或已提交'
+                    }
                     val proposal := this.currentProposal
-                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
                     proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
                         null, this.receivingAccountSnapshot(), new Date())
                     next state -
@@ -45,12 +54,16 @@ package rmb.domain.authorder {
                         submittedAtSet on submittedAt
                             condition submittedAt !== null
                             '提交时间不能为空'
+                        draftRound on currentProposal
+                            condition currentProposal !== null && currentProposal.submittedAt === null
+                            '当前轮次不存在或已提交'
+                        accountNoFilled on currentProposal
+                            condition currentProposal !== null && currentProposal.receivingAccount !== null
+                                && currentProposal.receivingAccount.accountNo !== null
+                                && currentProposal.receivingAccount.accountNo.trim.length > 0
+                            '收款账号不能为空'
                     }
                     val proposal := this.currentProposal
-                    Assert(proposal !== null && proposal.isDraft, '当前轮次不存在或已提交')
-                    Assert(proposal.receivingAccount !== null
-                        && proposal.receivingAccount.accountNo !== null
-                        && proposal.receivingAccount.accountNo.trim.length > 0, '收款账号不能为空')
                     proposal.markSubmitted(submittedAt)
                     this.markEffective(proposal, submittedAt)
                     next state effective
@@ -85,7 +98,6 @@ package rmb.domain.authorder {
 
     entity-dao DirectApplicationDAO for DirectApplication {
         op ^create(applicant : ApplicantRef) : DirectApplication {
-            Assert(applicant !== null, '申请人身份不能为空')
             create DirectApplication(applicant)
         }
 

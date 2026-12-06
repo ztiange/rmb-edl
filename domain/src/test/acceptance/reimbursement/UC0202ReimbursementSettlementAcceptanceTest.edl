@@ -453,7 +453,7 @@ package rmb.domain.authorder {
             assertTrue(secondOrder.lines.isEmpty)
 
             // 4. 作废第一份草稿 → 释放消费及票据；作废为终态，不能在原草稿上重提
-            firstOrder.abandonBy(employee, '不再填报')
+            firstOrder.abandon(employee.name, new Date(), '不再填报')
             assertFalse(lineDAO.hasLine(entry.getId()))
             assertFalse(orderDAO.isEvidenceOccupied(invoice.getId(), 'rmb.domain.evidence.Invoice'))
             assertTrue(firstOrder.isAbandoned)
@@ -653,7 +653,7 @@ package rmb.domain.authorder {
             for (invoice : invoices) {
                 evidenceService.selectEvidence(rebOrder, invoice)
             }
-            val line := rebOrder.addLine(entry)
+            val line := rebOrder.addLine(entry, entry.amount)
             for (invoice : invoices) {
                 evidenceService.pairEvidence(rebOrder, line, invoice)
             }

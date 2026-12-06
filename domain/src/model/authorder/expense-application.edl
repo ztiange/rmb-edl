@@ -30,32 +30,66 @@ package rmb.domain.authorder {
         submittedAt : Date
         budgetOccupancyRef : String
 
-        op replaceDraftContent(newPurpose : String, newCostCenter : String, newCostCenterName : String,
-                newAmount : Money, newReceivingAccount : ReceivingAccount, draftedAt : Date) : void {
-            Assert(this.isDraft, '只有草稿轮次可以替换内容')
-            Assert(newPurpose !== null && newPurpose.trim.length > 0, '公务事由不能为空')
-            Assert(newCostCenter !== null && newCostCenter.trim.length > 0, '费用归属不能为空')
-            Assert(draftedAt !== null, '起草时间不能为空')
-            this.purpose := newPurpose
-            this.costCenter := newCostCenter
-            this.costCenterName := newCostCenterName
-            this.amount := newAmount
-            this.receivingAccount := newReceivingAccount
-            this.draftedAt := draftedAt
-        }
+        domain-behavior Round {
+            state draft "草稿"
+            // 提交后轮次冻结：提交时间是冻结的唯一事实。
+            state submitted "已提交" {
+                invariant submittedAtRecorded {
+                    submittedAtSet on submittedAt
+                        condition submittedAt !== null
+                        '已提交轮次必须有提交时间'
+                }
+            }
 
-        op markSubmitted(submittedAt : Date) : void {
-            Assert(this.isDraft, '只有草稿轮次可以提交')
-            Assert(submittedAt !== null, '提交时间不能为空')
-            this.submittedAt := submittedAt
-        }
+            // 替换草稿内容：草稿轮次整体替换材料
+            command replaceDraftContent
+            // 提交轮次：提交后冻结
+            command markSubmitted
 
-        op isDraft() : Boolean {
-            this.submittedAt === null
-        }
+            start() {
+                requires {
+                    sequencePositive on sequenceNo
+                        condition sequenceNo !== null && sequenceNo > 0
+                        '提交轮次必须为正'
+                }
+                next state draft
+            }
 
-        op isFrozen() : Boolean {
-            this.submittedAt !== null
+            on draft {
+                // 草稿轮次整体替换材料；必填事由、归属与起草时间在此把关。
+                input replaceDraftContent(newPurpose : String, newCostCenter : String, newCostCenterName : String,
+                        newAmount : Money, newReceivingAccount : ReceivingAccount, draftedAt : Date) {
+                    requires {
+                        purposeFilled on newPurpose
+                            condition newPurpose !== null && newPurpose.trim.length > 0
+                            '公务事由不能为空'
+                        costCenterFilled on newCostCenter
+                            condition newCostCenter !== null && newCostCenter.trim.length > 0
+                            '费用归属不能为空'
+                        draftedAtSet on draftedAt
+                            condition draftedAt !== null
+                            '起草时间不能为空'
+                    }
+                    this.purpose := newPurpose
+                    this.costCenter := newCostCenter
+                    this.costCenterName := newCostCenterName
+                    this.amount := newAmount
+                    this.receivingAccount := newReceivingAccount
+                    this.draftedAt := draftedAt
+                    next state -
+                }
+
+                // 提交后轮次冻结，旧轮及其审批不再改写。
+                input markSubmitted(submittedAt : Date) {
+                    requires {
+                        submittedAtSet on submittedAt
+                            condition submittedAt !== null
+                            '提交时间不能为空'
+                    }
+                    this.submittedAt := submittedAt
+                    next state submitted
+                }
+            }
         }
     }
 
@@ -80,7 +114,6 @@ package rmb.domain.authorder {
         op initializeProposal(sequenceNo : Integer, purpose : String, costCenter : String,
                 amount : Money, receivingAccount : ReceivingAccount, draftedAt : Date) : ApplicationProposal {
             Assert(this.currentProposal === null, '首轮材料只能初始化一次')
-            Assert(sequenceNo !== null && sequenceNo > 0, '提交轮次必须为正')
             val proposal := createAndAddtoProposals(sequenceNo, purpose, costCenter)
             proposal.replaceDraftContent(purpose, costCenter, this.costCenterNameOf(costCenter),
                 amount, receivingAccount, draftedAt)
@@ -102,7 +135,7 @@ package rmb.domain.authorder {
 
         // 方案生效只记录申请单级事实；进入生效前的状态迁移由具体模式完成。
         op markEffective(proposal : ApplicationProposal, effectiveAt : Date) : void {
-            Assert(proposal !== null && proposal.isFrozen, '只有已提交轮次可以生效')
+            Assert(proposal !== null && proposal.isSubmitted, '只有已提交轮次可以生效')
             Assert(proposal.application !== null && proposal.application.getId() == this.getId(),
                 '生效轮次必须属于本申请')
             Assert(this.currentProposal !== null && this.currentProposal.getId() == proposal.getId(),

@@ -63,6 +63,14 @@ package  rmb.domain.organization{
             command changeProfile
 
             start() {
+                requires {
+                    employeeIdFilled on employeeId
+                        condition employeeId !== null && employeeId.trim.length > 0
+                        'Employee ID must not be blank'
+                    nameFilled on name
+                        condition name !== null && name.trim.length > 0
+                        'Employee name must not be blank'
+                }
                 next state onjob
             }
 
@@ -119,8 +127,6 @@ package  rmb.domain.organization{
     entity-dao EmployeeDAO for Employee {
 
         op ^create(newEmployeeId : String, newName : String) : Employee {
-            Assert(newEmployeeId !== null && newEmployeeId.trim.length > 0, 'Employee ID must not be blank')
-            Assert(newName !== null && newName.trim.length > 0, 'Employee name must not be blank')
             Assert(findByEmployeeId(newEmployeeId) === null, 'Employee ID already exists')
             create Employee()[
                 employeeId := newEmployeeId

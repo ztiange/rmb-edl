@@ -165,7 +165,7 @@ class AdvanceApplicationControllerTest {
                 .andExpect(jsonPath("$.approvalOutcome").value("PENDING"));
         assertAmount("98800", available(costCenter));
         AdvanceApplication application = applicationDAO.findById(applicationId);
-        assertTrue(Boolean.TRUE.equals(application.getCurrentProposal().isFrozen()));
+        assertTrue(Boolean.TRUE.equals(application.getCurrentProposal().isSubmitted()));
 
         // 6. 统一任务清单只呈现财务审批人名下的审批任务；批准只接受全额，金额不可由审批人调整
         mockMvc.perform(get(TASKS).session(applicant))
