@@ -202,10 +202,12 @@ start_channel() {
   if [ -n "$driver" ] && [ -f "$driver" ]; then
     nohup java -Dhibernate.auto_quote_keyword=true -cp "$jar:$driver" \
       org.springframework.boot.loader.launch.JarLauncher \
+      --server.port="$port" \
       --db.driver="$DB_DRIVER" --db.url="$DB_URL" --db.user="$DB_USER" --db.password="$DB_PASSWORD" \
       --db.ddl=update >> "$RUN_DIR/$name.log" 2>&1 &
   else
     nohup java -Dhibernate.auto_quote_keyword=true -jar "$jar" \
+      --server.port="$port" \
       --db.driver="$DB_DRIVER" --db.url="$DB_URL" --db.user="$DB_USER" --db.password="$DB_PASSWORD" \
       --db.ddl=update >> "$RUN_DIR/$name.log" 2>&1 &
   fi
