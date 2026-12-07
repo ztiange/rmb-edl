@@ -46,35 +46,45 @@ AI 代理与开发者的工作约定见 [AGENTS.md](AGENTS.md)。
 
 ## 构建
 
-需要 JDK 21、Maven 3.9+，以及一份 EDL 编译器 jar（`edl-compiler.jar`，兼作语言服务的那个包）。
-装好 EDL VS Code 扩展即可（扩展包里自带编译器）。然后在 `domain/` 目录运行：
+需要 JDK 21、Maven 3.9+，以及 `domain/edl-compiler.version` 钉住的那份 EDL 编译器。
+然后在 `domain/` 目录运行：
 
 ```bash
 cd domain
 ./build.sh
 ```
 
-脚本按以下顺序找编译器，找第一个存在的：
+编译器只有两个来源：
 
-1. 环境变量 `COMPILER` 指定的路径；
-2. 工程内的 `tools/edl-compiler.jar`——把 jar 放进这里可以锁定版本，适合 CI 或独立分发；
-3. 上层目录的 `lang-edl/cli/target/edl-compiler.jar`（本工程还在编译器仓库里时用本地最新构建）；
-4. 与依赖运行时同源的 `~/Projects/lang-edl-v5/lang-edl/cli/target/edl-compiler.jar`；
-5. 已安装的 EDL VS Code 扩展里的 `/resources/edl-compiler.jar`（取版本号最大的扩展）。
+1. 环境变量 `COMPILER` 指定的路径（临时覆盖，不校验 sha256）；
+2. `domain/edl-compiler.version` 钉住的正式版坐标：
+   `~/.m2/repository/edu/fudan/lang/edl/edl-compiler/<version>/edl-compiler-<version>.jar`，
+   文件存在且 sha256 与锚点一致才用。
+
+钉住的版本不在本机、或内容与锚点不符时，`build.sh` 直接失败并给出安装命令。它**不再**回退到
+`domain/tools/`、上层仓库的 `target/` 或 VS Code 扩展——那些是别的 checkout 的在途产物，
+语法可能与本工程模型不匹配，会报成一堆看似模型错误的解析失败。
+
+安装或换版本：
+
+```bash
+# lang-edl-v5 侧：按该版本发布的 commit 构建并装进 ~/.m2
+./release.sh --compiler 5.0.1 --ref 49ffdaa
+# 本工程侧：改 domain/edl-compiler.version 的 version / sha256 / source
+```
+
+`source` 记录编译器来自哪个 commit，应与依赖的运行时版本（`langlabruntime-dependencies`）同源。
 
 本工程模型会引用 `WorkflowParticipantRef` 等运行时概念。这些运行时概念的**模型与实现都由 maven 依赖提供**：
 `edl.common` 与 `edldomain` 把各自的 `.edl` 打进 jar，编译器直接索引 classpath 里的模型即可解析父类型，
 本工程只生成自己的 `rmb/**`。`build.sh` 会断言生成目录与 `rmb` jar 中都不含 `edu/fudan/langlab` 类，
 避免运行时实现被重复生成、与依赖 jar 形成两份同名类。
 
-编译器必须与依赖的运行时版本同源：扩展内置编译器可能落后（如缺少 `IUpgrader.getSteps`），
-所以第 4 项优先于扩展。
+编译器必须与依赖的运行时版本同源：编译器落后于依赖 jar 里的运行时模型时（如缺少 `IUpgrader.getSteps`），
+模型里的运行时概念会解析不到。
 
 生成的 Java 源码位于 `domain/target/edl-gen/`，EDL 模型单元测试与验收测试源码位于 `domain/target/test-edl-gen/`。
 构建脚本会生成主模型和测试源码、编译并运行测试；修改模型或测试后重新运行即可。
-
-> 用扩展内置的编译器时要注意版本漂移：内置的是扩展安装那一刻的快照。工程要长期复现构建，
-> 建议把对应版本的 jar 放进 `domain/tools/`（或在 CI 里显式设置 `COMPILER`）。
 
 ## 运行应用
 
@@ -111,9 +121,8 @@ cd .. && mvn package
 `RMB_PG_CONTAINER`、`RMB_MAVEN_REPO_LOCAL` 都可显式覆盖。按端口兜底的 `adopt` / `stop` 只动本 checkout 的进程
 （命令行或工作目录命中本 checkout），不会误杀别的 worktree 的通道。链式本地仓库需要 Maven 3.9+。
 
-仍未隔离的两处：DSH profile `~/.dsh/profiles/rmb-agent-web` 是全局的（`dsh-rmb-agent` 软链指向某个 checkout）；
-`domain/tools/edl-compiler.jar` 是 gitignore 的本机工具链，新 worktree 里没有它时 `build.sh` 会回退到
-`~/Projects/lang-edl-v5` 的构建产物——那是别的 worktree 的在途产物，语法可能不匹配，报成一堆模型解析错误。
+仍未隔离的一处：DSH profile `~/.dsh/profiles/rmb-agent-web` 是全局的（`dsh-rmb-agent` 软链指向某个 checkout）。
+编译器不再算在内：它钉在 `~/.m2` 的正式版坐标上，新 worktree 不需要各自准备 jar。
 
 两个通道是两个进程，必须连同一个数据库（令牌与业务事实都要跨进程可见）。开发运行使用 Docker 里的
 PostgreSQL 16 容器 `rmb-postgres`（`127.0.0.1:5433`），数据库 `rmb_edl`；容器已存在时脚本直接复用，
