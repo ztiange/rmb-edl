@@ -1,0 +1,518 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>RMB · Agent 工作台 — 交互样稿</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../ui-redesign/assets/tokens.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 13px/1.6 var(--font-sans); color: var(--ink-1); background: var(--bg-canvas); -webkit-font-smoothing: antialiased; }
+    button, input, textarea { font: inherit; }
+    button { cursor: pointer; color: inherit; }
+    button:disabled { cursor: not-allowed; opacity: .45; }
+    button, input, textarea { -webkit-tap-highlight-color: transparent; }
+    button:focus-visible, input:focus-visible, textarea:focus-visible, [tabindex]:focus-visible { outline: 2px solid #ad7b3d; outline-offset: 3px; }
+    button { border: 0; background: none; }
+    [hidden] { display: none !important; }
+    h1, h2, h3, p { margin: 0; }
+    svg { width: 18px; height: 18px; flex: 0 0 auto; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+    .icon-library { display: none; }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .muted { color: var(--ink-2); }
+    .workspace { display: grid; grid-template-columns: 252px minmax(440px, 1fr) 358px; height: 100dvh; overflow: hidden; }
+    .workspace.chat-hidden { grid-template-columns: 252px minmax(440px, 1fr); }
+    .workspace.chat-hidden .assistant { display: none; }
+    .sidebar { background: var(--nav-bg); color: var(--nav-ink); display: flex; flex-direction: column; min-height: 0; }
+    .brand { display: flex; align-items: center; gap: 12px; height: 86px; padding: 0 23px; }
+    .brand-mark { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid #789084; color: #f4e8cf; font: 25px var(--font-serif); border-radius: 5px; }
+    .brand-name { font-size: 18px; font-weight: 600; color: #fff; letter-spacing: .5px; }
+    .brand-sub { display: block; color: #a5b9b0; font-size: 10px; letter-spacing: 2px; margin-top: 1px; }
+    .section-label { text-transform: uppercase; font-size: 10px; letter-spacing: 1.4px; color: #9db3a8; }
+    .menu-nav { padding: 12px 14px 23px; }
+    .menu-nav .section-label { padding: 0 12px 9px; }
+    .nav-link { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 10px 12px; border-radius: 4px; color: #cad8d0; margin: 2px 0; }
+    .nav-link:hover, .nav-link.selected { background: #24443a; color: #fff; }
+    .nav-link .trailing { margin-left: auto; width: 14px; opacity: .5; }
+    .tasks-section { border-top: 1px solid var(--nav-line); display: flex; flex-direction: column; min-height: 0; flex: 1; padding-top: 20px; }
+    .tasks-heading { display: flex; align-items: center; padding: 0 23px; gap: 9px; color: #edf1ed; }
+    .tasks-heading strong { font-size: 13px; font-weight: 500; }
+    .task-count { font: 11px var(--font-mono); background: #355348; color: #e9e9d9; min-width: 20px; height: 20px; display: grid; place-items: center; border-radius: 3px; }
+    .collapse-tasks { margin-left: auto; color: #bdcdc4; padding: 3px; display: grid; place-items: center; }
+    .collapse-tasks svg { width: 14px; }
+    .task-controls { padding: 14px 22px 6px; }
+    .task-tabs { display: flex; gap: 16px; margin-bottom: 13px; }
+    .task-tabs button { padding: 0 0 5px; color: #9db3a8; font-size: 11px; border-bottom: 1px solid transparent; }
+    .task-tabs button.active { color: #ead5ac; border-color: #d2b078; }
+    .search { display: flex; align-items: center; gap: 7px; border: 1px solid #476056; border-radius: 4px; padding: 5px 8px; }
+    .search svg { width: 14px; height: 14px; color: #a9bbb2; }
+    .search input { min-width: 0; width: 100%; background: none; border: 0; color: #f3f6f2; font-size: 11px; outline-offset: 6px; }
+    .search input::placeholder { color: #9db3a8; }
+    .task-list { overflow-y: auto; padding: 7px 12px 20px; flex: 1; scrollbar-width: thin; scrollbar-color: #4b675a transparent; }
+    .task-item { display: block; width: 100%; text-align: left; color: #dce5df; padding: 13px 12px 13px 14px; border: 1px solid transparent; border-left: 2px solid transparent; border-radius: 3px; margin-bottom: 5px; }
+    .task-item:hover { background: #1e4034; }
+    .task-item.active { background: #2c493d; border-color: #415b4d; border-left-color: #dfbd83; }
+    .task-kicker { display: flex; align-items: center; gap: 6px; font-size: 10px; color: #b6c9bd; }
+    .task-dot { width: 5px; height: 5px; background: #d8b077; border-radius: 50%; }
+    .task-kicker time { margin-left: auto; color: #b6c9bd; font-size: 10px; }
+    .task-name { display: block; font-size: 12px; color: #f4f5ee; margin: 6px 0; line-height: 1.6; }
+    .task-meta { display: flex; justify-content: space-between; font-size: 10px; color: #b1c2b8; }
+    .task-empty { color: #c2d0c9; font-size: 12px; padding: 20px 12px; text-align: center; }
+    .profile-label { display: flex; align-items: center; gap: 7px; margin: 12px 23px; color: #a5bbb0; font-size: 10px; }
+    .profile-label svg { width: 13px; height: 13px; }
+    .user-bar { padding: 17px 22px; border-top: 1px solid var(--nav-line); display: flex; align-items: center; gap: 10px; }
+    .avatar { width: 32px; height: 32px; display: grid; place-items: center; background: #e9ede5; color: #446052; border-radius: 50%; font-size: 12px; flex: 0 0 auto; }
+    .user-bar .avatar { background: #3e574b; color: #efead9; }
+    .user-name { color: #f2f3ec; font-size: 12px; }
+    .user-role { color: #adc0b5; font-size: 10px; }
+    .user-bar .mono { margin-left: auto; font-size: 10px; color: #acbcb2; }
+    .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+    .topbar { flex: 0 0 59px; display: flex; align-items: center; justify-content: space-between; padding: 0 30px; border-bottom: 1px solid var(--line); background: var(--bg-inset); gap: 12px; }
+    .breadcrumb { display: flex; align-items: center; gap: 10px; font-size: 11px; white-space: nowrap; }
+    .breadcrumb svg { width: 14px; height: 14px; color: #7b857c; }
+    .breadcrumb .divider { color: #b3b8ae; }
+    .topbar-tools { display: flex; align-items: center; gap: 13px; }
+    .demo-label { color: #85714e; font-size: 10px; letter-spacing: .3px; white-space: nowrap; }
+    .icon-button { display: inline-grid; place-items: center; width: 29px; height: 29px; border-radius: 4px; color: #626e65; }
+    .icon-button:hover { background: var(--bg-selected); color: var(--brand); }
+    .mobile-nav { display: none; }
+    .main-scroll { flex: 1; overflow-y: auto; padding: 29px 30px 28px; scrollbar-width: thin; }
+    .eyebrow { font-size: 10px; text-transform: uppercase; letter-spacing: 1.3px; color: #707b71; display: flex; align-items: center; gap: 8px; }
+    .eyebrow .mono { letter-spacing: .2px; }
+    .page-title-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin-top: 10px; }
+    h1 { font-family: var(--font-serif); font-size: 25px; font-weight: 600; line-height: 1.5; letter-spacing: .3px; }
+    .page-subtitle { font-size: 11px; color: #687267; margin-top: 7px; }
+    .status { font-size: 10px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; white-space: nowrap; border: 1px solid var(--warn-line); color: #8d5b24; background: #faf0dc; border-radius: 3px; margin-top: 6px; }
+    .status::before { content: ''; background: currentColor; width: 4px; height: 4px; border-radius: 50%; }
+    .status.done { background: var(--ok-soft); color: var(--ok); border-color: var(--ok-line); }
+    .content-tabs { display: flex; gap: 26px; border-bottom: 1px solid var(--line-strong); margin: 23px 0 21px; }
+    .content-tabs button { font-size: 12px; color: #697467; padding: 0 1px 11px; border-bottom: 2px solid transparent; }
+    .content-tabs button.active { color: var(--brand); font-weight: 600; border-bottom-color: var(--brand); }
+    .sheet { background: var(--bg-surface); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+    .amount-strip { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 23px 24px; border-bottom: 1px solid var(--line); }
+    .field-label { font-size: 10px; color: #727d72; margin-bottom: 7px; }
+    .amount { font: 32px/1.2 var(--font-mono); font-weight: 500; letter-spacing: -1.6px; color: #284b3b; }
+    .amount .currency { font: 19px var(--font-sans); margin-right: 7px; color: #6e7e70; }
+    .applicant { display: flex; align-items: center; gap: 10px; }
+    .applicant-name { font-weight: 500; font-size: 12px; }
+    .applicant-info { font-size: 10px; color: #768074; }
+    .facts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; padding: 20px 24px; }
+    .fact { font-size: 12px; }
+    .fact .field-label { margin-bottom: 4px; }
+    .fact.wide { grid-column: 1 / -1; }
+    .section-header { display: flex; align-items: center; gap: 8px; margin: 22px 0 11px; }
+    .section-header h2 { font-size: 13px; font-weight: 600; }
+    .section-header .small { font-size: 10px; color: #778174; }
+    .section-header .section-action { margin-left: auto; display: flex; align-items: center; gap: 5px; font-size: 10px; color: var(--brand); padding: 3px; }
+    .section-action svg { width: 13px; height: 13px; }
+    .table-scroll { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 11px; text-align: left; white-space: nowrap; }
+    th { background: #f9f8f3; color: #6d756b; font-size: 10px; font-weight: 400; padding: 10px 15px; border-bottom: 1px solid var(--line); }
+    td { padding: 12px 15px; border-bottom: 1px solid #edeae1; }
+    tr:last-child td { border-bottom: 0; }
+    th:last-child, td:last-child { text-align: right; }
+    .expense-title { font-size: 11px; }
+    .expense-sub { font-size: 10px; color: #7e867c; margin-top: 2px; }
+    .type-mark { display: inline-flex; align-items: center; gap: 7px; }
+    .type-mark svg { width: 14px; height: 14px; color: #7b8779; }
+    .table-total { display: flex; justify-content: space-between; background: #fafaf6; padding: 11px 16px; font-size: 11px; border-top: 1px solid var(--line); }
+    .table-total strong { font-weight: 500; }
+    .evidence-row { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+    .evidence { display: flex; align-items: center; gap: 9px; border: 1px solid var(--line); background: #fcfbf7; text-align: left; padding: 10px 12px; border-radius: 4px; }
+    .evidence:hover { border-color: #9aaea0; background: var(--bg-surface); }
+    .file-icon { width: 29px; height: 34px; display: grid; place-items: center; color: #8c6d43; background: #f1ecdf; border-radius: 3px; }
+    .evidence-name { font-size: 10px; }
+    .evidence-type { color: #7a8176; font-size: 9px; }
+    .evidence > svg { width: 13px; height: 13px; margin-left: auto; color: #8b9588; }
+    .opinion { margin-top: 23px; }
+    .opinion-label { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .opinion-label label { font-size: 12px; font-weight: 500; }
+    .opinion-label span { font-size: 10px; color: #778172; }
+    textarea.opinion-input { width: 100%; resize: vertical; min-height: 71px; border: 1px solid var(--line-strong); background: #fefefb; border-radius: 4px; padding: 11px 12px; font-size: 12px; line-height: 1.7; display: block; }
+    textarea::placeholder { color: #899082; }
+    .assistant-fill { color: var(--brand); font-size: 10px; margin-top: 7px; }
+    .highlight { outline: 2px solid #9fae85; outline-offset: 4px; }
+    .actionbar { display: flex; align-items: center; justify-content: space-between; gap: 15px; padding: 16px 30px; border-top: 1px solid var(--line); background: #fcfbf7; }
+    .action-note { display: flex; align-items: center; gap: 7px; font-size: 10px; color: #71806f; }
+    .action-note svg { width: 14px; height: 14px; }
+    .actions { display: flex; gap: 9px; flex-shrink: 0; }
+    .btn { padding: 8px 15px; border-radius: 4px; border: 1px solid var(--line-strong); background: #fff; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+    .btn:hover { border-color: #718b78; background: #f5f8f2; }
+    .btn.primary { background: var(--brand); color: #fff; border-color: var(--brand); }
+    .btn.primary:hover { background: var(--brand-strong); }
+    .btn svg { width: 14px; height: 14px; }
+    .btn.danger { color: var(--danger); }
+    .assistant { min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--line); background: #fdfdfa; min-height: 0; }
+    .assistant-header { height: 59px; display: flex; align-items: center; padding: 0 20px; gap: 9px; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+    .agent-symbol { display: grid; place-items: center; width: 24px; height: 24px; color: var(--brand); background: #e8eee2; border-radius: 5px; }
+    .agent-symbol svg { width: 16px; height: 16px; }
+    .assistant-header h2 { font-size: 13px; font-weight: 500; }
+    .agent-mode { color: #808775; font-size: 9px; margin-left: 3px; }
+    .assistant-header .header-actions { display: flex; margin-left: auto; gap: 2px; }
+    .context-wrap { padding: 16px 18px 13px; border-bottom: 1px solid #eeece4; }
+    .context-label { font-size: 9px; letter-spacing: .8px; color: #7b8474; display: flex; align-items: center; gap: 5px; margin-bottom: 8px; }
+    .context-label svg { width: 11px; height: 11px; }
+    .context-card { background: #eff2e9; border: 1px solid #dce3d5; border-radius: 5px; padding: 10px 11px; display: flex; gap: 9px; align-items: center; }
+    .context-card > svg { color: #697e60; width: 16px; }
+    .context-title { font-size: 11px; font-weight: 500; line-height: 1.7; }
+    .context-id { font-size: 9px; color: #748169; margin-top: 2px; }
+    .context-card .context-live { width: 5px; height: 5px; border-radius: 50%; background: #718966; margin-left: auto; flex-shrink: 0; }
+    .chat-feed { flex: 1; min-height: 0; overflow-y: auto; padding: 20px 19px; scrollbar-width: thin; }
+    .chat-stamp { text-align: center; color: #8c9284; font-size: 9px; margin-bottom: 22px; }
+    .user-message { padding: 11px 13px; background: #eeefe8; border-radius: 6px 6px 0 6px; margin: 0 0 24px 32px; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .assistant-message { margin-bottom: 25px; }
+    .message-heading { display: flex; align-items: center; gap: 7px; margin-bottom: 11px; font-size: 10px; color: #51634d; }
+    .message-heading svg { width: 15px; height: 15px; }
+    .message-heading span:last-child { font-size: 9px; color: #919688; margin-left: auto; }
+    .message-body { font-size: 12px; line-height: 1.9; color: #46503e; }
+    .message-body p + p { margin-top: 12px; }
+    .chat-facts { margin: 13px 0; border-top: 1px solid #e7e9df; border-bottom: 1px solid #e7e9df; padding: 5px 0; }
+    .chat-fact { display: flex; align-items: center; gap: 8px; font-size: 11px; padding: 5px 0; }
+    .chat-fact svg { color: #6b805d; width: 13px; height: 13px; }
+    .chat-fact .mono { margin-left: auto; font-size: 10px; }
+    .source-ref { display: inline-flex; color: #607854; background: #eef1e7; border-radius: 2px; padding: 0 5px; font-size: 9px; line-height: 1.8; margin-left: 3px; vertical-align: middle; }
+    .source-ref:hover { background: #dbe5d0; }
+    .draft-card { border: 1px solid #d5dfcc; border-radius: 5px; margin-top: 15px; background: #fafcf6; overflow: hidden; }
+    .draft-label { font-size: 10px; display: flex; gap: 6px; align-items: center; padding: 9px 12px; border-bottom: 1px solid #e4e9dc; color: #586d4d; }
+    .draft-label svg { width: 13px; height: 13px; }
+    .draft-label span:last-child { color: #7c896f; font-size: 9px; margin-left: auto; }
+    .draft-text { font-size: 11px; padding: 11px 12px 9px; line-height: 1.8; }
+    .draft-button { padding: 8px 12px 10px; display: flex; align-items: center; gap: 6px; color: var(--brand); font-size: 10px; width: 100%; text-align: left; }
+    .draft-button:hover { background: #eff5e7; }
+    .draft-button svg { width: 13px; height: 13px; }
+    .draft-disclaimer { font-size: 10px; margin-top: 10px; color: #89917f; }
+    .chat-notice { font-size: 10px; color: #738167; text-align: center; padding: 9px 6px; margin-bottom: 16px; border: 1px dashed #dce3d2; border-radius: 3px; }
+    .composer-wrap { padding: 13px 17px 16px; background: #fdfdfa; border-top: 1px solid #e9eadf; }
+    .quick-prompts { display: flex; gap: 6px; margin-bottom: 11px; flex-wrap: wrap; }
+    .quick-prompts button { border: 1px solid #e0e3d7; color: #6a765f; font-size: 10px; padding: 5px 8px; border-radius: 4px; background: #fff; }
+    .quick-prompts button:hover { border-color: #879b75; }
+    .composer { border: 1px solid #b8c3aa; background: #fff; border-radius: 6px; padding: 10px 11px; }
+    .composer:focus-within { border-color: #658154; box-shadow: 0 0 0 2px #edf2e6; }
+    .composer textarea { display: block; width: 100%; height: 49px; min-height: 40px; max-height: 140px; resize: vertical; border: 0; font-size: 11px; background: none; color: var(--ink-1); outline: none; line-height: 1.7; }
+    .composer-footer { display: flex; align-items: center; justify-content: space-between; font-size: 9px; color: #89927e; }
+    .send-button { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 4px; background: var(--brand); color: #fff; }
+    .send-button svg { width: 15px; height: 15px; }
+    .composer-note { display: flex; justify-content: space-between; font-size: 9px; color: #8c9384; margin-top: 8px; }
+    .timeline { padding: 24px; }
+    .timeline-item { display: flex; gap: 16px; padding-bottom: 26px; position: relative; }
+    .timeline-item:last-child { padding-bottom: 0; }
+    .timeline-point { width: 9px; height: 9px; border-radius: 50%; background: #a3b395; margin-top: 5px; flex-shrink: 0; }
+    .timeline-item:not(:last-child)::before { content: ''; position: absolute; top: 18px; left: 4px; width: 1px; bottom: 4px; background: #dce1d3; }
+    .timeline-text { font-size: 12px; }
+    .timeline-meta { font-size: 10px; color: #808976; margin-top: 3px; }
+    .overview-intro { margin: 16px 0 27px; color: #78826e; font-size: 12px; }
+    .overview-stat { margin: 24px 0 30px; padding: 24px; background: #e9eee1; border: 1px solid #d7dfcb; border-radius: 5px; display: flex; align-items: center; gap: 20px; }
+    .overview-stat .mono { font-size: 38px; color: var(--brand); }
+    .record-row { width: 100%; display: flex; align-items: center; gap: 13px; padding: 18px; text-align: left; border-bottom: 1px solid var(--line); }
+    .record-row:last-child { border-bottom: 0; }
+    .record-row:hover { background: #f5f7f0; }
+    .record-row .record-info { flex: 1; }
+    .record-row strong { font-weight: 500; font-size: 12px; }
+    .record-row small { display: block; margin-top: 3px; color: #7f8974; font-size: 10px; }
+    .record-row .mono { font-size: 12px; }
+    .record-row > svg { width: 14px; }
+    .empty-page { padding: 50px 24px; text-align: center; }
+    .empty-page p { margin: 12px 0 22px; color: #7c8874; }
+    .completion { border: 1px solid #b9cbae; padding: 14px 18px; background: #edf3e7; border-radius: 5px; margin-top: 20px; display: flex; gap: 9px; align-items: center; font-size: 12px; color: #405e33; }
+    dialog { width: min(470px, calc(100vw - 32px)); border: 1px solid var(--line-strong); border-radius: 8px; padding: 0; color: var(--ink-1); background: var(--bg-surface); box-shadow: var(--shadow-2); }
+    dialog::backdrop { background: #182a2370; }
+    .dialog-head { display: flex; justify-content: space-between; align-items: center; padding: 19px 24px 12px; }
+    .dialog-head h2 { font-size: 16px; font-weight: 600; }
+    .dialog-body { padding: 5px 24px 24px; font-size: 12px; color: #5a6750; line-height: 1.9; }
+    .dialog-body .fact { margin-top: 12px; }
+    .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--bg-inset); }
+    .error-text { color: var(--danger); font-size: 11px; margin-top: 10px; }
+    .toast { position: fixed; bottom: 27px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 32px); background: #274334; color: #fff; padding: 10px 18px; border-radius: 5px; box-shadow: var(--shadow-2); font-size: 12px; z-index: 60; }
+    .mobile-shade { display: none; }
+    @media (min-width: 1600px) { .workspace { grid-template-columns: 268px minmax(440px, 1fr) 390px; } .main-scroll { padding: 34px 48px; } .topbar, .actionbar { padding-left: 48px; padding-right: 48px; } .assistant { font-size: 14px; } }
+    @media (max-width: 1199px) { .workspace { grid-template-columns: 230px minmax(410px, 1fr) 320px; } .workspace.chat-hidden { grid-template-columns: 230px 1fr; } .main-scroll { padding: 24px 22px; } .topbar, .actionbar { padding-left: 22px; padding-right: 22px; } .action-note { max-width: 130px; line-height: 1.7; } .page-title-row { flex-direction: column; gap: 4px; } h1 { font-size: 23px; } .demo-label { font-size: 9px; } .assistant-header { padding: 0 15px; gap: 7px; } .agent-mode { display: none; } .amount-strip { padding: 20px; } .facts-grid { padding: 20px; } }
+    @media (max-width: 999px) { .workspace, .workspace.chat-hidden { grid-template-columns: 230px minmax(0, 1fr); } .assistant { position: fixed; right: 0; top: 0; bottom: 0; width: 355px; max-width: 100vw; z-index: 30; box-shadow: -8px 0 30px #14342b16; } .workspace:not(.chat-hidden) .mobile-shade { display: block; position: fixed; inset: 0; background: #122b2140; z-index: 25; } .page-title-row { flex-direction: row; } .action-note { max-width: none; } }
+    @media (max-width: 650px) { .workspace, .workspace.chat-hidden { grid-template-columns: minmax(0, 1fr); } .sidebar { display: none; } .workspace.nav-open .sidebar { display: flex; position: fixed; inset: 0 auto 0 0; width: 260px; z-index: 40; } .workspace.nav-open .mobile-shade { display: block; position: fixed; inset: 0; background: #122b2160; z-index: 35; } .mobile-nav { display: inline-grid; margin-left: -6px; } .breadcrumb { gap: 7px; font-size: 10px; } .breadcrumb > svg { display: none; } .topbar { padding: 0 18px; } .topbar-tools { gap: 7px; } .demo-label { font-size: 8px; } .main-scroll { padding: 23px 18px; } .actionbar { padding: 12px 18px; gap: 8px; } .action-note { font-size: 9px; max-width: 118px; } .btn { padding: 8px 12px; } h1 { font-size: 23px; } .page-title-row { flex-direction: column; } .amount { font-size: 28px; } .amount-strip { padding: 19px 17px; gap: 10px; } .applicant .avatar { display: none; } .facts-grid { gap: 16px; padding: 18px; } .evidence-row { grid-template-columns: 1fr; } th, td { padding-left: 11px; padding-right: 11px; } .record-row { padding: 14px; gap: 8px; } }
+    @media (prefers-reduced-motion: no-preference) { button { transition: background .12s, border-color .12s; } .highlight { animation: mark 1.6s ease-out; } @keyframes mark { from { outline-color: #738f56; background-color: #e7f0db; } to { outline-color: #9fae85; } } }
+  </style>
+</head>
+<body>
+<svg class="icon-library" aria-hidden="true"><defs>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5M9 12h6M9 16h6"/></symbol>
+  <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M20 8V5H5a2 2 0 0 0 0 4h16v11H5a2 2 0 0 1-2-2V7"/><path d="M21 12h-6v5h6M17 14.5h.1"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="i-task" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="17" rx="2"/><path d="M9 3h6v4H9zM8 13l2 2 5-5M8 18h7"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="m12 3 2.8 6.2L21 12l-6.2 2.8L12 21l-2.8-6.2L3 12l6.2-2.8zM20 2v4M18 4h4"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 16a2 2 0 0 1-2 2H9l-5 3V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2zM8 8h8M8 12h5"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 4v7h7M12 7v5l3 2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="m10 13 4-4M8 15l-2 2a3.5 3.5 0 0 1-5-5l5-5a3.5 3.5 0 0 1 5 0M13 17a3.5 3.5 0 0 0 5 0l5-5a3.5 3.5 0 0 0-5-5l-2 2" transform="translate(0 -1) scale(.95)"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6zM8 12l3 3 5-6"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="m15 4 5 5M4 20l5-1L21 7l-5-5L4 14z"/></symbol>
+  <symbol id="i-train" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="15" rx="3"/><path d="M5 10h14M12 3v7M8 21l2-3M16 21l-2-3M8 14h1M15 14h1"/></symbol>
+  <symbol id="i-building" viewBox="0 0 24 24"><path d="M5 21V3h14v18M3 21h18M9 7h1M14 7h1M9 11h1M14 11h1M10 21v-6h4v6"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="m4 10 2-6h12l2 6M3 10h18v9H3zM6 14h2M16 14h2M5 19v2M19 19v2"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+</defs></svg>
+<div class="workspace" id="workspace">
+  <button class="mobile-shade" id="shade" aria-label="关闭侧边面板"></button>
+  <aside class="sidebar" aria-label="主导航与任务">
+    <div class="brand"><span class="brand-mark">账</span><div><div class="brand-name">费用工作台</div><span class="brand-sub">RMB · AGENT WORKSPACE</span></div></div>
+    <nav class="menu-nav" aria-label="业务导航">
+      <div class="section-label">Workspace</div>
+      <button class="nav-link" data-view="overview"><svg><use href="#i-grid"/></svg><span>工作概览</span></button>
+      <button class="nav-link" data-view="reports"><svg><use href="#i-file"/></svg><span>报销单据</span><svg class="trailing"><use href="#i-chevron"/></svg></button>
+      <button class="nav-link" data-view="advances"><svg><use href="#i-wallet"/></svg><span>备用金申请</span><svg class="trailing"><use href="#i-chevron"/></svg></button>
+    </nav>
+    <section class="tasks-section" aria-label="我的任务">
+      <div class="tasks-heading"><svg><use href="#i-task"/></svg><strong>我的任务</strong><span class="task-count" id="task-count">4</span><button id="collapse-tasks" class="collapse-tasks" aria-expanded="true" aria-controls="task-controls task-list" aria-label="收起任务列表"><svg><use href="#i-down"/></svg></button></div>
+      <div class="task-controls" id="task-controls">
+        <div class="task-tabs" aria-label="任务状态筛选"><button data-filter="pending" class="active" aria-pressed="true">待处理</button><button data-filter="done" aria-pressed="false">本次已办</button></div>
+        <label class="search"><svg><use href="#i-search"/></svg><input id="task-search" aria-label="搜索我的任务" placeholder="搜索任务或申请人" autocomplete="off"></label>
+      </div>
+      <nav class="task-list" id="task-list" aria-label="任务列表"></nav>
+    </section>
+    <div class="profile-label"><svg><use href="#i-link"/></svg><span>DSH PROFILE</span><span class="mono">rmb-workspace</span></div>
+    <div class="user-bar"><div class="avatar">李</div><div><div class="user-name">李四</div><div class="user-role">审批人 · 示例身份</div></div><span class="mono">E1002</span></div>
+  </aside>
+  <main class="main">
+    <header class="topbar">
+      <div class="breadcrumb"><button class="icon-button mobile-nav" id="open-nav" aria-label="打开导航"><svg><use href="#i-menu"/></svg></button><svg><use href="#i-grid"/></svg><span id="crumb-parent">我的任务</span><span class="divider">/</span><span id="crumb-current">报销审批</span></div>
+      <div class="topbar-tools"><span class="demo-label">交互样稿 · 示例数据</span><button class="icon-button" id="toggle-chat" aria-label="收起工作助手" aria-expanded="true" title="显示 / 收起工作助手"><svg><use href="#i-chat"/></svg></button></div>
+    </header>
+    <div class="main-scroll" id="main-content" tabindex="-1"></div>
+    <footer class="actionbar" id="actionbar"></footer>
+  </main>
+  <aside class="assistant" aria-label="工作助手">
+    <header class="assistant-header"><span class="agent-symbol"><svg><use href="#i-spark"/></svg></span><h2>工作助手</h2><span class="agent-mode">DSH 会话</span><div class="header-actions"><button class="icon-button" id="history" aria-label="会话历史" title="会话历史"><svg><use href="#i-clock"/></svg></button><button class="icon-button" id="new-chat" aria-label="新建当前任务的会话" title="新建当前上下文的会话"><svg><use href="#i-plus"/></svg></button><button class="icon-button" id="close-chat" aria-label="收起工作助手" title="收起工作助手"><svg><use href="#i-close"/></svg></button></div></header>
+    <div class="context-wrap"><div class="context-label"><svg><use href="#i-link"/></svg>当前会话上下文</div><div class="context-card" id="context-card"></div></div>
+    <div class="chat-feed" id="chat-feed" role="log" aria-label="演示会话消息" aria-live="polite"></div>
+    <div class="composer-wrap"><div class="quick-prompts" id="quick-prompts"></div><form class="composer" id="chat-form"><textarea id="chat-input" aria-label="给工作助手发送消息" placeholder="围绕这项任务，问问助手…" maxlength="2000"></textarea><div class="composer-footer"><span>引用当前页面 · 不自动执行</span><button class="send-button" id="send-message" type="submit" aria-label="发送消息" disabled><svg><use href="#i-up"/></svg></button></div></form><div class="composer-note"><span>Mockup · 非真实 AI 回复</span><span>Enter 发送 · Shift Enter 换行</span></div></div>
+  </aside>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title"><div class="dialog-head"><h2 id="dialog-title"></h2><button class="icon-button" id="close-dialog" aria-label="关闭对话框"><svg><use href="#i-close"/></svg></button></div><div class="dialog-body" id="dialog-body"></div><div class="dialog-actions" id="dialog-actions"></div></dialog>
+<div class="toast" id="toast" role="status" hidden></div>
+<script>
+  const $ = (s) => document.querySelector(s);
+  const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  const esc = (text) => String(text).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
+  const money = (amount) => amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const tasks = [
+    { id:'TSK-1207-001', code:'BX-202612-0018', type:'report', kind:'报销审批', name:'上海客户拜访差旅报销', short:'上海客户拜访差旅报销', person:'张三', dept:'产品研发部', cost:'研发中心', amount:3280, wait:'2 小时', submitted:'12 月 07 日 09:30', date:'2026.12.02 — 2026.12.04', purpose:'赴上海拜访客户，开展需求调研与项目方案沟通。', expenses:[['train','城际交通','北京南 ↔ 上海虹桥','12.02 / 12.04',1280,2],['building','住宿费','上海 · 2 晚','12.02 — 12.04',1600,1],['car','市内交通','客户拜访往返交通','12.03',400,1]], state:'pending', opinion:'' },
+    { id:'TSK-1207-002', code:'JK-202612-0006', type:'advance', kind:'备用金审批', name:'杭州项目驻场备用金', short:'杭州项目驻场备用金', person:'王欣', dept:'交付服务部', cost:'交付中心', amount:5000, wait:'3 小时', submitted:'12 月 07 日 08:30', date:'2026.12.10 — 2026.12.14', purpose:'赴杭州开展项目驻场交付，申请差旅备用金。', state:'pending', opinion:'' },
+    { id:'TSK-1206-003', code:'BX-202612-0015', type:'report', kind:'报销审批', name:'研发设备采购报销', short:'研发设备采购报销', person:'陈晨', dept:'产品研发部', cost:'研发中心', amount:2499, wait:'1 天', submitted:'12 月 06 日 14:10', date:'2026.12.05', purpose:'项目研发工作采购显示器一台，报销个人垫付款。', expenses:[['grid','办公设备','显示器 · 1 台','12.05',2499,1]], state:'pending', opinion:'' },
+    { id:'TSK-1206-004', code:'JK-202612-0005', type:'advance', kind:'备用金审批', name:'南京项目调研备用金', short:'南京项目调研备用金', person:'刘洋', dept:'交付服务部', cost:'交付中心', amount:3000, wait:'1 天', submitted:'12 月 06 日 10:00', date:'2026.12.09 — 2026.12.11', purpose:'赴南京进行项目现场调研，申请交通和住宿备用金。', state:'pending', opinion:'' }
+  ];
+  let view = 'task', taskId = tasks[0].id, filter = 'pending', contentTab = 'detail';
+  let chats = {}, archives = [], toastTimer, currentDialogAction, dialogTaskId, sessionSerial = 0;
+  const currentTask = () => tasks.find(t => t.id === taskId);
+  const scope = () => view === 'task' ? taskId : view;
+  const pageName = () => ({overview:'工作概览', reports:'报销单据', advances:'备用金申请'}[view]);
+  const draftText = (task) => task.type === 'report' ? '同意本次报销，按单据金额办理。' : '同意本次备用金申请，按申请金额办理。';
+  const pendingTasks = () => tasks.filter(t => t.state === 'pending');
+  const isTask = () => view === 'task';
+  function notify(text) { clearTimeout(toastTimer); $('#toast').textContent = text; $('#toast').hidden = false; toastTimer = setTimeout(() => $('#toast').hidden = true, 3200); }
+  function setChatVisible(show) {
+    $('#workspace').classList.toggle('chat-hidden', !show);
+    $('#toggle-chat').setAttribute('aria-expanded', String(show));
+    $('#toggle-chat').setAttribute('aria-label', show ? '收起工作助手' : '展开工作助手');
+  }
+  function renderNav() {
+    $('#task-count').textContent = pendingTasks().length;
+    document.querySelectorAll('[data-view]').forEach(b => { b.classList.toggle('selected', b.dataset.view === view); b.setAttribute('aria-current', b.dataset.view === view ? 'page' : 'false'); });
+    document.querySelectorAll('[data-filter]').forEach(b => { b.classList.toggle('active', b.dataset.filter === filter); b.setAttribute('aria-pressed', String(b.dataset.filter === filter)); });
+    const query = $('#task-search').value.trim().toLowerCase();
+    const visible = tasks.filter(t => (filter === 'pending' ? t.state === 'pending' : t.state !== 'pending') && `${t.name} ${t.person} ${t.id} ${t.code}`.toLowerCase().includes(query));
+    $('#task-list').innerHTML = visible.length ? visible.map(t => `<button class="task-item ${isTask() && t.id === taskId ? 'active' : ''}" data-task="${t.id}" aria-current="${isTask() && t.id === taskId ? 'page' : 'false'}"><span class="task-kicker"><span class="task-dot"></span>${t.kind}<time>${t.state === 'pending' ? t.wait : t.state === 'approved' ? '已同意' : '已驳回'}</time></span><span class="task-name">${t.short}</span><span class="task-meta"><span>${t.person} · ${t.dept}</span><span>${icon('chevron')}</span></span></button>`).join('') : `<div class="task-empty">${query ? '没有匹配的任务<br>试试其他关键词' : filter === 'done' ? '本次还没有办理记录' : '当前任务已全部处理'}</div>`;
+  }
+  function timeline(task) {
+    return `<div class="sheet timeline"><div class="timeline-item"><span class="timeline-point"></span><div><div class="timeline-text">${task.person} 提交${task.type === 'report' ? '报销单' : '备用金申请'}</div><div class="timeline-meta">${task.submitted} · 示例记录</div></div></div><div class="timeline-item"><span class="timeline-point"></span><div><div class="timeline-text">审批任务已分配给李四</div><div class="timeline-meta mono">${task.id}</div></div></div><div class="timeline-item"><span class="timeline-point"></span><div><div class="timeline-text">${task.state === 'pending' ? '等待你审批' : task.state === 'approved' ? '李四已同意（模拟）' : '李四已驳回（模拟）'}</div><div class="timeline-meta">${task.state === 'pending' ? '助手可以核对材料、起草意见；审批由你确认。' : esc(task.opinion)}</div></div></div></div>`;
+  }
+  function detail(task) {
+    const isReport = task.type === 'report';
+    let html = `<div class="sheet"><div class="amount-strip"><div><div class="field-label">${isReport ? '报销' : '申请'}金额 · 人民币</div><div class="amount"><span class="currency">¥</span>${money(task.amount)}</div></div><div class="applicant"><span class="avatar">${task.person[0]}</span><div><div class="applicant-name">${task.person}</div><div class="applicant-info">${task.dept} · 申请人</div></div></div></div><div class="facts-grid"><div class="fact"><div class="field-label">单据编号</div><span class="mono">${task.code}</span></div><div class="fact"><div class="field-label">费用归属</div>${task.cost}</div><div class="fact"><div class="field-label">${isReport ? '费用发生期间' : '预计用款期间'}</div><span class="mono">${task.date}</span></div><div class="fact"><div class="field-label">${isReport ? '报销模式' : '申请类型'}</div>${isReport ? '直接报销 · 个人垫付' : '差旅备用金'}</div><div class="fact wide"><div class="field-label">公务事由</div>${task.purpose}</div></div></div>`;
+    if (isReport) {
+      const count = task.expenses.reduce((sum, row) => sum + row[5], 0);
+      html += `<section id="expense-section"><div class="section-header"><h2>费用明细</h2><span class="small">${task.expenses.length} 笔费用</span><button class="section-action" data-prompt="核对费用明细">${icon('spark')}让助手核对</button></div><div class="sheet"><div class="table-scroll"><table><thead><tr><th>费用项目</th><th>发生日期</th><th>票据</th><th>报销金额 / 元</th></tr></thead><tbody>${task.expenses.map(row => `<tr><td><div class="type-mark">${icon(row[0])}<span class="expense-title">${row[1]}</span></div><div class="expense-sub">${row[2]}</div></td><td class="mono">${row[3]}</td><td>${row[5]} 张</td><td class="mono">${money(row[4])}</td></tr>`).join('')}</tbody></table></div><div class="table-total"><span>合计 <span class="muted">· ${count} 张关联票据</span></span><strong class="mono">¥ ${money(task.amount)}</strong></div></div></section><div class="section-header"><h2>关联凭证</h2><span class="small">点击查看示例信息</span></div><div class="evidence-row"><button class="evidence" data-evidence="invoices"><span class="file-icon">${icon('file')}</span><span><span class="evidence-name">${isReport && task.expenses.length > 1 ? '差旅电子票据' : '采购电子发票'}</span><span class="evidence-type" style="display:block">${count} 张 · 演示材料</span></span>${icon('chevron')}</button><button class="evidence" data-evidence="form"><span class="file-icon">${icon('file')}</span><span><span class="evidence-name">报销单材料摘要</span><span class="evidence-type" style="display:block">${task.code}</span></span>${icon('chevron')}</button></div>`;
+    } else {
+      html += `<section id="expense-section"><div class="section-header"><h2>申请材料</h2><button class="section-action" data-prompt="核对申请材料">${icon('spark')}让助手核对</button></div><div class="sheet facts-grid"><div class="fact wide"><div class="field-label">用款说明</div>${task.purpose}</div><div class="fact wide"><div class="field-label">核对范围</div>本样稿仅展示申请内容；额度、余额与收款账号需由真实服务查询，不在这里推定。</div></div></section>`;
+    }
+    html += `<section class="opinion" id="opinion-section"><div class="opinion-label"><label for="opinion">审批意见</label><span>${task.state === 'pending' ? '可手动填写，也可采用助手草稿' : '本次模拟办理意见'}</span></div><textarea id="opinion" class="opinion-input" placeholder="填写你的审批意见…" maxlength="500" ${task.state !== 'pending' ? 'readonly' : ''}>${esc(task.opinion)}</textarea><p class="assistant-fill" id="assistant-fill" hidden>助手草稿已填入，请检查后再确认。</p></section>`;
+    return html;
+  }
+  function renderMain() {
+    if (!isTask()) return renderCollection();
+    const task = currentTask(), done = task.state !== 'pending';
+    $('#crumb-parent').textContent = '我的任务'; $('#crumb-current').textContent = task.kind;
+    $('#main-content').innerHTML = `<div class="eyebrow">${task.kind}<span>·</span><span class="mono">${task.id}</span></div><div class="page-title-row"><h1>${task.name}</h1><span class="status ${done ? 'done' : ''}">${done ? task.state === 'approved' ? '已同意 · 模拟' : '已驳回 · 模拟' : '等待你审批'}</span></div><p class="page-subtitle">${task.person} 发起 <span style="margin:0 7px;color:#babdae">/</span> ${task.submitted} 提交</p>${done ? `<div class="completion">${icon('check')}本次任务已模拟办结，未写入真实业务系统。</div>` : ''}<div class="content-tabs" aria-label="详情视图"><button data-tab="detail" class="${contentTab === 'detail' ? 'active' : ''}" aria-pressed="${contentTab === 'detail'}">业务详情</button><button data-tab="timeline" class="${contentTab === 'timeline' ? 'active' : ''}" aria-pressed="${contentTab === 'timeline'}">流转记录</button></div>${contentTab === 'detail' ? detail(task) : timeline(task)}`;
+    $('#actionbar').innerHTML = `<span class="action-note">${icon('shield')}<span>${done ? '仅为交互演示，未执行真实操作' : '由你确认，助手不会自动审批'}</span></span><div class="actions">${done ? `<button class="btn primary" data-next>查看下一项任务 ${icon('arrow')}</button>` : `<button class="btn" data-decision="reject">驳回</button><button class="btn primary" data-decision="approve">${icon('check')}${task.type === 'report' ? '同意报销' : '同意申请'}</button>`}</div>`;
+    $('#actionbar').hidden = false;
+    if ($('#opinion')) $('#opinion').addEventListener('input', e => task.opinion = e.target.value);
+  }
+  function renderCollection() {
+    const title = pageName();
+    $('#crumb-parent').textContent = '工作空间'; $('#crumb-current').textContent = title;
+    const list = view === 'overview' ? pendingTasks() : tasks.filter(t => t.type === (view === 'reports' ? 'report' : 'advance'));
+    $('#main-content').innerHTML = `<div class="eyebrow">WORKSPACE / ${view.toUpperCase()}</div><div class="page-title-row"><h1>${view === 'overview' ? '上午好，李四' : title}</h1></div><p class="overview-intro">${view === 'overview' ? '从一项任务开始，让助手与你一起把事情办好。' : '传统业务入口仍然保留。打开单据后，可进入对应任务继续处理。'}</p>${view === 'overview' ? `<div class="overview-stat"><span class="mono">${pendingTasks().length.toString().padStart(2,'0')}</span><div>项任务等待你处理<div class="muted" style="font-size:11px">任务已直接展开在左侧，无需进入待办页面。</div></div></div>` : ''}<div class="section-header"><h2>${view === 'overview' ? '待处理任务' : '示例单据'}</h2><span class="small">${list.length} 项</span></div><div class="sheet">${list.length ? list.map(t => `<button class="record-row" data-task="${t.id}">${icon(t.type === 'report' ? 'file' : 'wallet')}<span class="record-info"><strong>${t.name}</strong><small>${t.person} · ${t.code} · ${t.state === 'pending' ? '待审批' : t.state === 'approved' ? '已同意（模拟）' : '已驳回（模拟）'}</small></span><span class="mono">¥ ${money(t.amount)}</span>${icon('chevron')}</button>`).join('') : '<div class="empty-page"><h2>本次任务都处理好了</h2><p>已办结果可在左侧「本次已办」中查看。</p></div>'}</div>`;
+    $('#actionbar').hidden = true;
+  }
+  function initialMessages(task) {
+    if (!task) return [{type:'assistant', text:'你可以从左侧直接选择一项任务，也可以在这里询问当前页面。任务会话与业务页面会话分别保留，切换后不会混用上下文。'}];
+    const report = task.type === 'report';
+    return [{type:'user', text: report ? '帮我核对一下这笔报销。' : '帮我看看这笔备用金申请。'}, {type:'summary'}];
+  }
+  function chatForScope() {
+    if (!chats[scope()]) chats[scope()] = {serial:++sessionSerial, messages:initialMessages(isTask() ? currentTask() : null)};
+    return chats[scope()];
+  }
+  function summaryMessage(task) {
+    if (task.type === 'advance') return `<p>这是一笔由 <strong>${task.person}</strong> 发起的备用金申请，用于${task.name.replace('备用金','')}。</p><div class="chat-facts"><div class="chat-fact">${icon('file')}申请金额<span class="mono">¥ ${money(task.amount)}</span></div><div class="chat-fact">${icon('building')}费用归属<span style="margin-left:auto">${task.cost}</span></div></div><p>当前只有申请材料。额度和未核销余额尚未查询，不能据此判断是否满足审批条件。<button class="source-ref" data-source="expense">申请材料 ↗</button></p>`;
+    const count = task.expenses.reduce((s,r) => s+r[5],0);
+    return `<p>已读取这笔报销的示例材料，先帮你把金额与凭证整理如下。</p><div class="chat-facts"><div class="chat-fact">${icon('check')}${task.expenses.length} 笔费用合计<span class="mono">¥ ${money(task.amount)}</span></div><div class="chat-fact">${icon('check')}与报销总额一致<span class="mono">差额 0.00</span></div><div class="chat-fact">${icon('file')}已关联票据<span style="margin-left:auto">${count} 张</span></div></div><p>${task.expenses.map(r=>`${r[1]} ${money(r[4])} 元`).join('，')}。<button class="source-ref" data-source="expense">费用明细 ↗</button></p><p style="margin-top:12px">材料金额一致不代表业务已获认可，真实性与合理性仍由你判断。</p><div class="draft-card"><div class="draft-label">${icon('edit')}审批意见草稿<span>待你检查</span></div><div class="draft-text">${draftText(task)}</div><button class="draft-button" data-apply-draft ${task.state !== 'pending' ? 'disabled' : ''}>${icon('arrow')}填入审批意见</button></div><p class="draft-disclaimer">仅填入草稿，不会执行审批。</p>`;
+  }
+  function renderChat(scrollBottom = false) {
+    const task = isTask() ? currentTask() : null;
+    const chat = chatForScope();
+    $('#context-card').innerHTML = `${icon(task ? 'file' : 'grid')}<div><div class="context-title">${task ? task.name : pageName()}</div><div class="context-id">${task ? task.id + ' · ' + task.person : '页面上下文 · 不引用上一个任务'}</div></div><span class="context-live"></span>`;
+    $('#chat-feed').innerHTML = `<div class="chat-stamp">${task ? '任务独立会话 · 切换后保留记录' : '页面独立会话'} · #${chat.serial}</div>` + chat.messages.map(m => m.type === 'user' ? `<div class="user-message">${esc(m.text)}</div>` : m.type === 'notice' ? `<div class="chat-notice">${esc(m.text)}</div>` : `<article class="assistant-message"><div class="message-heading">${icon('spark')}工作助手<span>演示回复</span></div><div class="message-body">${m.type === 'summary' ? summaryMessage(task) : `<p style="white-space:pre-wrap">${esc(m.text)}</p>`}${m.draft && task ? `<div class="draft-card"><div class="draft-label">${icon('edit')}审批意见草稿<span>待你检查</span></div><div class="draft-text">${draftText(task)}</div><button class="draft-button" data-apply-draft ${task.state !== 'pending' ? 'disabled' : ''}>${icon('arrow')}填入审批意见</button></div>` : ''}</div></article>`).join('');
+    $('#quick-prompts').innerHTML = task ? `<button data-prompt="${task.type === 'report' ? '核对费用明细' : '核对申请材料'}">${task.type === 'report' ? '核对费用明细' : '核对申请材料'}</button><button data-prompt="帮我起草审批意见" ${task.state !== 'pending' ? 'disabled' : ''}>起草审批意见</button>` : `<button data-prompt="我有哪些待处理任务">我有哪些待处理任务</button>`;
+    $('#chat-input').placeholder = task ? '围绕这项任务，问问助手…' : '围绕当前页面，问问助手…';
+    if (scrollBottom) $('#chat-feed').scrollTop = $('#chat-feed').scrollHeight;
+  }
+  function selectTask(id) {
+    taskId = id; view = 'task'; contentTab = 'detail';
+    filter = currentTask().state === 'pending' ? 'pending' : 'done';
+    $('#task-search').value = ''; $('#workspace').classList.remove('nav-open');
+    $('#chat-input').value = ''; $('#send-message').disabled = true;
+    renderNav(); renderMain(); renderChat(); $('#main-content').scrollTop = 0;
+    if (window.innerWidth < 1000) setChatVisible(false);
+  }
+  function selectView(nextView) {
+    view = nextView; $('#workspace').classList.remove('nav-open');
+    $('#chat-input').value = ''; $('#send-message').disabled = true;
+    renderNav(); renderMain(); renderChat(); $('#main-content').scrollTop = 0;
+    if (window.innerWidth < 1000) setChatVisible(false);
+  }
+  function focusSection(section) {
+    if (!isTask()) return;
+    if (contentTab !== 'detail') { contentTab = 'detail'; renderMain(); }
+    if (window.innerWidth < 1000) setChatVisible(false);
+    const node = $(section);
+    node.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block:'center'});
+    node.classList.add('highlight'); setTimeout(() => node.classList.remove('highlight'), 2600);
+  }
+  function fillDraft(replace = false) {
+    if (!isTask() || currentTask().state !== 'pending') return;
+    const task = currentTask();
+    if (!replace && task.opinion.trim() && task.opinion !== draftText(task)) {
+      openDialog('替换当前审批意见？', '<p>你已经填写了意见。采用助手草稿会替换现有文本，但仍不会执行审批。</p>', '<button class="btn" data-dismiss>保留我的意见</button><button class="btn primary" data-replace-draft>采用助手草稿</button>'); return;
+    }
+    task.opinion = draftText(task); contentTab = 'detail'; renderMain();
+    chatForScope().messages.push({type:'notice', text:'审批意见已填入中间表单，等待你检查并确认。'});
+    renderChat(true); focusSection('#opinion-section'); $('#assistant-fill').hidden = false; $('#opinion').focus({preventScroll:true}); notify('草稿已填入，尚未执行审批');
+  }
+  function send(text) {
+    text = text.trim(); if (!text) return;
+    setChatVisible(true);
+    const chat = chatForScope(), task = isTask() ? currentTask() : null;
+    chat.messages.push({type:'user', text});
+    let answer, draft = false;
+    if (/哪些|待处理|待办/.test(text)) answer = pendingTasks().length ? `本次演示有 ${pendingTasks().length} 项待处理任务：\n${pendingTasks().map(t => `· ${t.person}的${t.name}`).join('\n')}\n可以直接点击左侧任意一项。` : '本次演示的任务已全部处理，可在左侧「本次已办」中查看。';
+    else if (!task) answer = `当前会话引用「${pageName()}」，没有选中具体任务。请从左侧选择一项任务，再核对材料或起草意见。这里是预设交互演示，不会调用真实模型。`;
+    else if (/意见|草稿/.test(text)) { draft = task.state === 'pending'; answer = draft ? '可以。以下仅为参考意见，请先判断业务是否合理。点击「填入审批意见」后还需由你在页面中确认。' : '这项任务已经模拟办结，不能再次审批。可以继续查看材料或选择下一项任务。'; }
+    else if (/同意|批准|驳回|提交/.test(text)) answer = '这会改变业务事实，不能直接根据这条消息自动执行。请核对中间页面的材料和审批意见，再点击对应按钮确认。本样稿只演示该流程。';
+    else if (/记录|流程/.test(text)) answer = `${task.person}于 ${task.submitted} 提交，随后分配审批任务给李四。当前${task.state === 'pending' ? '等待你审批' : '已模拟办结'}。中间页面「流转记录」可查看该过程。`;
+    else if (task.type === 'report' && /核对|费用|金额|多少|票据/.test(text)) answer = `${task.name}：\n${task.expenses.map(r => `· ${r[1]}：${money(r[4])} 元，${r[5]} 张关联票据`).join('\n')}\n合计 ${money(task.amount)} 元，与单据总额一致。以上仅核对示例金额，未进行票据真伪或业务合规判断。`;
+    else if (task.type === 'advance' && /核对|材料|金额|多少|额度/.test(text)) answer = `${task.person}申请 ${money(task.amount)} 元，事由为「${task.purpose}」。费用归属：${task.cost}。额度、未核销余额和收款账号需要真实服务提供，本样稿没有这些事实，不能判断门禁已通过。`;
+    else answer = `已将你的问题关联到「${task.name}」（${task.id}）。这是预设交互演示，未调用真实 AI；可以试试「核对${task.type === 'report' ? '费用明细' : '申请材料'}」「起草审批意见」或「查看流转记录」。`;
+    chat.messages.push({type:'assistant', text:answer, draft}); $('#chat-input').value = ''; $('#send-message').disabled = true; renderChat(true);
+  }
+  function openDialog(title, body, actions) { $('#dialog-title').textContent = title; $('#dialog-body').innerHTML = body; $('#dialog-actions').innerHTML = actions || '<button class="btn" data-dismiss>关闭</button>'; $('#dialog').showModal(); }
+  function prepareDecision(action) {
+    const task = currentTask(); if (!isTask() || task.state !== 'pending') return;
+    if (!task.opinion.trim()) { contentTab = 'detail'; renderMain(); focusSection('#opinion-section'); $('#opinion').focus({preventScroll:true}); notify('请先填写审批意见，或采用助手草稿'); return; }
+    currentDialogAction = action; dialogTaskId = task.id;
+    openDialog(action === 'approve' ? '确认同意这笔申请？' : '确认驳回这笔申请？', `<p>你正在以 <strong>李四</strong> 的身份确认以下操作。</p><div class="sheet" style="padding:14px 16px;margin:15px 0"><strong>${task.name}</strong><div class="mono" style="font-size:10px;margin:5px 0 10px">${task.code}</div><div>金额 <strong class="mono">¥ ${money(task.amount)}</strong></div><div style="margin-top:8px">审批意见：${esc(task.opinion)}</div></div><p>仅模拟办理结果与任务清单更新，不会调用后端或影响真实数据。</p>`, `<button class="btn" data-dismiss>返回检查</button><button class="btn primary" data-confirm-decision>确认${action === 'approve' ? '同意' : '驳回'}（模拟）</button>`);
+  }
+  function confirmDecision() {
+    const task = tasks.find(t => t.id === dialogTaskId);
+    if (!task || task.state !== 'pending') return;
+    task.state = currentDialogAction === 'approve' ? 'approved' : 'rejected';
+    if (chats[task.id]) chats[task.id].messages.push({type:'notice', text:`你已${task.state === 'approved' ? '同意' : '驳回'}该申请（模拟）。任务已移至「本次已办」。`});
+    $('#dialog').close(); renderNav(); renderMain(); renderChat(true); notify('模拟办理完成，左侧任务列表已更新');
+  }
+  function history() {
+    const items = Object.entries(chats).map(([key, chat]) => ({key, serial:chat.serial, messages:chat.messages, archived:false})).concat(archives);
+    openDialog('会话历史', '<p style="margin-bottom:12px">按任务 / 页面独立保留。点击返回对应上下文。</p>' + items.map(item => {
+      const task = tasks.find(t => t.id === item.key);
+      const title = task ? task.name : ({overview:'工作概览', reports:'报销单据', advances:'备用金申请'}[item.key]);
+      return `<button class="record-row" data-history="${item.serial}"><span class="record-info"><strong>${title}</strong><small>会话 #${item.serial} · ${item.messages.length} 条消息${item.archived ? ' · 已归档' : ''}</small></span>${icon('chevron')}</button>`;
+    }).join(''));
+  }
+  function newChat() {
+    openDialog('开启新的会话？', '<p>当前对话会保留在会话历史中，新对话继续引用当前任务或页面。业务表单不会清空。</p>', '<button class="btn" data-dismiss>取消</button><button class="btn primary" data-confirm-new>新建会话</button>');
+  }
+  document.addEventListener('click', e => {
+    const button = e.target.closest('button'); if (!button || button.disabled) return;
+    const d = button.dataset;
+    if (d.task) selectTask(d.task);
+    else if (d.view) selectView(d.view);
+    else if (d.filter) { filter = d.filter; renderNav(); }
+    else if (d.tab) { contentTab = d.tab; renderMain(); }
+    else if (d.prompt) send(d.prompt);
+    else if ('applyDraft' in d) fillDraft();
+    else if ('replaceDraft' in d) { $('#dialog').close(); fillDraft(true); }
+    else if (d.source) focusSection('#expense-section');
+    else if (d.decision) prepareDecision(d.decision);
+    else if ('confirmDecision' in d) confirmDecision();
+    else if ('dismiss' in d) $('#dialog').close();
+    else if ('next' in d) { const next = pendingTasks()[0]; if (next) selectTask(next.id); else selectView('overview'); }
+    else if (d.evidence) {
+      const task = currentTask();
+      openDialog(d.evidence === 'invoices' ? '关联票据 · 示例信息' : '报销单材料摘要', `<p>这是交互样稿，没有上传真实票据或附件。</p><div class="fact"><div class="field-label">所属单据</div>${task.name}<br><span class="mono">${task.code}</span></div><div class="fact"><div class="field-label">申请人 / 金额</div>${task.person} · ¥ ${money(task.amount)}</div>${d.evidence === 'invoices' ? task.expenses.map(r => `<div class="fact">${r[1]} · ${r[5]} 张 · ¥ ${money(r[4])}</div>`).join('') : `<div class="fact">${task.purpose}</div>`}<p style="margin-top:18px">实际接入后，此处展示可追溯的票据原件与服务端校验结果。</p>`);
+    }
+    else if ('confirmNew' in d) {
+      const key = scope(), previous = chatForScope(); archives.push({key,...previous,archived:true});
+      chats[key] = {serial:++sessionSerial, messages:[{type:'assistant',text:`新的会话已开始，仍引用「${isTask() ? currentTask().name : pageName()}」。你想先核对什么？`}]};
+      $('#dialog').close(); renderChat(); $('#chat-input').focus();
+    }
+    else if (d.history) {
+      const serial = Number(d.history);
+      const active = Object.entries(chats).find(([,chat]) => chat.serial === serial);
+      const saved = archives.find(chat => chat.serial === serial);
+      const key = active ? active[0] : saved?.key;
+      if (!key) return;
+      if (saved) {
+        const previous = chats[key]; archives = archives.filter(chat => chat.serial !== serial);
+        if (previous) archives.push({key,...previous,archived:true});
+        chats[key] = {serial:saved.serial,messages:saved.messages};
+      }
+      $('#dialog').close(); if (tasks.some(t => t.id === key)) selectTask(key); else selectView(key); setChatVisible(true);
+    }
+  });
+  $('#task-search').addEventListener('input', renderNav);
+  $('#collapse-tasks').addEventListener('click', () => {
+    const collapse = !$('#task-list').hidden; $('#task-list').hidden = collapse; $('#task-controls').hidden = collapse;
+    $('#collapse-tasks').setAttribute('aria-expanded', String(!collapse)); $('#collapse-tasks').setAttribute('aria-label', collapse ? '展开任务列表' : '收起任务列表'); $('#collapse-tasks').style.transform = collapse ? 'rotate(-90deg)' : '';
+  });
+  $('#chat-form').addEventListener('submit', e => { e.preventDefault(); send($('#chat-input').value); });
+  $('#chat-input').addEventListener('input', () => $('#send-message').disabled = !$('#chat-input').value.trim());
+  $('#chat-input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(e.target.value); } });
+  $('#toggle-chat').addEventListener('click', () => setChatVisible($('#workspace').classList.contains('chat-hidden')));
+  $('#close-chat').addEventListener('click', () => { setChatVisible(false); $('#toggle-chat').focus(); });
+  $('#open-nav').addEventListener('click', () => { setChatVisible(false); $('#workspace').classList.add('nav-open'); });
+  $('#shade').addEventListener('click', () => { setChatVisible(false); $('#workspace').classList.remove('nav-open'); });
+  $('#close-dialog').addEventListener('click', () => $('#dialog').close());
+  $('#history').addEventListener('click', history); $('#new-chat').addEventListener('click', newChat);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#dialog').open) { if (window.innerWidth < 1000) setChatVisible(false); $('#workspace').classList.remove('nav-open'); } });
+  const compactScreen = matchMedia('(max-width: 999px)');
+  compactScreen.addEventListener('change', e => { setChatVisible(!e.matches); $('#workspace').classList.remove('nav-open'); });
+  setChatVisible(!compactScreen.matches);
+  renderNav(); renderMain(); renderChat();
+</script>
+</body>
+</html>

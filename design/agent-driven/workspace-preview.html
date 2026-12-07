@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>RMB · 三栏工作台设计预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #e8e8e1; color: #324337; font: 12px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+    header { min-height: 60px; display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; background: #f8f8f3; border-bottom: 1px solid #d3d7cb; padding: 12px 22px; }
+    .title { display: flex; gap: 12px; align-items: center; }
+    .title strong { font-size: 13px; font-weight: 600; }
+    .version { font-size: 10px; color: #788575; padding: 2px 6px; border: 1px solid #d5dacd; border-radius: 3px; }
+    .tools { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+    select, button, a { font: inherit; color: #465740; background: #fff; border: 1px solid #cbd2c1; padding: 5px 9px; border-radius: 4px; text-decoration: none; }
+    button, a, select { cursor: pointer; }
+    :focus-visible { outline: 2px solid #738d60; outline-offset: 3px; }
+    .caption { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin: 22px 24px 13px; color: #71806a; font-size: 10px; }
+    .caption b { color: #41543b; font-weight: 500; }
+    .stage { margin: 0 24px; position: relative; }
+    iframe { position: absolute; top: 0; left: 0; transform-origin: top left; background: #f6f4ee; border: 0; outline: 1px solid #cbd1c2; border-radius: 7px; box-shadow: 0 12px 30px #253b2210; }
+    footer { padding: 20px 24px; font-size: 11px; color: #697961; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    footer b { display: block; color: #3f5437; font-size: 12px; font-weight: 500; margin-bottom: 4px; }
+    .footnote { font-size: 10px; padding: 0 24px 24px; color: #83907b; }
+    @media(max-width:700px) { header { padding: 13px 16px; } .caption { margin: 18px 16px 10px; } .caption span:last-child { display: none; } .stage { margin: 0 16px; } footer { padding: 20px 16px; gap: 14px; } footer b { font-size: 11px; } footer span { font-size: 10px; } .footnote { padding: 0 16px 20px; } }
+  </style>
+</head>
+<body>
+  <header><div class="title"><strong>RMB / Agent 工作台</strong><span class="version">MOCKUP 01</span></div><div class="tools"><label for="size">画布</label><select id="size"><option value="1440,960">桌面 1440 × 960</option><option value="1024,900">笔记本 1024 × 900</option><option value="390,844">移动端 390 × 844</option></select><button id="zoom" aria-pressed="false">1:1 查看</button><a href="workspace-mockup.html" target="_blank" rel="noopener">独立打开 ↗</a></div></header>
+  <div class="caption"><span><b>导航 + 任务</b> / <b>业务工作区</b> / <b>上下文会话</b></span><span id="scale-label"></span></div>
+  <div class="stage" id="stage"><iframe id="frame" src="workspace-mockup.html" title="可交互的 RMB 三栏工作台样稿"></iframe></div>
+  <footer><div><b>01 任务就是入口</b><span>业务菜单保留，任务直接展开。点选任务，不再绕到待办页。</span></div><div><b>02 页面与对话联动</b><span>选中同一业务上下文。助手引用材料、起草意见，页面承载表单。</span></div><div><b>03 决定仍在你手中</b><span>草稿填入不等于审批。本人确认后，任务清单才更新。</span></div></footer>
+  <div class="footnote">交互提案，非已确认产品规则 · 示例数据与预设回复 · 刷新可重置 · 桌面缩放预览可点击操作，编辑建议独立打开。</div>
+  <script>
+    let actualSize = false;
+    function layout() {
+      const [width, height] = document.querySelector('#size').value.split(',').map(Number);
+      const stage = document.querySelector('#stage'), frame = document.querySelector('#frame');
+      const scale = actualSize ? 1 : Math.min(1, stage.clientWidth / width);
+      frame.style.width = width + 'px'; frame.style.height = height + 'px'; frame.style.transform = `scale(${scale})`;
+      stage.style.height = height * scale + 'px';
+      document.querySelector('#scale-label').textContent = `画布 ${width} × ${height} · ${Math.round(scale * 100)}%`;
+      document.querySelector('#zoom').textContent = actualSize ? '适应窗口' : '1:1 查看';
+      document.querySelector('#zoom').setAttribute('aria-pressed', String(actualSize));
+    }
+    document.querySelector('#size').addEventListener('change', layout);
+    document.querySelector('#zoom').addEventListener('click', () => { actualSize = !actualSize; layout(); });
+    window.addEventListener('resize', layout); layout();
+  </script>
+</body>
+</html>
