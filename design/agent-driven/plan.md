@@ -76,7 +76,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 - **共享编排**：`AdvanceApplicationCommands`、`DirectFilingCommands`、`FundMatchOrchestrator`、`ApprovalTaskQuery` 收在 `app/core`，页面通道与助手通道走同一份——匹配后的放款/退款/补付登记顺序只写了一次。
 - **客户端**：`app/agent/dsh` 7 个工具（`rmb_me/applications/application/options/work/read/act`）+ 含领域模型的 `rmb-agent` skill + 契约冒烟。
 
-未落地：网页接入页（令牌仍靠 curl 签发）、角色可见事实矩阵。结清侧（发起 / 声明 / 余额）已于 2026-12-02 进入助手通道。
+未落地：角色可见事实矩阵。结清侧（发起 / 声明 / 余额）已于 2026-12-02 进入助手通道。
 
 
 ## 6. 必须先回 spec 的缺口
@@ -87,7 +87,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 | 令牌即身份 | UC-12-03 只覆盖账号密码登录，RBAC 只有 `(resource, action)`，无 on-behalf-of 维 | 新立用例：双凭证、scope 最小化、确认不在令牌、审计三元组 |
 | 统一待办投影 | 待办已按 [REV-EXP-53](../../domain/doc/decisions/2026-12-01-task-driven-task-entity.md) 统一落 `TSKTask`，项目实现由 [TECH-20261203-01](../../domain/doc/decisions/2026-12-03-case-driven-tasks.md) 改为状态迁移驱动的 Case；`/api/agent/work` 与页面工作台同读任务表 | 已处理：spec 侧由 [流程引擎公共衔接](../../domain/spec/cross-cutting/workflow-integration.md) §1 声明「待办以任务表为准」 |
 | `available_actions` 权威 | 助手侧已收在 `rmb.agent.channel.Actions`；页面侧仍由各 Controller 局部拼 `TaskAction` | 两份口径迟早分叉：要么把 `rmb.agent.channel.Actions` 升为唯一权威并让页面复用，要么写清两者差异 |
-| 接入页缺失 | 助手端报错文案指向"助手接入"页，页面并不存在 | 随 §7 第 1 步补上，或改文案 |
+| 接入页缺失 | 助手端报错文案指向"助手接入"页，页面并不存在 | 已处理：2026-12-07 上线 `/agent-access` 接入页 |
 
 ## 7. 实施顺序
 
@@ -96,7 +96,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 | 1 | 写侧第一档（员工 create/update/submit/revise/abandon）+ `actions` | 已落地 |
 | 2 | 审批与资金侧读写（approve/reject、declare、match、release） | 已落地 |
 | 3 | skill 同时承载「API 说明 + 领域模型」 | 已落地 |
-| 4 | 网页接入页：登录后签发/撤销令牌（现在靠 curl） | 待做 |
+| 4 | 网页接入页：登录后签发/撤销令牌 | 已落地（2026-12-07）：`/agent-access`，能力 read/propose，有效期档位由 `GET /api/agent-tokens/policy` 给出 |
 | 5 | 角色可见事实矩阵 → 结清/报销侧读模型 | 待做（矩阵是一批读模型的唯一输入） |
 | 6 | 网页退场：办理台下线，只留登录、接入、审计 | 待做 |
 

@@ -169,6 +169,22 @@ class AgentTokenIssueTest {
                 "审计不得出现令牌明文");
     }
 
+    // 签发策略：接入页据此生成有效期档位与能力勾选项，边界只由服务端配置决定。
+    // confirm 不在页面可签发范围内——落锤不走令牌；开发测试要 confirm 仍可直接调签发端点。
+    @Test
+    void exposesIssuePolicyForOnboardingPage() throws Exception {
+        MockHttpSession employee = session("E1001");
+
+        mockMvc.perform(get(BASE + "/policy").session(employee))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.defaultTtlSeconds").value(86400))
+                .andExpect(jsonPath("$.minTtlSeconds").value(60))
+                .andExpect(jsonPath("$.maxTtlSeconds").value(86400))
+                .andExpect(jsonPath("$.scopes.length()").value(2))
+                .andExpect(jsonPath("$.scopes[0]").value("read"))
+                .andExpect(jsonPath("$.scopes[1]").value("propose"));
+    }
+
     private MockHttpSession session(String accountId) {
         MockHttpSession session = new MockHttpSession();
         session.setAttribute(AuthInterceptor.SESSION_ACCOUNT_ID, accountId);

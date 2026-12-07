@@ -59,6 +59,8 @@ export type NavNode = NavRoute | NavGroup;
 export const NAV_ROUTES: readonly NavNode[] = [
   // 统一待办入口：审批、资金办理与资金匹配同一页面；无相关权限的账号落在空态说明
   { path: '/', name: '待办', permission: null },
+  // 助手接入：登录即可，令牌只属于本人；没有权限点，也不构成管理入口
+  { path: '/agent-access', name: '助手接入', permission: null },
   { path: '/reimbursement/direct-filings', name: '直报', permission: PERM.fileDirect },
   {
     path: '/advance',

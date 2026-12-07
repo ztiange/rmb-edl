@@ -8,6 +8,7 @@ import AdvanceApplicationsPage from './pages/AdvanceApplicationsPage';
 import AdvanceFilingEditorPage from './pages/AdvanceFilingEditorPage';
 import AdvanceFilingsPage from './pages/AdvanceFilingsPage';
 import AdvanceSettlementsPage from './pages/AdvanceSettlementsPage';
+import AgentAccessPage from './pages/AgentAccessPage';
 import ChangePasswordPage from './pages/ChangePasswordPage';
 import CompanyInfoPage from './pages/CompanyInfoPage';
 import DirectFilingEditorPage from './pages/DirectFilingEditorPage';
@@ -24,6 +25,7 @@ import TodoCenterPage from "./pages/TodoCenterPage";
 // 菜单分组只是组织方式，不产生路由。
 const PAGES: Record<string, ReactNode> = {
   "/": <TodoCenterPage />,
+  "/agent-access": <AgentAccessPage />,
   "/reimbursement/direct-filings": <DirectFilingsPage />,
   "/reimbursement/advance-filings": <AdvanceFilingsPage />,
   "/authorder/advance-applications": <AdvanceApplicationsPage />,

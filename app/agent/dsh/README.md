@@ -35,7 +35,7 @@ java -jar agent/server/target/rmb-agent.jar
 
 ## 2. 签发令牌
 
-页面 UI 不提供助手接入入口；令牌走页面通道的 HTTP 接口签发（需员工自己的会话）：
+页面「助手接入」（`/agent-access`）可签发、查看与撤销令牌；下面是不经页面、直接调 HTTP 的等价写法（脚本与自动化仍可用）：
 
 ```bash
 # 1. 登录，拿会话 cookie

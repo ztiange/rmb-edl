@@ -1,5 +1,6 @@
 import {
   AccountBookOutlined,
+  ApiOutlined,
   BankOutlined,
   CarryOutOutlined,
   FileTextOutlined,
@@ -18,6 +19,7 @@ import { tasksApi } from '../api/tasks';
 // 菜单图标只给一级入口：分组标题与二级页面不带图标，避免同组图标节奏不一致。
 const MENU_ICONS: Record<string, ReactNode> = {
   '/': <CarryOutOutlined />,
+  '/agent-access': <ApiOutlined />,
   '/reimbursement/direct-filings': <FileTextOutlined />,
   '/advance': <AccountBookOutlined />,
   '/fundexecution': <BankOutlined />,
