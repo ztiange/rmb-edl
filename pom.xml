@@ -41,14 +41,6 @@
         <type>pom</type>
         <scope>import</scope>
       </dependency>
-      <!-- 运行时 BOM 5.0.1 把 jackson-annotations 钉在 2.8.0，而 Boot 4 自带的
-           Jackson 3（tools.jackson 3.1.7）要求注解 >= 2.21（JsonSerializeAs）。
-           在运行时 BOM 修正前由本工程显式覆盖。 -->
-      <dependency>
-        <groupId>com.fasterxml.jackson.core</groupId>
-        <artifactId>jackson-annotations</artifactId>
-        <version>2.21</version>
-      </dependency>
     </dependencies>
   </dependencyManagement>
 </project>

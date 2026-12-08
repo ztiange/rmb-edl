@@ -3,5 +3,5 @@
 # 缺失或 sha256 不符即失败，不回退到别的 checkout 的构建产物。
 # 换版本：lang-edl-v5 侧先 ./release.sh --compiler <version> --ref <commit>，再改下面三项。
 version=5.0.1
-sha256=c0ff55582e91bc7e84894b92a312215784622e19e675319b4f48e19f41842d8a
-source=49ffdaadacf020ad3a2453647a416f62de6e187c
+sha256=19d239a1e50f14e683a9cf65c0038a75ed416c2527786cd1fe9376b726179f5f
+source=e6c238106c6919b139447205edc3ebec26a7e985
