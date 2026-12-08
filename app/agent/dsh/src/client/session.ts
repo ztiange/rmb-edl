@@ -22,13 +22,18 @@ export const REFERENCE_SOURCE = 'rmbWorkbench' as RetainSource
 
 /**
  * 跟随会话 id 维护一个活引用。
- * @param ctx resolve 到 client context 的函数（apply 期间才能拿到，故用 getter）
+ *
+ * `ctx` 传**值**而不是 getter：effect 的依赖里放一个每次渲染都新建的函数，会让 effect
+ * 每轮渲染都重跑一次——retain 出一个新引用、setState、再渲染，实测在没有任何交互时
+ * 也把主线程占满（3 秒窗口里脚本时间约 2.9 秒）。client context 在 apply 期间就位、
+ * 之后同一个对象不变，所以直接按值比较即可。
+ * @param ctx client context；还没就绪时为 null
  * @param sessionId 当前要显示的会话；null 表示没有
  * @param onError 引用拿不到时的回调
  * @returns 可直接交给 `SessionProvider` 的引用
  */
 export function useSessionReference(
-  ctx: () => ClientContext | null,
+  ctx: ClientContext | null,
   sessionId: string | null,
   onError: (message: string) => void,
 ): SessionRef | null {
@@ -40,7 +45,7 @@ export function useSessionReference(
   const drainable = useRef<SessionRef[]>([])
 
   useEffect(() => {
-    const client = ctx()
+    const client = ctx
     if (!client || sessionId === null) {
       const previous = live.current
       live.current = null

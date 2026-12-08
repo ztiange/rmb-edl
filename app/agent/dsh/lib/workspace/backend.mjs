@@ -61,7 +61,10 @@ export function workspaceErrorOf(error) {
   if (error instanceof WorkspaceError) return error
   if (error instanceof AgentApiError) {
     const message = error.message ?? `助手通道请求失败（${error.status}）`
-    if (error.status === 401) return new WorkspaceError(401, 'agent-token', message, error.data)
+    if (error.status === 401) {
+      const hint = error.code === 'AGENT_TOKEN_REQUIRED' ? '' : '（重新签发令牌并重启 DSH 实例后再试）'
+      return new WorkspaceError(401, 'agent-token', `${message}${hint}`, error.data)
+    }
     if (error.status === 403) return new WorkspaceError(403, 'forbidden', message, error.data)
     if (error.status === 404) return new WorkspaceError(404, 'not-found', message, error.data)
     if (error.status === 428) return new WorkspaceError(409, 'confirmation-required', message, error.data)
@@ -125,6 +128,60 @@ export async function loadTasks({ client } = {}) {
   }
   const items = Array.isArray(raw?.items) ? raw.items.map(taskOf) : missingItems(raw)
   return { asOf: textOrNull(raw?.asOf) ?? new Date().toISOString(), items }
+}
+
+/**
+ * 读本人名下备用金申请的一页（只读）。
+ *
+ * 分页语义与后端一致：page 从 0 开始，不返回总数，只给 hasMore；
+ * 回显后端实际使用的 page／size，浏览器不按请求参数自己推。
+ * @param {{ page?: number, size?: number, client?: ReturnType<typeof createAgentClient> }} [options]
+ * @returns {Promise<{ asOf: string, page: number, size: number, hasMore: boolean, items: unknown[] }>}
+ */
+export async function loadApplications({ page = 0, size = 20, client } = {}) {
+  const api = client ?? createAgentClient()
+  let raw
+  try {
+    raw = await api.applications({ page, size }, correlationId('workspace-applications'))
+  } catch (error) {
+    throw workspaceErrorOf(error)
+  }
+  if (!Array.isArray(raw?.items)) {
+    throw new WorkspaceError(502, 'backend-contract', '申请列表没有 items 数组')
+  }
+  return {
+    asOf: textOrNull(raw?.asOf) ?? new Date().toISOString(),
+    page: Number.isSafeInteger(raw?.page) ? raw.page : page,
+    size: Number.isSafeInteger(raw?.size) ? raw.size : size,
+    hasMore: raw?.hasMore === true,
+    items: raw.items.filter((item) => item !== null && typeof item === 'object'),
+  }
+}
+
+/**
+ * 读本人一笔备用金申请的详情（只读；他人的单据由后端按不存在处理）。
+ * @param {{ applicationId: number, client?: ReturnType<typeof createAgentClient> }} options
+ * @returns {Promise<{ asOf: string, application: Record<string, unknown> }>}
+ */
+export async function loadApplication(options) {
+  const { applicationId, client } = options ?? {}
+  if (!Number.isSafeInteger(applicationId) || applicationId <= 0) {
+    throw new WorkspaceError(400, 'bad-application-id', '缺少申请 id')
+  }
+  const api = client ?? createAgentClient()
+  let raw
+  try {
+    raw = await api.application(applicationId, correlationId('workspace-application'))
+  } catch (error) {
+    throw workspaceErrorOf(error)
+  }
+  if (raw?.application === null || typeof raw?.application !== 'object') {
+    throw new WorkspaceError(502, 'backend-contract', '申请详情没有 application 对象')
+  }
+  return {
+    asOf: textOrNull(raw?.asOf) ?? new Date().toISOString(),
+    application: raw.application,
+  }
 }
 
 /**

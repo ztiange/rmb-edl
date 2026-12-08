@@ -10,6 +10,8 @@
 #   scripts/rmb-workspace.sh start         缺什么起什么（幂等，不会重启在跑的）
 #   scripts/rmb-workspace.sh watch [秒]    每 N 秒巡检一次，掉了就补（默认 15 秒）
 #   scripts/rmb-workspace.sh stop          停两个工作台实例（不动数据库与业务通道）
+#   scripts/rmb-workspace.sh reissue [E1001|E1002|all]
+#                                          重签助手令牌并重启对应实例（令牌过期/撤销后的恢复路径）
 #
 # 约定：
 #   - 端口与数据库名来自 scripts/rmb-slot.sh（worktree 隔离），不写死；
@@ -41,6 +43,19 @@ warn() { printf '⚠️  %s\n' "$*" >&2; }
 
 listening() { lsof -nP -iTCP:"$1" -sTCP:LISTEN >/dev/null 2>&1; }
 pid_of() { lsof -nP -tiTCP:"$1" -sTCP:LISTEN 2>/dev/null | head -1; }
+
+# 停一个实例并等端口真正释放；host 只从进程环境读令牌，重签必须重启进程
+stop_instance() {
+  local port="$1" pid
+  pid="$(pid_of "$port")"
+  [ -n "$pid" ] || return 0
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 1 20); do listening "$port" || return 0; sleep 0.5; done
+  kill -9 "$pid" 2>/dev/null || true
+  listening "$port" || return 0
+  warn "端口 ${port} 仍未释放（PID ${pid}）"
+  return 1
+}
 
 # 一个部件是否"真的能用"：端口在听，且业务端点给出预期状态码（不是 5xx/000）
 http_code() { curl -s -o /dev/null --noproxy '*' --max-time 3 -w '%{http_code}' "$1" 2>/dev/null || true; }
@@ -289,10 +304,38 @@ cmd_stop() {
   for spec in "${INSTANCES[@]}"; do
     local rest port
     rest="${spec#*:}"; port="${rest%%:*}"
-    local pid
-    pid="$(pid_of "$port")"
-    if [ -n "$pid" ]; then kill "$pid" 2>/dev/null && info "停了端口 ${port}（PID ${pid}）"; fi
+    if [ -n "$(pid_of "$port")" ]; then
+      stop_instance "$port" && info "停了端口 ${port}"
+    fi
   done
+}
+
+# 重签令牌并重启实例。令牌过期或撤销后，这是唯一恢复路径：
+# host 启动时把令牌读进环境，页面里没有续期端点。
+cmd_reissue() {
+  local wanted="${1:-all}"
+  case "$wanted" in
+    all|E1001|E1002) ;;
+    *) echo "用法：$0 reissue [E1001|E1002|all]" >&2; return 2 ;;
+  esac
+  local failed=0
+  for spec in "${INSTANCES[@]}"; do
+    local account="${spec%%:*}" rest port password
+    rest="${spec#*:}"; port="${rest%%:*}"
+    password="${spec#*:*:*:}"
+    if [ "$wanted" != "all" ] && [ "$wanted" != "$account" ]; then continue; fi
+    info "${account}：停实例（${port}）"
+    stop_instance "$port" || true
+    rm -f "$STATE/tokens/$account.token"
+    if ! token_for "$account" "$password" >/dev/null; then
+      warn "${account}：重签失败（页面通道是否在跑？）"
+      failed=1
+      continue
+    fi
+    info "${account}：已重签，重启实例"
+    start_instance "$spec" || failed=1
+  done
+  return "$failed"
 }
 
 case "${1:-status}" in
@@ -300,5 +343,6 @@ case "${1:-status}" in
   start) start_all ;;
   watch) shift || true; cmd_watch "${1:-15}" ;;
   stop) cmd_stop ;;
-  *) echo "用法：$0 {status|start|watch [秒]|stop}" >&2; exit 2 ;;
+  reissue) shift || true; cmd_reissue "${1:-all}" ;;
+  *) echo "用法：$0 {status|start|watch [秒]|stop|reissue [账号|all]}" >&2; exit 2 ;;
 esac

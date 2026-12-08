@@ -20,12 +20,16 @@ import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
-import { bindSession } from './api'
-import { ApplicationForm } from './application-form'
-import type { DraftProposal } from './api'
-import { DetailCard, actionsOf, blockedReasonOf, type ActionInfo } from './renderers'
+import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
+import { bindSession, composeReferenceQuestion, sendDraftHandoff } from './api'
+import { FilingEditor } from './filing-editor'
+import { MatchEditor } from './match-editor'
+import { ObjectForm } from './object-form'
+import { ApplicationDetailToolView, ApplicationListToolView } from './toolviews'
+import type { ApplicationFacts, DraftProposal, FormSpec, WireTaskDetail } from './api'
+import { APPLICATION_STATUS, DetailCard, actionsOf, blockedReasonOf, type ActionInfo } from './renderers'
 import { useSessionReference, type SessionRef } from './session'
-import { isSupportedTask, taskTypeLabel, workbench, type MenuId } from './store'
+import { isSupportedTask, taskTypeLabel, workbench, type MenuId, type PendingReference } from './store'
 
 export const name = 'rmb-workspace'
 export const inject = ['slots', 'layout', 'sessions']
@@ -122,6 +126,10 @@ const STYLES = `
 .rmb-btn-primary { border-color: #173229; background: #173229; color: #f4e8cf; }
 .rmb-btn-primary:hover { border-color: #2c493d; background: #2c493d; }
 .rmb-action-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+.rmb-handoff { margin: 10px 0 4px; padding: 10px 12px; border: 1px dashed #d8d3c4; border-radius: 4px; }
+.rmb-handoff-title { font-size: 12px; font-weight: 600; color: #43514b; }
+.rmb-handoff-fields { display: flex; gap: 14px; flex-wrap: wrap; margin: 6px 0; }
+.rmb-check { display: flex; align-items: center; gap: 5px; font-size: 12px; color: #43514b; cursor: pointer; }
 .rmb-confirm { display: flex; flex-direction: column; gap: 6px; }
 .rmb-confirm-title { margin: 0; font-size: 13px; font-weight: 600; }
 .rmb-input { border: 1px solid #cdc8ba; border-radius: 4px; background: #fff; padding: 6px 8px; font: inherit; font-size: 12px; min-width: 200px; }
@@ -138,7 +146,55 @@ const STYLES = `
 .rmb-kv dt { color: #7b8a83; }
 .rmb-kv dd { margin: 0; color: #2b3a33; word-break: break-word; }
 .rmb-facts { max-height: 320px; overflow: auto; border-top: 1px dashed #e2e0d8; padding-top: 8px; }
+.rmb-filing { display: flex; flex-direction: column; gap: 12px; }
+.rmb-filing-block { display: flex; flex-direction: column; gap: 6px; padding-top: 8px; border-top: 1px dashed #e2e0d8; }
+.rmb-filing-head { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.rmb-filing-head .rmb-btn { margin-left: auto; }
+.rmb-filing-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.rmb-filing-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rmb-filing-list li .rmb-btn { margin-left: auto; }
+.rmb-filing-row { display: flex; flex-direction: column; gap: 8px; padding: 8px 10px; border: 1px solid #e2e0d8; border-radius: 4px; background: #fdfdfa; }
+.rmb-filing-row-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
+.rmb-filing-row-head .rmb-btn { margin-left: auto; }
 .rmb-loading { font-size: 12px; color: #7b8a83; }
+.rmb-browse-head { display: flex; align-items: center; gap: 10px; }
+.rmb-browse-head h3 { margin: 0; font-size: 14px; }
+.rmb-browse-head .rmb-btn { margin-left: auto; }
+.rmb-list { display: flex; flex-direction: column; border: 1px solid #e2e0d8; border-radius: 6px; background: #fff; overflow: hidden; max-width: 760px; }
+.rmb-list-row { display: flex; align-items: stretch; gap: 8px; padding-right: 10px; border-top: 1px solid #f0eee6; }
+.rmb-list-row:first-child { border-top: 0; }
+.rmb-list-row:hover { background: #f7f5ee; }
+.rmb-list-open { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; padding: 10px 14px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.rmb-list-main { display: flex; align-items: baseline; gap: 12px; }
+.rmb-list-purpose { font-size: 13px; color: #23312b; }
+.rmb-list-amount { margin-left: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+.rmb-list-sub { display: flex; gap: 12px; font-size: 11px; color: #7b8a83; }
+.rmb-ref-toggle { align-self: center; white-space: nowrap; }
+.rmb-pager { display: flex; align-items: center; gap: 10px; font-size: 12px; color: #7b8a83; }
+.rmb-pager .rmb-btn { align-self: auto; }
+.rmb-detail-head { display: flex; align-items: center; gap: 10px; }
+.rmb-detail-head .rmb-ref-toggle { margin-left: auto; }
+.rmb-refs { flex: 0 0 auto; display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-bottom: 1px solid #e2e0d8; background: #faf6ea; }
+.rmb-refs-head { display: flex; align-items: baseline; gap: 8px; font-size: 12px; }
+.rmb-refs-head .rmb-muted { font-size: 11px; }
+.rmb-ref-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.rmb-ref-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 6px 3px 8px; border: 1px solid #d8cfb4; border-radius: 999px; background: #fff; font-size: 11px; color: #43514b; }
+.rmb-ref-remove { border: 0; background: none; padding: 0 2px; font: inherit; font-size: 13px; line-height: 1; color: #7b8a83; cursor: pointer; }
+.rmb-ref-remove:hover { color: #b4573f; }
+.rmb-ref-question { width: 100%; min-width: 0; resize: vertical; }
+.rmb-refs .rmb-action-row { margin: 0; }
+.rmb-refs .rmb-muted { font-size: 11px; }
+.rmb-tool-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid #e2e0d8; border-radius: 6px; background: #fff; padding: 10px 12px; font-size: 12px; }
+.rmb-tool-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.rmb-tool-head strong { font-size: 12px; }
+.rmb-tool-head .rmb-muted { font-size: 11px; }
+.rmb-tool-card p { margin: 0; }
+.rmb-tool-card details { font-size: 11px; color: #5c6a63; }
+.rmb-tool-list { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.rmb-tool-item { display: flex; justify-content: space-between; gap: 8px; border: 1px solid #ece9df; border-radius: 4px; background: #fdfdfa; padding: 5px 8px; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.rmb-tool-item:hover { background: #f4f1e7; }
+.rmb-tool-item span:last-child { color: #7b8a83; white-space: nowrap; }
+.rmb-tool-raw { margin: 4px 0 0; max-height: 160px; overflow: auto; font-size: 11px; white-space: pre-wrap; word-break: break-word; color: #5c6a63; }
 `
 
 interface PanelSessionSeat {
@@ -243,7 +299,7 @@ function Sidebar(props: {
             type="button"
             className="rmb-nav-item"
             aria-current={state.menu === menu.id ? 'page' : undefined}
-            onClick={() => workbench.setMenu(menu.id)}
+            onClick={() => void workbench.openMenu(menu.id)}
           >
             {menu.label}
           </button>
@@ -258,13 +314,25 @@ function Sidebar(props: {
           </button>
         </div>
         <div className="rmb-new-row">
-          <button
-            type="button"
-            className="rmb-btn rmb-btn-primary rmb-btn-block"
-            onClick={() => void workbench.startNewApplication().catch((error) => workbench.sessionFailed(String(error)))}
-          >
-            + 新建备用金申请
-          </button>
+          {(state.formSpecs ?? [])
+            .filter((spec) => spec.creatable)
+            .map((spec) => (
+              <button
+                key={spec.objectType}
+                type="button"
+                className="rmb-btn rmb-btn-primary rmb-btn-block"
+                onClick={() =>
+                  void workbench.startCreate(spec.objectType).catch((error) => workbench.sessionFailed(String(error)))
+                }
+              >
+                + {spec.createLabel ?? spec.title}
+              </button>
+            ))}
+          {state.specError === null ? null : (
+            <p className="rmb-task-hint" data-tone="error">
+              表单规格读取失败：{state.specError}
+            </p>
+          )}
         </div>
         {tasks.phase === 'loading' && tasks.items.length === 0 ? (
           <p className="rmb-task-hint">正在读取任务…</p>
@@ -357,6 +425,18 @@ function StatusBanners(): ReactNode {
     }
     return null
   }
+  if (value.token.invalid === true || (value.token.configured && value.error?.code === 'agent-token')) {
+    return (
+      <div className="rmb-banner" data-tone="error">
+        <strong>助手令牌已失效</strong>
+        <p>{value.error?.message ?? '令牌已过期或被撤销，读与写都会被拒绝。'}</p>
+        <p>
+          到页面通道「助手接入」重新签发，然后运行 <code>scripts/rmb-workspace.sh reissue</code>
+          （或重启对应 DSH 实例）；host 只从进程环境读取令牌，不支持在页面内续期。
+        </p>
+      </div>
+    )
+  }
   return (
     <div className="rmb-banner" data-tone="error">
       <strong>工作台后端未就绪</strong>
@@ -373,9 +453,11 @@ function StatusBanners(): ReactNode {
  *
  * 两种情形共用一张卡：表单已经开着就「采用并填入」；表单没开（比如在草稿任务页说
  * 「修改金额到 4000」）就先「打开修改并填入」——打开的表单预填建议值，之后和新建时一样可改可存。
+ * 字段名按 host 给的目标表单规格显示；规格里没有的键原样显示，不假装认识。
  */
 function ProposalCard(props: {
   proposal: DraftProposal
+  spec: FormSpec | null
   canOpenEditor: boolean
   onApply: () => void
   onDismiss: () => void
@@ -384,12 +466,16 @@ function ProposalCard(props: {
   return (
     <section className="rmb-proposal" role="group" aria-label="助手的填表建议">
       <p className="rmb-proposal-title">
-        {props.canOpenEditor ? '助手建议修改这张申请（还没打开表单）' : '助手的填表建议（还没填进表单）'}
+        {props.canOpenEditor
+          ? `助手建议修改${props.spec === null ? '这张单据' : `这张${props.spec.title}`}（还没打开表单）`
+          : '助手的填表建议（还没填进表单）'}
       </p>
       <ul className="rmb-proposal-fields">
-        {fields.purpose === undefined ? null : <li>事由：{fields.purpose}</li>}
-        {fields.costCenter === undefined ? null : <li>费用归属：{fields.costCenter}</li>}
-        {fields.amount === undefined ? null : <li>金额：{fields.amount}</li>}
+        {Object.entries(fields).map(([key, value]) => (
+          <li key={key}>
+            {props.spec?.fields.find((field) => field.key === key)?.label ?? key}：{value}
+          </li>
+        ))}
       </ul>
       <div className="rmb-action-row">
         <button type="button" className="rmb-btn rmb-btn-primary" onClick={props.onApply}>
@@ -404,18 +490,235 @@ function ProposalCard(props: {
   )
 }
 
+/** 改稿/修订时的初值：按表单规格的字段从对象事实里取，不写死字段名。 */
+function initialOf(spec: FormSpec, detail: WireTaskDetail | undefined): Record<string, string> {
+  const facts = (detail?.detail ?? {}) as Record<string, unknown>
+  const initial: Record<string, string> = {}
+  for (const field of spec.fields) {
+    const value = facts[field.key]
+    initial[field.key] = typeof value === 'string' || typeof value === 'number' ? String(value) : ''
+  }
+  return initial
+}
+
+/** 申请金额：后端给十进制字符串，这里只格式化，不改口径。 */
+function applicationAmount(facts: ApplicationFacts): string {
+  const amount = typeof facts.amount === 'string' ? facts.amount.trim() : ''
+  if (amount === '') return '金额未知'
+  const numeric = Number(amount)
+  const shown = Number.isFinite(numeric)
+    ? numeric.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : amount
+  const currency = typeof facts.currency === 'string' && facts.currency.trim() !== '' ? facts.currency : 'CNY'
+  return `${shown} ${currency}`
+}
+
+function applicationStatus(facts: ApplicationFacts): string {
+  const raw = typeof facts.status === 'string' ? facts.status.trim() : ''
+  if (raw === '') return '状态未知'
+  return APPLICATION_STATUS[raw] ?? raw
+}
+
+/** 引用标签只供人核对；发送时 host 会按 id 重读，不以这段文字作为事实。 */
+function applicationRefLabel(facts: ApplicationFacts): string {
+  const purpose =
+    typeof facts.purpose === 'string' && facts.purpose.trim() !== '' ? facts.purpose.trim() : `申请 #${facts.id}`
+  return `${purpose} · ${applicationAmount(facts)}`
+}
+
+function applicationReference(facts: ApplicationFacts): PendingReference {
+  return { objectType: 'expenseApplication', objectId: facts.id, label: applicationRefLabel(facts) }
+}
+
+/**
+ * 备用金申请浏览页（只读）。
+ *
+ * 列表与详情是两次独立读取：点开一笔不重新拉列表，退回来也不重新请求。
+ * 页面上没有任何写业务的动作——真提交仍走办理或页面通道。
+ */
+function ApplicationBrowse(): ReactNode {
+  const state = useWorkbench()
+  const list = state.applications
+  const detail = state.applicationDetail
+  const references = workbench.currentReferences()
+  const isReferenced = (applicationId: number): boolean =>
+    references.some((item) => item.objectType === 'expenseApplication' && item.objectId === applicationId)
+  const toggleReference = (facts: ApplicationFacts): void => workbench.toggleReference(applicationReference(facts))
+
+  if (detail.phase !== 'idle') {
+    return (
+      <>
+        <div className="rmb-detail-head">
+          <button
+            type="button"
+            className="rmb-btn"
+            onClick={() => {
+              // 直接打开的详情背后可能还没有列表：退回时补读第一页，别把空缓存说成「暂无申请」
+              if (list.phase === 'idle') void workbench.openApplications(0)
+              else workbench.closeApplication()
+            }}
+          >
+            ← 返回列表
+          </button>
+          <span className="rmb-muted">申请 #{detail.applicationId}</span>
+          {detail.phase === 'ready' && detail.application !== undefined ? (
+            <button
+              type="button"
+              className="rmb-btn rmb-ref-toggle"
+              aria-pressed={isReferenced(detail.application.id)}
+              onClick={() => {
+                if (detail.application !== undefined) toggleReference(detail.application)
+              }}
+            >
+              {isReferenced(detail.application.id) ? '移出提问' : '就此提问'}
+            </button>
+          ) : null}
+        </div>
+        {detail.phase === 'loading' ? <p className="rmb-loading">正在读取申请详情…</p> : null}
+        {detail.phase === 'error' ? (
+          <div className="rmb-banner" data-tone="error">
+            <strong>申请详情读取失败</strong>
+            <p>{detail.error}</p>
+            <div className="rmb-action-row">
+              <button
+                type="button"
+                className="rmb-btn"
+                disabled={detail.applicationId === null}
+                onClick={() => {
+                  if (detail.applicationId !== null) void workbench.openApplication(detail.applicationId)
+                }}
+              >
+                重试
+              </button>
+            </div>
+          </div>
+        ) : null}
+        {detail.phase === 'ready' && detail.application !== undefined ? (
+          <>
+            <DetailCard objectType="expenseApplication" facts={detail.application} blockedReason={null} />
+            <p className="rmb-muted">事实读取于 {clockOf(detail.asOf ?? null)}；这里只读，不改变申请状态。</p>
+          </>
+        ) : null}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <div className="rmb-browse-head">
+        <h3>备用金申请</h3>
+        <span className="rmb-muted">只显示本人可见的申请；选中「就此提问」不会自动发送</span>
+        <button
+          type="button"
+          className="rmb-btn"
+          disabled={list.phase === 'loading'}
+          onClick={() => void workbench.openApplications(list.page, list.size)}
+        >
+          刷新
+        </button>
+      </div>
+      {list.phase === 'error' ? (
+        <div className="rmb-banner" data-tone="error">
+          <strong>申请列表读取失败</strong>
+          <p>{list.error}</p>
+          <div className="rmb-action-row">
+            <button type="button" className="rmb-btn" onClick={() => void workbench.openApplications(list.page, list.size)}>
+              重试
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {list.phase === 'loading' && list.items.length === 0 ? <p className="rmb-loading">正在读取申请列表…</p> : null}
+      {list.phase !== 'error' && list.items.length > 0 ? (
+        <div className="rmb-list" aria-label="备用金申请列表">
+          {list.items.map((item) => (
+            <div key={item.id} className="rmb-list-row">
+              <button
+                type="button"
+                className="rmb-list-open"
+                onClick={() => void workbench.openApplication(item.id)}
+              >
+                <span className="rmb-list-main">
+                  <span className="rmb-list-purpose">
+                    {typeof item.purpose === 'string' && item.purpose.trim() !== '' ? item.purpose : `申请 #${item.id}`}
+                  </span>
+                  <span className="rmb-list-amount">{applicationAmount(item)}</span>
+                </span>
+                <span className="rmb-list-sub">
+                  <span>{applicationStatus(item)}</span>
+                  <span>#{item.id}</span>
+                  {typeof item.submittedAt === 'string' && item.submittedAt !== '' ? (
+                    <span>提交于 {clockOf(item.submittedAt)}</span>
+                  ) : null}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="rmb-btn rmb-ref-toggle"
+                aria-pressed={isReferenced(item.id)}
+                onClick={() => toggleReference(item)}
+              >
+                {isReferenced(item.id) ? '移出提问' : '就此提问'}
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {list.phase === 'ready' && list.items.length === 0 ? <p className="rmb-muted">本人名下暂无备用金申请。</p> : null}
+      {list.phase !== 'error' && (list.page > 0 || list.hasMore) ? (
+        <div className="rmb-pager">
+          <button
+            type="button"
+            className="rmb-btn"
+            disabled={list.page === 0 || list.phase === 'loading'}
+            onClick={() => void workbench.openApplications(list.page - 1, list.size)}
+          >
+            上一页
+          </button>
+          <span>第 {list.page + 1} 页</span>
+          <button
+            type="button"
+            className="rmb-btn"
+            disabled={!list.hasMore || list.phase === 'loading'}
+            onClick={() => void workbench.openApplications(list.page + 1, list.size)}
+          >
+            下一页
+          </button>
+          <span>每页 {list.size} 条 · 不显示总数，翻到没有为止</span>
+        </div>
+      ) : null}
+      {list.asOf !== undefined ? <p className="rmb-muted">列表读取于 {clockOf(list.asOf)}</p> : null}
+    </>
+  )
+}
+
 function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
   const state = useWorkbench()
   const { selection, tasks, status } = state
   const [busy, setBusy] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [pendingAction, setPendingAction] = useState<ActionInfo | null>(null)
+  /** 人工匹配的流水组：重试确认时必须带同一组，不能第二次再挑。 */
+  const [pendingStatementIds, setPendingStatementIds] = useState<number[] | null>(null)
   const [comment, setComment] = useState('')
 
   const [confirmBusy, setConfirmBusy] = useState(false)
   const [confirmError, setConfirmError] = useState<string | null>(null)
   const [pendingAbandon, setPendingAbandon] = useState(false)
   const [abandonReason, setAbandonReason] = useState('')
+  const [refQuestion, setRefQuestion] = useState('')
+  const [refBusy, setRefBusy] = useState(false)
+  const [refError, setRefError] = useState<string | null>(null)
+  const [refNote, setRefNote] = useState<string | null>(null)
+  // 换任务就清掉面板本地的「正在办什么」：待确认动作、备注、作废原因都属于上一条任务
+  useEffect(() => {
+    setPendingAction(null)
+    setPendingStatementIds(null)
+    setComment('')
+    setConfirmError(null)
+    setPendingAbandon(false)
+    setAbandonReason('')
+  }, [selection.taskId])
   const Provider = props.SessionProvider
   const renderFactory = props.renderFactorySlot
   const task = tasks.items.find((item) => item.taskId === selection.taskId)
@@ -423,24 +726,32 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
 
   // 会话引用：跟随 store 里的 sessionId（换任务/换历史会话都只是换它）
   const session = useSessionReference(
-    () => clientCtx,
+    clientCtx,
     state.sessionId ?? state.pageSessionId,
     useCallback((message: string) => workbench.sessionFailed(message), []),
   )
+  const referenceSessionId = state.sessionId ?? state.pageSessionId
+  // 换会话就是换一份待发引用：问题草稿与上一轮提示都不跟过去
+  useEffect(() => {
+    setRefQuestion('')
+    setRefError(null)
+    setRefNote(null)
+  }, [referenceSessionId])
 
-  // 开表单时如果还没有会话，就建一条「页面会话」：可以边聊边填，不绑定任何任务
+  // 开表单或打开浏览页时如果还没有会话，就建一条「页面会话」：
+  // 可以边聊边看/边填，不绑定任何任务（助手通过它做导航与提问）。
   useEffect(() => {
     const ctx = clientCtx
     if (ctx === null) return
-    if (state.editing === null) return
+    if (state.editing === null && state.menu !== 'advances') return
     if (state.sessionId !== null || state.pageSessionId !== null) return
     void ctx.sessions
       .create()
       .then((created) => workbench.setPageSession(String(created)))
       .catch(() => {
-        // 建不出来就只是没有会话可用，不影响填表
+        // 建不出来就只是没有会话可用，不影响浏览或填表
       })
-  }, [state.editing, state.sessionId, state.pageSessionId])
+  }, [state.editing, state.menu, state.sessionId, state.pageSessionId])
 
   const startNewSession = useCallback(async (): Promise<void> => {
     const ctx = clientCtx
@@ -462,24 +773,182 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
   }, [busy, selection.taskId])
 
   const actions = detail === undefined ? [] : actionsOf(detail.detail)
+  const specs = state.formSpecs ?? []
+  /** 这条任务的对象类型有没有可编辑表单（没有就不给「修改」入口，不假装能改）。 */
+  const taskSpec = detail?.objectType == null ? null : (specs.find((spec) => spec.objectType === detail.objectType) ?? null)
   /** 这条任务的申请对象能不能在工作台里改（草稿 / 驳回后修订）。 */
   const draftMode: 'update' | 'revise' = actions.some((item) => item.action === 'revise') ? 'revise' : 'update'
-  const editable = actions.some((item) => item.action === 'update' || item.action === 'revise')
+  const editable =
+    taskSpec !== null && actions.some((item) => item.action === 'update' || item.action === 'revise')
+  /** 正在编辑的表单规格；类型没登记就如实说明。 */
+  const editingSpec =
+    state.editing === null ? null : (specs.find((spec) => spec.objectType === state.editing?.objectType) ?? null)
+
+  /**
+   * 「草稿交给助手」（§3.4）：只发员工勾选的字段，正文与校验都在 host。
+   *
+   * 三步是有意的：host 先核对对象归属、按白名单清洗并生成带「未保存」标识的正文；
+   * 浏览器再把这段正文原样送进会话（`beginSubmission` 先落本地回显，`prompt` 用同一个
+   * requestId 送达）。浏览器不自己拼措辞，也不会顺手把整张表单发出去。
+   */
+  const sendDraft = useCallback(
+    async (fields: Record<string, string>): Promise<string> => {
+      const sessionId = state.sessionId ?? state.pageSessionId
+      const editing = state.editing
+      const reference = session
+      if (editing === null) throw new Error('表单已经关闭，没有可发送的草稿')
+      if (sessionId === null || reference === null) throw new Error('会话还没准备好，稍后再试')
+
+      const handoff = await sendDraftHandoff({ sessionId, objectId: editing.objectId, fields })
+      const binding = await reference.ready
+      const handle = binding.session.beginSubmission({ mode: 'queue', text: handoff.text, attachments: [] })
+      try {
+        const admitted = await binding.session.prompt(
+          [{ type: 'text', text: handoff.text }],
+          'queue',
+          undefined,
+          handle.requestId,
+        )
+        if (!admitted.ok) throw new Error(`助手没收到：${admitted.error.message}`)
+      } catch (failure) {
+        handle.abandon()
+        throw failure
+      }
+
+      const labelOfKey = (key: string): string =>
+        editingSpec?.fields.find((field) => field.key === key)?.label ?? key
+      const sent = Object.entries(handoff.fields).map(([key, value]) => `${labelOfKey(key)} ${value}`)
+      const dropped = Object.keys(fields)
+        .filter((key) => handoff.fields[key] === undefined)
+        .map(labelOfKey)
+      return (
+        `已发给助手（未保存）：${sent.join('、')}` +
+        (dropped.length > 0 ? `；没发出去（空或格式不对）：${dropped.join('、')}` : '')
+      )
+    },
+    [state.sessionId, state.pageSessionId, state.editing, session, editingSpec],
+  )
+  const pendingReferences = workbench.currentReferences()
+
+  /**
+   * 「引用提问」：问题与所选申请一起作为同一条用户消息。
+   *
+   * host 先按当前身份逐条重读、核对绑定范围并生成正文；浏览器只把正文原样送进会话。
+   * 发送失败保留待发引用；发送成功才清——不能让员工以为已经问出去了。
+   */
+  const sendReferenceQuestion = async (): Promise<void> => {
+    const sessionId = state.sessionId ?? state.pageSessionId
+    const sessionRef = session
+    const references = workbench.currentReferences()
+    const question = refQuestion.trim()
+    if (sessionId === null || sessionRef === null) {
+      setRefError('会话还没准备好，稍后再试')
+      return
+    }
+    if (references.length === 0) {
+      setRefError('先从列表或详情里选一笔申请')
+      return
+    }
+    if (question === '') {
+      setRefError('先写下要问的问题')
+      return
+    }
+    setRefBusy(true)
+    setRefError(null)
+    setRefNote(null)
+    try {
+      const handoff = await composeReferenceQuestion({
+        sessionId,
+        question,
+        references: references.map((item) => ({ objectType: item.objectType, objectId: item.objectId })),
+      })
+      const binding = await sessionRef.ready
+      const handle = binding.session.beginSubmission({ mode: 'queue', text: handoff.text, attachments: [] })
+      try {
+        const admitted = await binding.session.prompt(
+          [{ type: 'text', text: handoff.text }],
+          'queue',
+          undefined,
+          handle.requestId,
+        )
+        if (!admitted.ok) throw new Error(`助手没收到：${admitted.error.message}`)
+      } catch (failure) {
+        handle.abandon()
+        throw failure
+      }
+      workbench.clearReferences(sessionId)
+      setRefQuestion('')
+      setRefNote(
+        `已发出：引用 ${handoff.references.length} 笔申请` +
+          (handoff.dropped.length > 0 ? `；${handoff.dropped.length} 笔不可读，未写入消息` : ''),
+      )
+    } catch (error) {
+      setRefError(messageOf(error))
+    } finally {
+      setRefBusy(false)
+    }
+  }
+
   /** 审批类动作后端要求审批意见，界面先拦住，别让人点了才看到报错。 */
   const needsComment = pendingAction !== null && ['approve', 'reject', 'approveFiling', 'rejectFiling'].includes(pendingAction.action)
-  /** 工作台里能直接落锤的动作（与 host 的 CONFIRM_ENDPOINTS 对齐）。 */
-  const CONFIRMABLE_ACTIONS = ['approve', 'reject', 'approveFiling', 'rejectFiling', 'declare', 'submit']
+  /** 工作台里能直接落锤的动作（与 host 的 CONFIRM_CALLS 对齐）。 */
+  const CONFIRMABLE_ACTIONS = [
+    'approve',
+    'reject',
+    'approveFiling',
+    'rejectFiling',
+    'declare',
+    'submit',
+    'submitAdvanceFiling',
+    'initiateRefund',
+    'declareRefund',
+    'matchAuto',
+    'matchManual',
+  ]
   /** 需要人填文字、且这段文字会进业务记录的动作（意见/说明）。 */
   const INPUT_ACTIONS = ['approve', 'reject', 'approveFiling', 'rejectFiling']
   /** 会打开表单的动作。 */
   const FORM_ACTIONS = ['update', 'revise']
   /** 就地处理、不弹确认框的动作。 */
-  const INLINE_ACTIONS = ['abandon']
-  const isSupportedAction = (name: string): boolean =>
-    CONFIRMABLE_ACTIONS.includes(name) || FORM_ACTIONS.includes(name) || INLINE_ACTIONS.includes(name)
-  /** 这个动作能不能在工作台内落锤（与 host 的 CONFIRM_ENDPOINTS 对齐）。 */
-  const canConfirmHere = pendingAction !== null
-    && ['approve', 'reject', 'approveFiling', 'rejectFiling', 'declare', 'submit'].includes(pendingAction.action)
+  const INLINE_ACTIONS = ['abandon', 'abandonAdvanceFiling']
+  /**
+   * 报销填报里**由上方编辑器负责**的动作：选票、配对、保存整单。
+   *
+   * 编辑器已经把它们做成一个整体（配对随「保存整单」写，单独调 pair/unpair 会被下一次整单保存冲掉），
+   * 所以办理区不再重复给按钮——否则员工会以为点了就生效。
+   */
+  const FILING_EDITOR_ACTIONS = [
+    'selectAdvanceFilingEvidence',
+    'pairAdvanceFilingEvidence',
+    'unpairAdvanceFilingEvidence',
+    'removeAdvanceFilingEvidence',
+    'saveAdvanceFiling',
+  ]
+  const filingEditor = state.filing.editor ?? null
+  const filingEditorShown = detail?.objectType === 'advanceFiling' && filingEditor !== null
+  /**
+   * 流水匹配的两个动作由上方匹配编辑器负责（要先看候选、勾流水）。
+   * 办理区不再重复给按钮——否则员工不知道「人工匹配」用的是哪几笔。
+   */
+  const MATCH_EDITOR_ACTIONS = ['matchAuto', 'matchManual']
+  const matchEditing =
+    detail?.objectType === 'fundArrangement' &&
+    actions.some((action) => MATCH_EDITOR_ACTIONS.includes(action.action))
+  const matchEditor = state.match.editor ?? null
+  const visibleActions = filingEditorShown
+    ? actions.filter((action) => !FILING_EDITOR_ACTIONS.includes(action.action))
+    : matchEditing
+      ? actions.filter((action) => !MATCH_EDITOR_ACTIONS.includes(action.action))
+      : actions
+  /** 明细草稿有未保存改动时先拦下提交：否则员工会以为那些行已经保存过了。 */
+  const blockedByDirty = (name: string): boolean => name === 'submitAdvanceFiling' && state.filing.dirty
+  const isSupportedAction = (name: string): boolean => {
+    // 表单类动作要求这个对象类型有可编辑表单（host 规格里登记过），否则不假装能改
+    if (FORM_ACTIONS.includes(name)) return taskSpec !== null
+    return CONFIRMABLE_ACTIONS.includes(name) || INLINE_ACTIONS.includes(name)
+  }
+  /** 这个动作能不能在工作台内落锤（与 host 的 CONFIRM_CALLS 对齐）。 */
+  const canConfirmHere = pendingAction !== null && CONFIRMABLE_ACTIONS.includes(pendingAction.action)
   const commentLabel = needsComment ? '审批意见（必填）' : pendingAction?.action === 'declare' ? '备注（可留空）' : '说明（可留空）'
   const binding = selection.binding
   const sessions = binding?.sessions ?? []
@@ -497,15 +966,21 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
    * 摘要是服务端**在那一刻**按对象事实生成的，界面不能改写——它保证「要执行什么被摊开」，
    * 而不是「按键的是人」（令牌持有者同样看得到凭据，见计划 §4 的诚实说明）。
    */
-  const confirmFor = async (action: string, commentText: string): Promise<void> => {
+  const confirmFor = async (action: string, commentText: string, statementIds?: number[]): Promise<void> => {
     if (confirmBusy) return
     setConfirmBusy(true)
     setConfirmError(null)
     try {
-      await workbench.confirm(action, commentText === '' ? undefined : commentText, state.confirmation?.proposalId)
+      await workbench.confirm(
+        action,
+        commentText === '' ? undefined : commentText,
+        state.confirmation?.proposalId,
+        statementIds,
+      )
       // 只拿到待确认摘要时**不能**收起确认框：下一步要把摘要摆出来让人点「确认并执行」
       if (workbench.getState().confirmation === null) {
         setPendingAction(null)
+        setPendingStatementIds(null)
         setComment('')
       }
     } catch (error) {
@@ -517,7 +992,22 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
 
   const runConfirm = async (): Promise<void> => {
     if (pendingAction === null) return
-    await confirmFor(pendingAction.action, comment.trim())
+    await confirmFor(pendingAction.action, comment.trim(), pendingStatementIds ?? undefined)
+  }
+
+  /**
+   * 匹配编辑器的入口：把「哪个动作 + 哪几笔流水」固定下来，再走同一个确认通道。
+   * 动作是否仍被服务端提供由确认通道重新核对；`statementIds` 会跟着重试一起带过去。
+   */
+  const startMatch = async (action: 'matchAuto' | 'matchManual', statementIds: number[]): Promise<void> => {
+    const offered = actions.find((item) => item.action === action)
+    if (offered === undefined) throw new Error('服务端此刻没有给这个动作：可能已被办理或状态已变')
+    setPendingAction(offered)
+    setPendingStatementIds(statementIds)
+    setComment('')
+    setConfirmError(null)
+    workbench.closeConfirmation()
+    await confirmFor(action, '', statementIds)
   }
 
   return (
@@ -532,7 +1022,9 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                 ? '任务读取失败'
                 : detail !== undefined
                   ? `任务 ${detail.task.taskId}${detail.task.status ? ` · ${statusLabel(detail.task.status)}` : ''}`
-                  : '从左侧选择一个任务'}
+                  : state.menu === 'advances'
+                    ? '只读浏览 · 不改变申请状态'
+                    : '从左侧选择一个任务'}
           </div>
         </div>
         <button
@@ -555,47 +1047,43 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
             </div>
           ) : null}
           {selection.phase === 'selecting' ? <p className="rmb-loading">正在读取任务详情…</p> : null}
+          {selection.phase === 'idle' && state.menu === 'advances' ? <ApplicationBrowse /> : null}
           {state.proposal === null ? null : (
             <ProposalCard
               proposal={state.proposal}
+              spec={specs.find((spec) => spec.objectType === state.proposal?.objectType) ?? null}
               canOpenEditor={editable && state.editing === null}
               onApply={() => {
                 if (!editable || state.editing !== null) {
                   void workbench.acceptProposal()
                   return
                 }
-                const seed = state.proposal?.fields
+                // 先开表单（不带初值）再交提案：填哪些由表单按「没动过的才填」决定
                 void workbench
-                  .startEditApplication(draftMode, seed)
+                  .startEdit(draftMode)
                   .then(() => workbench.acceptProposal())
                   .catch((error) => setConfirmError(String(error)))
               }}
               onDismiss={() => void workbench.dismissProposal()}
             />
           )}
-          {state.editing === null || state.applicationOptions === null ? null : (
-            <ApplicationForm
-              key={state.editorKey}
+          {state.editing === null ? null : editingSpec === null ? (
+            <p className="rmb-muted">对象类型「{state.editing.objectType}」没有可编辑表单。</p>
+          ) : (
+            <ObjectForm
+              key={`${state.editing.objectType}:${state.editing.mode}:${state.editing.objectId ?? 'new'}`}
+              spec={editingSpec}
               options={state.applicationOptions}
-              initial={{
-                ...(state.editing.mode === 'new'
-                  ? {}
-                  : {
-                      purpose: String((detail?.detail as Record<string, unknown> | undefined)?.purpose ?? ''),
-                      costCenter: String((detail?.detail as Record<string, unknown> | undefined)?.costCenter ?? ''),
-                      amount: String((detail?.detail as Record<string, unknown> | undefined)?.amount ?? ''),
-                    }),
-                ...(state.editorSeed ?? {}),
-              }}
+              initial={state.editing.mode === 'new' ? {} : initialOf(editingSpec, detail)}
+              pendingFill={state.pendingFill}
+              onFillResult={(result) => void workbench.reportFill(result)}
+              onSendDraft={sendDraft}
               saveLabel={state.editing.mode === 'new' ? '保存草稿' : state.editing.mode === 'revise' ? '保存修订' : '保存修改'}
-              onSave={(material) =>
-                state.editing?.mode === 'new'
-                  ? workbench.saveNewApplication(material)
-                  : workbench.saveApplicationChanges(material, state.editing?.mode === 'revise' ? 'revise' : 'update')
-              }
+              onSave={(material) => workbench.saveMaterial(material)}
               onCancel={() => workbench.closeEditor()}
             />
           )}
+          {state.fillNote === null ? null : <p className="rmb-muted">{state.fillNote}</p>}
           {detail !== undefined ? (
             <>
               <section className="rmb-card">
@@ -621,6 +1109,53 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                 facts={detail.detail}
                 blockedReason={detail.blockedReason}
               />
+              {detail.objectType === 'advanceFiling' ? (
+                state.filing.phase === 'error' ? (
+                  <div className="rmb-banner" data-tone="error">
+                    <strong>填报编辑器读取失败</strong>
+                    <p>{state.filing.error}</p>
+                    <div className="rmb-action-row">
+                      <button type="button" className="rmb-btn" onClick={() => void workbench.loadFilingEditor()}>
+                        重试
+                      </button>
+                    </div>
+                  </div>
+                ) : filingEditor === null ? (
+                  <p className="rmb-loading">正在读取填报编辑器…</p>
+                ) : (
+                  <FilingEditor
+                    editor={filingEditor}
+                    resetSeq={state.filing.resetSeq}
+                    onDirty={(dirty) => workbench.setFilingDirty(dirty)}
+                    onSelectEvidence={(invoiceId) => workbench.selectFilingEvidence(invoiceId)}
+                    onRemoveEvidence={(invoiceId) => workbench.removeFilingEvidence(invoiceId)}
+                    onSaveLines={(lines) => workbench.saveFilingLines(lines)}
+                    onReload={() => workbench.loadFilingEditor()}
+                  />
+                )
+              ) : null}
+              {matchEditing ? (
+                state.match.phase === 'error' ? (
+                  <div className="rmb-banner" data-tone="error">
+                    <strong>流水匹配编辑器读取失败</strong>
+                    <p>{state.match.error}</p>
+                    <div className="rmb-action-row">
+                      <button type="button" className="rmb-btn" onClick={() => void workbench.loadMatchEditor()}>
+                        重试
+                      </button>
+                    </div>
+                  </div>
+                ) : matchEditor === null ? (
+                  <p className="rmb-loading">正在读取流水匹配编辑器…</p>
+                ) : (
+                  <MatchEditor
+                    editor={matchEditor}
+                    resetSeq={state.match.resetSeq}
+                    onMatch={startMatch}
+                    onReload={() => workbench.loadMatchEditor()}
+                  />
+                )
+              ) : null}
               <section className="rmb-card">
                 <h3>办理</h3>
                 {actions.length === 0 ? (
@@ -628,22 +1163,28 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                 ) : pendingAction === null ? (
                   <>
                     <div className="rmb-action-row">
-                      {actions.map((action) => (
+                      {visibleActions.map((action) => (
                         <button
                           key={action.action}
                           type="button"
-                          className={['approve', 'approveFiling', 'submit'].includes(action.action) ? 'rmb-btn rmb-btn-primary' : 'rmb-btn'}
-                          disabled={!isSupportedAction(action.action)}
-                          title={isSupportedAction(action.action) ? undefined : '这个动作还没接入工作台，请到页面通道办理'}
+                          className={['approve', 'approveFiling', 'submit', 'submitAdvanceFiling'].includes(action.action) ? 'rmb-btn rmb-btn-primary' : 'rmb-btn'}
+                          disabled={!isSupportedAction(action.action) || blockedByDirty(action.action)}
+                          title={
+                            blockedByDirty(action.action)
+                              ? '明细还有未保存的改动：先保存整单，再提交'
+                              : isSupportedAction(action.action)
+                                ? undefined
+                                : '这个动作还没接入工作台，请到页面通道办理'
+                          }
                           onClick={() => {
-                            if (!isSupportedAction(action.action)) return
+                            if (!isSupportedAction(action.action) || blockedByDirty(action.action)) return
                             if (action.action === 'update' || action.action === 'revise') {
                               void workbench
-                                .startEditApplication(action.action === 'revise' ? 'revise' : 'update')
+                                .startEdit(action.action === 'revise' ? 'revise' : 'update')
                                 .catch((error) => setConfirmError(String(error)))
                               return
                             }
-                            if (action.action === 'abandon') {
+                            if (INLINE_ACTIONS.includes(action.action)) {
                               setPendingAbandon(true)
                               setAbandonReason('')
                               setConfirmError(null)
@@ -665,14 +1206,20 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                     <p className="rmb-muted">
                       确认由你本人完成：提交前 host 会重新读一次任务，核对动作与对象再落锤。
                     </p>
-                    {actions.some((action) => !isSupportedAction(action.action)) ? (
+                    {filingEditorShown ? (
                       <p className="rmb-muted">
-                        灰掉的动作还没接入工作台（如报销填报的选票/配对），请用页面通道处理。
+                        选票、配对与保存整单在上方的填报编辑器里；这里只留提交与作废。
                       </p>
+                    ) : null}
+                    {matchEditing ? (
+                      <p className="rmb-muted">自动/人工匹配在上方的流水核对编辑器里；这里只留其它动作。</p>
+                    ) : null}
+                    {visibleActions.some((action) => !isSupportedAction(action.action)) ? (
+                      <p className="rmb-muted">灰掉的动作还没接入工作台，请到页面通道处理。</p>
                     ) : null}
                     {pendingAbandon ? (
                       <div className="rmb-confirm">
-                        <p className="rmb-confirm-title">作废这张申请（留痕，不可再提交）</p>
+                        <p className="rmb-confirm-title">作废这张单据（留痕，不可再提交）</p>
                         <label className="rmb-field">
                           <span>作废原因（必填）</span>
                           <input
@@ -689,8 +1236,12 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                             onClick={() => {
                               setConfirmBusy(true)
                               setConfirmError(null)
-                              void workbench
-                                .abandon(abandonReason.trim())
+                              const reason = abandonReason.trim()
+                              const done =
+                                detail.objectType === 'advanceFiling'
+                                  ? workbench.abandonFiling(reason)
+                                  : workbench.abandon(reason)
+                              void done
                                 .then(() => setPendingAbandon(false))
                                 .catch((error) => setConfirmError(String(error)))
                                 .finally(() => setConfirmBusy(false))
@@ -737,7 +1288,15 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                           >
                             {confirmBusy ? '提交中…' : `确认${pendingAction.label}`}
                           </button>
-                          <button type="button" className="rmb-btn" disabled={confirmBusy} onClick={() => setPendingAction(null)}>
+                          <button
+                            type="button"
+                            className="rmb-btn"
+                            disabled={confirmBusy}
+                            onClick={() => {
+                              setPendingAction(null)
+                              setPendingStatementIds(null)
+                            }}
+                          >
                             取消
                           </button>
                           <span className="rmb-muted">按服务端此刻给的动作落锤；界面上的旧快照不参与判断。</span>
@@ -783,7 +1342,7 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
               </section>
             </>
           ) : null}
-          {selection.phase === 'idle' ? (
+          {selection.phase === 'idle' && state.menu !== 'advances' ? (
             <section className="rmb-card">
               <h3>{state.menu === null || state.menu === 'overview' ? '工作概览' : title}</h3>
               <p>
@@ -791,12 +1350,10 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                 右侧是与该任务绑定的助手会话。
               </p>
               {state.menu !== null && state.menu !== 'overview' ? (
-                <p className="rmb-muted">
-                  该菜单的业务列表页尚未接入（P3）；当前只用任务清单与任务详情。
-                </p>
+                <p className="rmb-muted">该菜单的业务列表页尚未接入；当前只用任务清单与任务详情。</p>
               ) : null}
-              {status.phase === 'ready' && status.value?.token.expired === true ? (
-                <p className="rmb-muted">令牌已过期，重新签发并重启后再试。</p>
+              {status.phase === 'ready' && (status.value?.token.expired === true || status.value?.token.invalid === true) ? (
+                <p className="rmb-muted">令牌已失效，重新签发并重启后再试。</p>
               ) : null}
             </section>
           ) : null}
@@ -853,6 +1410,53 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                 ) : null}
               </div>
             </header>
+            {state.menu === 'advances' && (pendingReferences.length > 0 || refNote !== null || refError !== null) ? (
+              <section className="rmb-refs" aria-label="提问引用">
+                {pendingReferences.length > 0 ? (
+                  <>
+                    <div className="rmb-refs-head">
+                      <strong>就这些申请提问</strong>
+                      <span className="rmb-muted">选中不会自动发送</span>
+                    </div>
+                    <div className="rmb-ref-chips">
+                      {pendingReferences.map((item) => (
+                        <span className="rmb-ref-chip" key={`${item.objectType}:${item.objectId}`}>
+                          {item.label}
+                          <button
+                            type="button"
+                            className="rmb-ref-remove"
+                            aria-label={`移出 ${item.label}`}
+                            onClick={() => workbench.removeReference(item)}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                    <textarea
+                      className="rmb-input rmb-ref-question"
+                      rows={2}
+                      value={refQuestion}
+                      onChange={(event) => setRefQuestion(event.target.value)}
+                      placeholder="问一句，例如：这几笔现在各是什么状态？"
+                    />
+                    <div className="rmb-action-row">
+                      <button
+                        type="button"
+                        className="rmb-btn rmb-btn-primary"
+                        disabled={refBusy || refQuestion.trim() === ''}
+                        onClick={() => void sendReferenceQuestion()}
+                      >
+                        {refBusy ? '发送中…' : '发送问题'}
+                      </button>
+                      <span className="rmb-muted">问题与引用一起进入当前会话；host 按 id 重读后再回答。</span>
+                    </div>
+                  </>
+                ) : null}
+                {refError === null ? null : <p className="rmb-error">{refError}</p>}
+                {refNote === null ? null : <p className="rmb-muted">{refNote}</p>}
+              </section>
+            ) : null}
             <div className="rmb-chat-body">
               {state.sessionError ? (
                 <div className="rmb-banner" data-tone="error">
@@ -919,6 +1523,23 @@ export function apply(ctx: ClientContext): void {
       WorkbenchPanel,
     ),
   )
+
+  // 查询结果旁的可点击入口：按 wire 工具名接管这两张卡片，点一下直接打开登记视图
+  ctx.slots.inject('tool.call.toolview', () => {
+    const disposers = [
+      ctx.slots.register(
+        { name: 'tool.call.toolview', key: 'rmb_applications' },
+        ApplicationListToolView,
+      ),
+      ctx.slots.register(
+        { name: 'tool.call.toolview', key: 'rmb_application' },
+        ApplicationDetailToolView,
+      ),
+    ]
+    return () => {
+      for (const dispose of disposers) dispose()
+    }
+  })
 
   // 清单与状态在页面加载时读一次；两个座位共用同一份 store，不会重复请求
   void workbench.boot()

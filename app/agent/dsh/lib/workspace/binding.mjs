@@ -108,11 +108,18 @@ function bindingStoreOf(table, domain) {
     all: () => [...table.entries()],
     /**
      * 反查会话归属；同一个会话只应属于一个任务。
+     *
+     * 必须带身份范围：绑定按 `namespace\0accountId\0taskId` 分键，不带范围的反查会把
+     * 别的账号／别的命名空间下的绑定当成自己的（写操作归属校验、prompt 注入都靠它）。
+     * 范围缺失时返回 undefined（fail closed），不要退化成全表扫。
      * @param {string} sessionId
+     * @param {{ accountId: string, namespace: string }} scope
      * @returns {import('./contract.mjs').BindingRecord|undefined}
      */
-    findBySession: (sessionId) => {
+    findBySession: (sessionId, scope) => {
+      if (scope === null || typeof scope !== 'object') return undefined
       for (const [, record] of table.entries()) {
+        if (record.accountId !== scope.accountId || record.serverNamespace !== scope.namespace) continue
         if (record.defaultSessionId === sessionId) return record
         // 防御：合法记录一定带 sessions（open 时已按 schema 校验过）；
         // 这里不因为一条坏记录把整个反查打崩。
@@ -136,7 +143,7 @@ function bindingStoreOf(table, domain) {
  * @property {(key: string) => (import('./contract.mjs').BindingRecord|undefined)} get
  * @property {(key: string, record: import('./contract.mjs').BindingRecord) => Promise<void>} put
  * @property {() => Array<[string, import('./contract.mjs').BindingRecord]>} all
- * @property {(sessionId: string) => (import('./contract.mjs').BindingRecord|undefined)} findBySession
+ * @property {(sessionId: string, scope: { accountId: string, namespace: string }) => (import('./contract.mjs').BindingRecord|undefined)} findBySession
  * @property {(taskId: number) => Array<[string, import('./contract.mjs').BindingRecord]>} byTask
  * @property {number} size
  * @property {() => Promise<void>} close

@@ -30,14 +30,14 @@ const OUTCOME_LABELS: Record<string, string> = {
   WITHDRAWN: '已撤回',
 }
 
-const ARRANGEMENT_STATUS: Record<string, string> = {
+export const ARRANGEMENT_STATUS: Record<string, string> = {
   pending: '待办理',
   declared: '已声明',
   matched: '已匹配',
   settled: '已结清',
 }
 
-const APPLICATION_STATUS: Record<string, string> = {
+export const APPLICATION_STATUS: Record<string, string> = {
   draft: '草稿',
   pending: '待审批',
   awaitingFund: '待放款',
@@ -81,7 +81,7 @@ function statusOf(facts: Facts, key: string, labels: Record<string, string>): st
   return label === undefined ? raw : label
 }
 
-const DIRECTION_LABELS: Record<string, string> = {
+export const DIRECTION_LABELS: Record<string, string> = {
   payment: '付款（公司付出）',
   receipt: '收款（公司收到）',
   refund: '收退款',
@@ -101,6 +101,20 @@ const RENDERERS: Record<string, Renderer> = {
       { label: '审批状态', value: (f) => statusOf(f, 'outcome', OUTCOME_LABELS) },
       { label: '审批意见', value: (f) => text(f.decisionComment) },
       { label: '办理时间', value: (f) => time(f, 'decidedAt') },
+    ],
+  },
+  advanceBalance: {
+    title: '备用金余额处理',
+    fields: [
+      { label: '事由', value: (f) => text(f.purpose) },
+      { label: '金额', value: money },
+      { label: '费用归属', value: (f) => join([text(f.costCenterName), text(f.costCenter)]) },
+      {
+        label: '往来余额',
+        value: (f) => (text(f.balance) === null ? null : `${f.balance} ${text(f.currency) ?? 'CNY'}`),
+      },
+      { label: '状态', value: (f) => statusOf(f, 'status', APPLICATION_STATUS) },
+      { label: '提交时间', value: (f) => time(f, 'submittedAt') },
     ],
   },
   filingApproval: {

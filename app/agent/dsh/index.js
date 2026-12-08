@@ -335,23 +335,29 @@ const TASK_OBJECT_OF_ACTION = {
   reject: (args) => args?.approvalId,
   approveFiling: (args) => args?.approvalId,
   rejectFiling: (args) => args?.approvalId,
+  declare: (args) => args?.arrangementId,
+  submitApplication: (args) => args?.applicationId,
 }
 
 /**
  * 校验这次落锤是不是落在当前会话绑定的任务上。
- * 没有工作台（headless）或没有绑定时放行——那是既有通道的职责，不是这里的。
- * @returns {null | { status: string, message: string, data: object }} null 表示放行
+ *
+ * 没有工作台（headless）时放行——那是既有通道的职责，不是这里的。
+ * 有工作台时一律 fail closed：会话没绑任务、读不到绑定任务的事实、对象对不上，都拒绝。
+ * @returns {Promise<null | { status: string, message: string, data: object }>} null 表示放行
  */
-function taskScopeRejection(exec, action, args) {
+async function taskScopeRejection(exec, action, args) {
   const pick = TASK_OBJECT_OF_ACTION[action]
   if (pick === undefined) return null
   const runtime = workspaceRuntime()
   if (runtime === null) return null
   const sessionId = exec?.agent?.session?.id ?? exec?.agent?.id
-  if (sessionId === undefined) return null
+  if (sessionId === undefined) {
+    return { status: 'forbidden', message: '拿不到会话 id，核对不了这次落锤属于哪条任务。', data: { taskId: null } }
+  }
   const raw = pick(args)
   const objectId = Number(raw)
-  const verdict = runtime.targetAllowed(String(sessionId), {
+  const verdict = await runtime.targetAllowed(String(sessionId), {
     objectId: Number.isSafeInteger(objectId) && objectId > 0 ? objectId : undefined,
   })
   if (verdict.ok) return null
@@ -477,7 +483,7 @@ function actTool() {
       const requestId = correlation(exec)
       const action = resolveAction(args?.action)
       const material = { purpose: args?.purpose, costCenter: args?.costCenter, amount: args?.amount }
-      const outOfScope = taskScopeRejection(exec, action, args)
+      const outOfScope = await taskScopeRejection(exec, action, args)
       if (outOfScope !== null) return outOfScope
       try {
         const outcome = await (async () => {
@@ -647,7 +653,9 @@ function proposeFormTool() {
       '只传**要改的那几个字段**，其余留空。' +
       '字段：purpose（事由）、costCenter（费用归属编码或名称）、amount（金额，十进制字符串如 4000.00）。' +
       '不传则不改该字段。它不提交、不改业务事实：员工点「打开修改并填入 / 采用」后才填进本地表单，' +
-      '保存与提交仍由员工自己按。信息不全（比如只说「改一下金额」没给数字）就先问清楚，不要猜。',
+      '保存与提交仍由员工自己按。信息不全（比如只说「改一下金额」没给数字）就先问清楚，不要猜。' +
+      '字段白名单由工作台按**目标表单的对象类型**核对（会话绑定的任务，或新建表单）；' +
+      '目标类型没有可编辑表单时会直接报错——那就先让员工在左侧选中对应任务，不要硬填。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -669,7 +677,7 @@ function proposeFormTool() {
         return { status: 'unavailable', message: '没有会话身份，无法把建议推给表单' }
       }
       try {
-        return ok(runtime.proposeDraft(String(sessionId), {
+        return ok(await runtime.proposeDraft(String(sessionId), {
           purpose: args?.purpose,
           costCenter: args?.costCenter,
           amount: args?.amount,
@@ -692,16 +700,26 @@ function openTool() {
     name: 'rmb_open',
     description:
       '把工作台导航到某个去处。员工说「我要申请备用金」「修改一下金额」「打开那条任务」时调用。' +
-      'target 三选一：new-application（打开新建备用金申请表单）、edit-application（打开当前草稿的修改表单，' +
-      '可带 form 预填值）、open-task（选中 taskId 指定任务）。' +
+      'target 五选一：new-application（打开新建备用金申请表单）、edit-application（打开当前草稿的修改表单，' +
+      '可带 form 预填值）、open-task（选中 taskId 指定任务）、applications（打开本人备用金申请列表，' +
+      '可带 page/size）、application（打开一笔申请详情，需 applicationId，从 rmb_applications/rmb_application 的 id 取）。' +
       '改金额这类请求就用 edit-application + form:{amount:"4000.00"}，只带要改的字段。' +
-      '它只负责打开界面，不保存、不提交：保存与提交仍由员工自己按。',
+      '它只负责打开界面，不保存、不提交：保存与提交仍由员工自己按。' +
+      '表单去处由工作台按**对象类型**解析：edit-application 要求这条会话已绑定一条有可编辑表单的任务' +
+      '（没绑定或该类型没有表单会直接报错，先让员工在左侧选中草稿任务）；预填字段同样按那张表单的白名单清洗。' +
+      '只读浏览去处只按登记过的视图与参数打开，页面会按员工当前权限重新读取；不要从回答文字里反向解析对象。',
     parameters: {
       type: 'object',
       additionalProperties: false,
       properties: {
-        target: { type: 'string', enum: ['new-application', 'edit-application', 'open-task'] },
+        target: {
+          type: 'string',
+          enum: ['new-application', 'edit-application', 'open-task', 'applications', 'application'],
+        },
         taskId: { type: 'number', description: 'target=open-task 时必填，从 rmb_work 的清单里取。' },
+        applicationId: { type: 'number', description: 'target=application 时必填，从 rmb_applications 的条目 id 取。' },
+        page: { type: 'number', description: 'target=applications 时可带：从 0 开始的页码，默认 0。' },
+        size: { type: 'number', description: 'target=applications 时可带：每页条数，默认 20，上限 200。' },
         form: {
           type: 'object',
           additionalProperties: false,
@@ -726,9 +744,12 @@ function openTool() {
         return { status: 'unavailable', message: '没有会话身份，无法导航工作台' }
       }
       try {
-        return ok(runtime.navigate(String(sessionId), {
+        return ok(await runtime.navigate(String(sessionId), {
           target: args?.target,
           taskId: args?.taskId,
+          applicationId: args?.applicationId,
+          page: args?.page,
+          size: args?.size,
           form: args?.form,
         }))
       } catch (error) {
@@ -767,9 +788,18 @@ function promptSection() {
         '  把事由/费用归属/金额整理成结构化建议；工作台会显示一张卡片，员工点「采用」才填进表单。',
         '- 员工说「修改金额到 4000 元」「打开新建申请」「打开那条任务」时，用 `rmb_open` 直接导航：',
         '  edit-application / new-application / open-task，带 form 就是预填。',
+        '- 员工说「打开我的备用金申请」「看一下这笔申请」时，也用 `rmb_open`：applications（可带 page/size）',
+        '  打开列表，application（带 applicationId）打开详情。只读页面只显示本人可见的申请；打开失败如实说，不要编。',
         '  工作台会真的切到那张表单或那条任务（这是会话驱动页面导航，不是让模型描述怎么做）。',
         '- 只提建议、不需要跳转时用 `rmb_propose_form`。两者都不保存、不提交。',
         '- 它**不提交**、也不改任何业务事实：提交审批仍由员工自己按。信息不全（缺金额或费用归属）就先问清楚，不要猜。',
+        '',
+        '### 引用提问（工作台选取的申请）',
+        '- 员工会在工作台里选中一两笔申请再提问。消息正文会带「员工从工作台选取的申请」段落，',
+        '  列出对象类型与稳定 id；这些 id 不是授权凭据，也不代表当前事实。',
+        '- 回答「现在」时，必须按引用里的 id 用 `rmb_application` 重新读取，不要只复述消息里的引用时快照。',
+        '- 正文若说「另有 N 项不可读」，就明确说明缺项、不能拿它参与比较；不要猜测不可读项的内容或存在性。',
+        '- 同名申请必须按 id 区分；不要按事由文字或列表顺序认定是哪一笔。',
         '',
         '### 纪律',
         '- 事实只能来自工具读回；用户口述、会话记忆都不能当事实。读不到就直说读不到。',

@@ -31,6 +31,18 @@ const CONFIRM_CALLS = {
   declare: (client, objectId, _comment, confirmId, requestId) => client.declare(objectId, confirmId, requestId),
   submit: (client, objectId, _comment, confirmId, requestId) =>
     client.submitApplication(objectId, confirmId, requestId),
+  // 报销填报的提交：与备用金申请提交同档（服务端生成摘要，员工点头后带凭据重试）
+  submitAdvanceFiling: (client, objectId, _comment, confirmId, requestId) =>
+    client.submitAdvanceFiling(objectId, confirmId, requestId),
+  // 结清/退款（UC-01-03）：发起与声明退款都已办理。objectId 是备用金申请 id（工作台任务详情给的也是它）
+  initiateRefund: (client, objectId, _comment, confirmId, requestId) =>
+    client.initiateRefund(objectId, confirmId, requestId),
+  declareRefund: (client, objectId, _comment, confirmId, requestId) =>
+    client.declareRefund(objectId, confirmId, requestId),
+  // 流水匹配（UC-13-02）：自动按候选组匹配；人工带选中流水，净额由后端判
+  matchAuto: (client, objectId, _comment, confirmId, requestId) => client.matchAuto(objectId, confirmId, requestId),
+  matchManual: (client, objectId, _comment, confirmId, requestId, extra) =>
+    client.matchManual(objectId, extra?.statementIds ?? [], confirmId, requestId),
 }
 
 /**
@@ -41,10 +53,12 @@ export function createWriteChannel({ client, requestId, logger }) {
   /**
    * 执行一次落锤。
    *
-   * @param {{ action: string, objectId: number, comment?: string, confirmId?: string }} request
+   * `statementIds` 只对 `matchManual` 有意义（人工匹配的流水组），由路由层按形状校验后传入；
+   * 其余动作忽略它。净额与可用性由后端判，这里不预判。
+   * @param {{ action: string, objectId: number, comment?: string, confirmId?: string, statementIds?: number[] }} request
    * @returns {Promise<{ ok: true, action: string, objectId: number, data: unknown, needConfirmation?: undefined } | { ok: false, needConfirmation: true, confirmation: unknown, action?: undefined, objectId?: undefined }>}
    */
-  async function confirm({ action, objectId, comment, confirmId }) {
+  async function confirm({ action, objectId, comment, confirmId, statementIds }) {
     const call = CONFIRM_CALLS[action]
     if (call === undefined) {
       throw new WorkspaceError(400, 'unsupported-action', `动作「${action}」不在工作台支持的落锤清单里`)
@@ -54,7 +68,9 @@ export function createWriteChannel({ client, requestId, logger }) {
     }
     const api = client()
     try {
-      const data = await call(api, objectId, comment ?? '', confirmId, requestId('workspace-confirm'))
+      const data = await call(api, objectId, comment ?? '', confirmId, requestId('workspace-confirm'), {
+        statementIds,
+      })
       return { ok: true, action, objectId, data }
     } catch (error) {
       // 428：需要先把服务端生成的摘要摆给员工看，再带确认凭据重试
@@ -90,6 +106,72 @@ export function createWriteChannel({ client, requestId, logger }) {
     return guard(() => client().options(requestId('workspace-options')))
   }
 
+  /*
+   * 报销填报（advanceFiling）编辑器的读与写。
+   *
+   * 写全部是「提议」档（保存整单、选票、移出、作废），只有提交报销走上面的落锤清单。
+   * 每次写都返回后端此刻的 `Facts.FilingDetail`，界面据此重置本地草稿——不靠猜。
+   */
+
+  /** 单张报销单事实（含明细行）。 */
+  async function filing(orderId) {
+    return guard(() => client().advanceFiling(orderId, requestId('workspace-filing')))
+  }
+
+  /** 本人名下已登记的消费主张（跨单；按 filingId 过滤是 host 的事）。 */
+  async function entries() {
+    return guard(() => client().entries(requestId('workspace-entries')))
+  }
+
+  /** 本人名下票据。 */
+  async function invoices() {
+    return guard(() => client().invoices(requestId('workspace-invoices')))
+  }
+
+  /*
+   * 结清/退款与流水匹配的读。
+   *
+   * 匹配编辑器要两份事实：资金安排（含方向、金额、状态）与候选流水。候选端点只在安排
+   * **已声明**时可用（否则后端 400 ARRANGEMENT_NOT_DECLARED），路由层用 `pool()` 如实降级，
+   * 不把「读不到候选」编成「没有候选」。
+   *
+   * 结清/退款（`advanceSettlement`）不需要额外读：任务详情里已有应退金额与收款账号。
+   */
+
+  /** 资金安排事实。 */
+  async function arrangement(arrangementId) {
+    return guard(() => client().arrangement(arrangementId, requestId('workspace-arrangement')))
+  }
+
+  /** 匹配候选流水（同对方账号、同基准日期、未被占用）。 */
+  async function candidates(arrangementId) {
+    return guard(() => client().candidates(arrangementId, requestId('workspace-candidates')))
+  }
+
+  /** 整单替换明细与行级配对。 */
+  async function saveFilingLines(orderId, lines) {
+    return guard(() => client().saveAdvanceFiling(orderId, { lines }, requestId('workspace-filing-save')))
+  }
+
+  /** 选入票据：草稿内选入并占用。 */
+  async function selectFilingEvidence(orderId, invoiceId) {
+    return guard(() =>
+      client().selectAdvanceFilingEvidence(orderId, invoiceId, requestId('workspace-filing-select')),
+    )
+  }
+
+  /** 移出票据：解除全部行级配对并释放占用。 */
+  async function removeFilingEvidence(orderId, invoiceId) {
+    return guard(() =>
+      client().removeAdvanceFilingEvidence(orderId, invoiceId, requestId('workspace-filing-remove')),
+    )
+  }
+
+  /** 作废报销草稿：释放全部征召占用并留痕。 */
+  async function abandonFiling(orderId, reason) {
+    return guard(() => client().abandonAdvanceFiling(orderId, reason, requestId('workspace-filing-abandon')))
+  }
+
   async function guard(run) {
     try {
       return await run()
@@ -98,7 +180,22 @@ export function createWriteChannel({ client, requestId, logger }) {
     }
   }
 
-  return { confirm, createApplication, updateApplication, abandonApplication, options }
+  return {
+    confirm,
+    createApplication,
+    updateApplication,
+    abandonApplication,
+    options,
+    filing,
+    entries,
+    invoices,
+    arrangement,
+    candidates,
+    saveFilingLines,
+    selectFilingEvidence,
+    removeFilingEvidence,
+    abandonFiling,
+  }
 }
 
 /** 助手通道错误 → 工作台错误：保留拒绝原因，不把业务拒绝说成系统故障。 */

@@ -21,7 +21,13 @@ let mounted = null
 
 /**
  * 取当前已挂载的工作台 host；未挂载返回 null。
- * @returns {{ taskSectionOf: (sessionId: string) => string, targetAllowed: (sessionId: string, target: { objectId?: number }) => ({ ok: true } | { ok: false, taskId: number, reason: string }) } | null}
+ * @returns {{
+ *   taskSectionOf: (sessionId: string) => string,
+ *   targetAllowed: (sessionId: string, target: { objectId?: number }) => Promise<{ ok: true } | { ok: false, taskId: number|null, reason: string }>,
+ *   publishWrite: (change: { sessionId?: string, action?: string, objectType?: string|null, objectId?: number|null }) => void,
+ *   proposeDraft: (sessionId: string, fields: Record<string, string>) => Promise<{ proposalId: string, objectType: string, fields: Record<string, string> }>,
+ *   navigate: (sessionId: string, request: Record<string, unknown>) => Promise<{ target: string, taskId: number|null, objectType: string|null, form: Record<string, string>|null, viewKey: string|null, params: Record<string, number>|null, commandId: string }>,
+ * } | null}
  */
 export function workspaceRuntime() {
   return mounted

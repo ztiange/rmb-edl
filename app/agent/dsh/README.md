@@ -8,7 +8,7 @@ DSH 里的助手凭令牌访问助手服务端（默认 `http://127.0.0.1:8082`�
 
 ```
 app/agent/dsh/
-  index.js              # DSH host 插件：7 个工具 + 提示段 + 工作台 host 面的挂载点
+  index.js              # DSH host 插件：9 个工具 + 提示段 + 工作台 host 面的挂载点
   lib/api.mjs           # 令牌 HTTP 客户端
   lib/workspace/        # 工作台 host 面：绑定（storage-domain）、ensure、/rmb/workspace/* 路由
   lib/client.js         # 工作台 client 面产物（pnpm build 生成，勿手改）
@@ -114,7 +114,17 @@ RMB_AGENT_BASE=http://127.0.0.1:8082 RMB_AGENT_TOKEN=agt_... node smoke.mjs
 GET  /rmb/workspace/status            身份、后端命名空间、令牌是否配置/是否过期、绑定条数
 GET  /rmb/workspace/tasks             本人名下在办任务（后端 /api/agent/work 的投影）
 GET  /rmb/workspace/tasks/<id>        单条任务详情（只读，不建会话）
+GET  /rmb/workspace/applications?page=&size=   本人备用金申请列表（只给 hasMore，零业务写）
+GET  /rmb/workspace/applications/<id>          单笔申请详情（只读）
 POST /rmb/workspace/select {taskId}   一次拿到「详情 + 绑定 + 会话」并收敛绑定（ensure）
+POST /rmb/workspace/confirm {taskId,sessionId,action,…}  落锤（先 428 摘要，带 confirmId 重试）
+POST /rmb/workspace/navigate/ack {commandId,sessionId,status}  导航回执（applied/inactive/unavailable/conflict）
+GET  /rmb/workspace/events             SSE：写成功通知、填表提案、会话导航
+GET  /rmb/workspace/forms              按对象类型的字段白名单（客户端只渲染）
+POST /rmb/workspace/drafts/send        把员工选中的未保存字段交给当前会话
+POST /rmb/workspace/references/compose {sessionId,question,references}  按身份重读所选申请并生成引用提问正文（只读）
+GET  /rmb/workspace/filings/<id>/editor?sessionId=        报销填报快照（单据 + 消费 + 票据）
+GET  /rmb/workspace/arrangements/<id>/match?sessionId=    流水核对快照（安排 + 候选流水）
 POST /rmb/workspace/bind {taskId,sessionId}   把用户新建的会话挂到本任务（不改默认会话）
 GET  /rmb/workspace/bindings          本账号、本后端的绑定摘要（排查用）
 ```
@@ -139,12 +149,21 @@ GET  /rmb/workspace/bindings          本账号、本后端的绑定摘要（排
 DSH 同版本（本仓库当前目标 `0.2.0-rc.2`）；升级 DSH 后同步升级这两个依赖，否则 storage-domain
 的 schema／类型契约可能对不上。
 
+**从安装产物启动（交付口径）。** `pnpm pack` 生成的 tarball 含 `index.js`、`lib/client.js`、
+`lib/workspace/`、`skills/` 与 patch；在独立 `DSH_HOME` 里
+`dsh plugin --profile <p> add /path/dsh-rmb-agent-0.1.0.tgz` 后可直接启动，无需源码目录。
+已用 stub 后端 + headless Chrome 验证：任务清单、host 路由、身份、令牌失效横幅都来自安装产物。
+
+**令牌过期与重签。** 过期或撤销后 `/me` 返回 401：`/rmb/workspace/status` 标 `token.invalid`，
+界面横幅提示「重新签发并重启」；`scripts/rmb-workspace.sh reissue [E1001|E1002|all]`
+会停实例、清缓存令牌、登录页面通道重签、再启动（host 只从进程环境读令牌，没有页面内续期）。
+
 **构建与验证。**
 
 ```bash
 pnpm install          # 首次；profile 目录另有一份 link 安装
 pnpm typecheck        # client 与 host 两套 tsc program
-pnpm test             # node --test：绑定/ensure/上下文 12 项 + 路由契约 17 项
+pnpm test             # node --test：51 项（绑定/ensure/上下文 + 路由契约）
 pnpm build            # tsc → 多模块打包进 lib/client.js
 
 # 真实组合（含浏览器）：真实业务通道 + 真实模型 + 独立 DSH home + headless Chrome
@@ -155,7 +174,7 @@ scripts/rmb-workspace.sh start          # 共享库 + 两条业务通道 + 两�
 node test/browser/verify-workbench.mjs --url '<dsh web 打印的地址>'
 ```
 
-浏览器断言 9 项：清单一渲染、不需要额外登录、选中出详情、单 Composer、详情接口通、
+浏览器断言项见脚本输出：清单一渲染、不需要额外登录、选中出详情、单 Composer、详情接口通、
 落锤先给服务端摘要再执行、会话里一问一答、零控制台异常。
 
 **真实通道模式**（推荐）把 stub 后端换成真的助手通道，业务事实全部来自 PostgreSQL：
@@ -191,9 +210,12 @@ node test/browser/verify-workbench.mjs --mode real --url '<dsh web 打印的地�
 **写范围（P4.2）**：`approve` / `reject` / `approveFiling` / `rejectFiling` 这四类落锤先比对绑定任务的
 办理对象；越界直接拒绝（「对象 #N 不属于当前会话绑定的任务」），请求不会打到后端。
 
-**会话驱动导航（P4.3）**：`rmb_open` 让会话直接切页面——白名单三个去处
-（`new-application` 开新建表单、`edit-application` 开当前草稿的修改表单、`open-task` 选中某条任务），
-可带 `form` 预填；host 只做白名单与格式校验，再推 SSE `navigate`，浏览器自己决定渲染什么。
+**会话驱动导航（P4.3）**：`rmb_open` 让会话直接切页面——白名单五个去处
+（`new-application` 开新建表单、`edit-application` 开当前草稿的修改表单、`open-task` 选中某条任务、
+`applications` 打开本人申请列表的一页、`application` 打开一笔申请详情），
+表单预填只对前两者有意义；host 只做白名单与格式校验，再推 SSE `navigate`，
+浏览器自己决定渲染什么。每条导航带 `commandId`（`viewKey` + `params` 登记视图），
+页面加载后回报 `applied`／`inactive`／`unavailable`／`conflict`，同一条指令只应用一次。
 模型给不了 URL、选择器或脚本。实测：草稿页说「修改金额到 4000 元」→ 表单直接打开并预填。
 
 **会话与表单联动（P4.3）**：开表单时工作台自动建一条**页面会话**（不绑定任务）。员工在对话里说
@@ -218,18 +240,20 @@ host 只收这三个字段（白名单 + 金额格式校验），推 `draft-prop
 诚实说明：`in-chat` **不是人机证明**——令牌持有者（因而模型）也看得到凭据；它保证的是
 "提交什么被显式摆在员工面前"与"每次落锤都有可审计的凭据"。真正的人证要等代理身份（D11）。
 
-**仍未做**：P4.3 草稿提案/定位（依赖 P3 按对象类型的表单）、完全内嵌确认、令牌过期后的实跑。
+**仍未做**：真正的人证（D11）；完全内嵌的人证确认；窄屏会话列自动折叠/浮层；历史任务视图；
+报销池读权限（`fileDirect` vs `fileAdvance`）的后端裁决。
 
 dev 种子只造主数据（人员、角色、额度、成本中心），不造业务事实；真实待办要靠真实提交产生
 （例如以 E1001 提交两笔备用金申请，E1002 就会收到两条审批任务）。
 
-**限制（截至 P2）。**
+**限制（截至 2026-12-08）。**
 
-- 验证用的是 stub 后端（只实现 `me`／`work`／`work/:id`），真实助手通道的权限与状态迁移还没联调。
-- 中央区只有「后端事实（原样）」的通用标量表，按对象类型的正式渲染在 P3。
-- 没有页面会话范围、未保存草稿、上下文注入与办理入口（P3–P5）。
-- 窄屏（<1180px）会话列固定 320px，只有手动「收起会话」；自动折叠/浮层未做。
-- 令牌过期只做「状态里标出 + 页面横幅」，续期仍需重新签发并重启实例（host 只从进程环境读令牌）。
+- 窄屏（<1180px）会话列固定 320px，只有手动「收起会话」；自动折叠/浮层未做（V16）。
+- 未保存草稿只在内存：切任务或刷新即丢，未做持久化。
+- 历史任务（Mockup「本次已办」）没有数据来源与入口；匹配组解除（V7）也没有任务锚点。
+- 报销池读权限是 `fileDirect`，备用金填报要 `fileAdvance`：读不到时编辑器如实降级，
+  是否为填报开池读权限需后端裁决。
+- 会话内确认不是人证（令牌持有者看得到凭据），真正的人证等 D11。
 
 ## 5. 边界
 

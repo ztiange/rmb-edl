@@ -12,7 +12,7 @@
  * 所以「本地表 + 平台表」这两档就是全部。
  */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -22,6 +22,8 @@ const outDir = path.join(root, 'build', 'client')
 const output = path.join(root, 'lib', 'client.js')
 
 execFileSync('node', [path.join(here, 'dsh-types.mjs')], { cwd: root, stdio: 'inherit' })
+// 先清掉上一轮产物：删掉/改名的 client 模块不该被当成模块继续打进包里
+rmSync(outDir, { recursive: true, force: true })
 execFileSync('node', [path.join(root, 'node_modules', 'typescript', 'bin', 'tsc'), '-p', 'tsconfig.client.json'], {
   cwd: root,
   stdio: 'inherit',

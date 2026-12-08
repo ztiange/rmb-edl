@@ -129,7 +129,7 @@ export function createBindingCoordinator({ store, createSession, now = () => new
       if (current.sessions.some((s) => s.sessionId === sessionId)) {
         return { binding: current, added: false }
       }
-      const owner = store.findBySession(sessionId)
+      const owner = store.findBySession(sessionId, { accountId, namespace })
       if (owner !== undefined && owner.taskId !== task.taskId) {
         throw new WorkspaceError(
           409,
@@ -155,10 +155,11 @@ export function createBindingCoordinator({ store, createSession, now = () => new
   /**
    * 反查会话归属（历史会话恢复时不静默绑到当前选中任务）。
    * @param {string} sessionId
+   * @param {{ accountId: string, namespace: string }} scope 身份范围；缺了就不给结果
    * @returns {import('./contract.mjs').BindingRecord|undefined}
    */
-  function lookupSession(sessionId) {
-    return store.findBySession(sessionId)
+  function lookupSession(sessionId, scope) {
+    return store.findBySession(sessionId, scope)
   }
 
   /**
@@ -200,6 +201,6 @@ function delay(ms) {
  * @property {(scope: { namespace: string, accountId: string, task: import('./contract.mjs').WireTask }) => Promise<{ binding: import('./contract.mjs').BindingRecord, reused: boolean, created: boolean, superseded: string|null }>} ensure
  * @property {(scope: { namespace: string, accountId: string, task: import('./contract.mjs').WireTask, sessionId: string }) => Promise<{ binding: import('./contract.mjs').BindingRecord, added: boolean }>} attach
  * @property {(scope: { namespace: string, accountId: string, taskId: number }) => (import('./contract.mjs').BindingRecord|undefined)} read
- * @property {(sessionId: string) => (import('./contract.mjs').BindingRecord|undefined)} lookupSession
+ * @property {(sessionId: string, scope: { accountId: string, namespace: string }) => (import('./contract.mjs').BindingRecord|undefined)} lookupSession
  * @property {(key: string, task: () => Promise<any>) => Promise<any>} queue
  */

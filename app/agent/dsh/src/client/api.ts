@@ -55,7 +55,7 @@ export interface StatusResponse {
   ok: boolean
   backend: string
   serverNamespace: string
-  token: { configured: boolean; expiresAt: string | null; expired: boolean | null }
+  token: { configured: boolean; expiresAt: string | null; expired: boolean | null; invalid?: boolean }
   accountId: string | null
   employeeName: string | null
   scopes: string[]
@@ -72,6 +72,43 @@ export interface TasksResponse {
   ok: boolean
   asOf: string
   items: WireTask[]
+}
+
+/**
+ * 本人备用金申请事实（Facts.Application 的投影）。
+ *
+ * 只声明列表/详情渲染用得上的字段；其余字段原样带着但不猜语义。
+ * 金额是十进制字符串，不在这里转 number（浮点会改口径）。
+ */
+export interface ApplicationFacts {
+  id: number
+  purpose?: string | null
+  costCenter?: string | null
+  costCenterName?: string | null
+  amount?: string | null
+  currency?: string | null
+  balance?: string | null
+  status?: string | null
+  submittedAt?: string | null
+  currencyCode?: string | null
+  [key: string]: unknown
+}
+
+/** 申请列表的一页：不返回总数，只看 hasMore。 */
+export interface ApplicationsPage {
+  ok: boolean
+  asOf: string
+  page: number
+  size: number
+  hasMore: boolean
+  items: ApplicationFacts[]
+}
+
+/** 单笔申请详情（只读）。 */
+export interface ApplicationDetailResponse {
+  ok: boolean
+  asOf: string
+  application: ApplicationFacts
 }
 
 /** 人类确认入口：首轮走页面通道，只给已核实的入口地址。 */
@@ -127,13 +164,24 @@ export interface TaskChangedEvent {
   objectType?: string | null
   objectId?: number | null
   at: string
-  /** draft-proposal 事件：提案属于哪条会话、建议哪些字段。 */
+  /**
+   * 谁发起的这次写：`workbench` 是员工在工作台里点的（客户端已经拿到新事实），
+   * 缺省是助手／工具写的（客户端必须重读）。两者不能混——否则自己刚点完，
+   * 通知会把本地还没保存的草稿行冲掉。
+   */
+  origin?: string
+  /** draft-proposal 事件：提案属于哪条会话、目标表单是哪个对象类型、建议哪些字段。 */
   sessionId?: string
   proposalId?: string
-  fields?: { purpose?: string; costCenter?: string; amount?: string }
-  /** navigate 事件：让工作台去哪。 */
-  target?: 'new-application' | 'edit-application' | 'open-task'
-  form?: { purpose?: string; costCenter?: string; amount?: string } | null
+  fields?: Record<string, string>
+  /** navigate 事件：让工作台去哪（objectType 为 null 表示这次导航不开表单）。 */
+  target?: 'new-application' | 'edit-application' | 'open-task' | 'applications' | 'application'
+  form?: Record<string, string> | null
+  /** navigate 事件登记的视图与参数：只读视图靠它打开，不靠 target 猜。 */
+  viewKey?: 'application.list' | 'application.detail' | null
+  params?: { page?: number; size?: number; applicationId?: number } | null
+  /** 一条导航指令的 id：同一条指令只应用一次。 */
+  commandId?: string
 }
 
 export interface BindResponse {
@@ -186,8 +234,32 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T
 }
 
+/**
+ * 读 host 状态：**不把 `ok:false` 当请求失败**。
+ *
+ * `/status` 用 200 + `ok:false` 报告「没配令牌／令牌失效／未就绪」，这些都要原样交给横幅区分；
+ * 只有网络不通、非 JSON 或形状不符才算读不到状态。
+ */
 export async function fetchStatus(): Promise<StatusResponse> {
-  const body = await request<StatusResponse>('/rmb/workspace/status')
+  let response: Response
+  try {
+    response = await fetch('/rmb/workspace/status', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      headers: { accept: 'application/json' },
+    })
+  } catch (error) {
+    throw new WorkspaceApiError(0, 'unreachable', `连不上工作台后端：${String((error as Error)?.message ?? error)}`)
+  }
+  const type = response.headers.get('content-type') ?? ''
+  if (!type.includes('application/json')) {
+    throw new WorkspaceApiError(
+      response.status,
+      'not-mounted',
+      '工作台后端未挂载（/rmb/workspace 未返回 JSON）；确认插件在 Web 组合里加载成功',
+    )
+  }
+  const body = (await response.json()) as StatusResponse
   if (typeof body?.backend !== 'string' || typeof body?.token?.configured !== 'boolean') {
     throw new WorkspaceApiError(502, 'contract', 'status 响应形状不符')
   }
@@ -213,11 +285,12 @@ export async function selectTask(taskId: number): Promise<SelectResponse> {
   return { ...body, detail, binding: assertBinding(body.binding) }
 }
 
-/** 助手的填表建议（P4.3 草稿提案）：只含事由/费用归属/金额。 */
+/** 助手的填表建议（P4.3 草稿提案）：目标表单的对象类型与字段都由 host 定。 */
 export interface DraftProposal {
   sessionId: string
   proposalId: string
-  fields: { purpose?: string; costCenter?: string; amount?: string }
+  objectType: string
+  fields: Record<string, string>
 }
 
 /** 人采用/丢弃提案：只收卡片，不写业务。 */
@@ -229,11 +302,125 @@ export async function settleProposal(sessionId: string, proposalId: string, outc
   })
 }
 
+/**
+ * 「草稿交给助手」的一次交接（§3.4）：只含员工**选定**的字段，正文由 host 生成。
+ *
+ * `text` 带未保存标识，客户端只负责把它原样送进会话——不自己拼措辞，也不顺手上传整个表单。
+ * `fields` 是 host 清洗后**实际发出去**的字段：选中的空值/格式不对的项不会出现在这里，
+ * 回执按它如实告诉员工发了什么、没发什么。
+ */
+export interface DraftHandoff {
+  handoffId: string
+  sessionId: string
+  taskId: number | null
+  objectType: string
+  objectId: number | null
+  fields: Record<string, string>
+  unsaved: true
+  text: string
+}
+
+export async function sendDraftHandoff(input: {
+  sessionId: string
+  objectId: number | null
+  fields: Record<string, string>
+}): Promise<DraftHandoff> {
+  const body = await request<{ ok: boolean; handoff: DraftHandoff }>('/rmb/workspace/drafts/send', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  const handoff = body?.handoff
+  if (handoff === undefined || typeof handoff.text !== 'string' || typeof handoff.fields !== 'object') {
+    throw new WorkspaceApiError(502, 'contract', '草稿交接响应缺少 handoff 或正文')
+  }
+  return handoff
+}
+
 /** 单条任务详情（刷新用；不建会话）。 */
 export async function fetchTaskDetail(taskId: number): Promise<WireTaskDetail> {
   const body = await request<{ ok: boolean; detail: WireTaskDetail }>(`/rmb/workspace/tasks/${taskId}`)
   if (body?.detail === undefined) throw new WorkspaceApiError(502, 'contract', '详情响应缺少 detail')
   return { ...body.detail, task: assertTask(body.detail.task) }
+}
+
+/** 备用金申请列表的一页（只读，零业务写）。 */
+export async function fetchApplications(page = 0, size = 20): Promise<ApplicationsPage> {
+  const body = await request<ApplicationsPage>(`/rmb/workspace/applications?page=${page}&size=${size}`)
+  if (!Array.isArray(body?.items)) throw new WorkspaceApiError(502, 'contract', '申请列表没有 items')
+  return body
+}
+
+/** 单笔备用金申请详情（只读，零业务写）。 */
+export async function fetchApplication(applicationId: number): Promise<ApplicationDetailResponse> {
+  const body = await request<ApplicationDetailResponse>(`/rmb/workspace/applications/${applicationId}`)
+  if (body?.application === undefined || body.application === null) {
+    throw new WorkspaceApiError(502, 'contract', '申请详情缺少 application')
+  }
+  return body
+}
+
+/** 工作台里尚未发送的申请引用：只带稳定标识，标签仅供人核对。 */
+export interface ApplicationReference {
+  objectType: 'expenseApplication'
+  objectId: number
+  label: string
+}
+
+/** host 校验后可写进用户消息的引用（标签与读取时间来自后端事实）。 */
+export interface ReadableReference {
+  objectType: string
+  objectId: number
+  label: string
+  asOf: string
+}
+
+/** 引用提问的交接：正文由 host 生成，浏览器只负责送进会话。 */
+export interface ReferenceHandoff {
+  sessionId: string
+  question: string
+  references: ReadableReference[]
+  /** 请求里不可读的引用下标；这些项没有进入正文，界面要如实说明。 */
+  dropped: number[]
+  text: string
+}
+
+/**
+ * 把「问题 + 所选申请引用」交给 host 校验并生成正文。
+ *
+ * host 按当前身份逐条重读，任务会话还要核对绑定范围；浏览器不上传标签作为事实，
+ * 也不自己拼出处。一条都读不到时 host 直接拒绝，不生成空引用消息。
+ */
+export async function composeReferenceQuestion(input: {
+  sessionId: string
+  question: string
+  references: Array<{ objectType: 'expenseApplication'; objectId: number }>
+}): Promise<ReferenceHandoff> {
+  const body = await request<{ ok: boolean; handoff: ReferenceHandoff }>('/rmb/workspace/references/compose', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  const handoff = body?.handoff
+  if (handoff === undefined || typeof handoff.text !== 'string' || !Array.isArray(handoff.references)) {
+    throw new WorkspaceApiError(502, 'contract', '引用交接响应缺少 handoff 或引用列表')
+  }
+  return handoff
+}
+
+/** 导航指令的回执：宿主登记过 commandId，这里只报应用结果。 */
+export async function acknowledgeNavigation(
+  commandId: string,
+  sessionId: string,
+  status: 'applied' | 'inactive' | 'unavailable' | 'conflict',
+  viewKey: string | null,
+  params: Record<string, number> | null,
+): Promise<void> {
+  await request('/rmb/workspace/navigate/ack', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ commandId, sessionId, status, viewKey, params }),
+  })
 }
 
 /**
@@ -262,16 +449,51 @@ export interface ApplicationOptions {
   receivingAccountNo: string | null
   receivingAccountName: string | null
   costCenters: Array<{ code: string; name: string }>
-  singleLimit: number | null
+  singleLimit: number | string | null
   outstandingCountLimit: number | null
-  outstandingAmountLimit: number | null
+  outstandingAmountLimit: number | string | null
 }
 
-/** 申请材料：建/改/修订都用这三项。 */
-export interface ApplicationMaterial {
-  purpose: string
-  costCenter: string
-  amount: string
+/**
+ * 按对象类型的可编辑表单规格（`GET /forms`）。
+ *
+ * 字段白名单只有 host 一份（`lib/workspace/forms.mjs`）：客户端 bundler 不能与 host 共享
+ * 运行时模块，所以规格走网络，这里只负责渲染，不自己发明字段。
+ */
+export interface FormFieldSpec {
+  key: string
+  label: string
+  kind: 'text' | 'decimal' | 'select'
+  required: boolean
+  maxLength?: number
+  placeholder?: string
+  /** 候选清单的来源（申请前置事实里的键）；没有接入的来源退化成文本框并说明。 */
+  options?: string
+  unit?: string
+  limitSource?: string
+  limitLabel?: string
+}
+
+export interface FormStaticSpec {
+  label: string
+  source: string
+  note?: string
+}
+
+export interface FormSpec {
+  objectType: string
+  title: string
+  createLabel?: string
+  creatable: boolean
+  note?: string
+  fields: FormFieldSpec[]
+  statics: FormStaticSpec[]
+}
+
+export async function fetchFormSpecs(): Promise<FormSpec[]> {
+  const body = await request<{ ok: boolean; forms: FormSpec[] }>('/rmb/workspace/forms')
+  if (!Array.isArray(body?.forms)) throw new WorkspaceApiError(502, 'contract', '表单规格响应没有 forms')
+  return body.forms
 }
 
 export async function fetchApplicationOptions(): Promise<ApplicationOptions> {
@@ -280,7 +502,8 @@ export async function fetchApplicationOptions(): Promise<ApplicationOptions> {
   return body.options
 }
 
-export async function createApplication(material: ApplicationMaterial): Promise<void> {
+/** 保存材料：字段由 host 按表单白名单再清洗一次，客户端不负责裁剪。 */
+export async function createApplication(material: Record<string, string>): Promise<void> {
   await request('/rmb/workspace/applications', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -290,7 +513,7 @@ export async function createApplication(material: ApplicationMaterial): Promise<
 
 export async function saveApplication(
   applicationId: number,
-  material: ApplicationMaterial,
+  material: Record<string, string>,
   mode: 'update' | 'revise' = 'update',
 ): Promise<void> {
   await request(`/rmb/workspace/applications/${applicationId}${mode === 'revise' ? '/revise' : ''}`, {
@@ -308,16 +531,255 @@ export async function abandonApplication(applicationId: number, reason: string):
   })
 }
 
+/* ---- 报销填报（advanceFiling）编辑器：选票 / 配对 / 明细 ---- */
+
+/** 票据引用（明细行里配对的票据、单据上已选的票据）。 */
+export interface FilingInvoiceRef {
+  id: number
+  invoiceNo: string | null
+  invoiceCode: string | null
+}
+
+/** 后端 `Facts.FilingLine` 的投影；金额一律是后端给的字符串/数字原样，不在这里换算。 */
+export interface FilingLineFacts {
+  id: number
+  entryId: number
+  occurredAt: string | null
+  amount: string | number | null
+  currency: string | null
+  scene: string | null
+  expenseType: string | null
+  paymentMethod: string | null
+  reimburseAmount: string | number | null
+  invoices: FilingInvoiceRef[]
+}
+
+/** 后端 `Facts.Filing` 的投影（`Facts.FilingDetail.filing`）。 */
+export interface FilingFacts {
+  id: number
+  purpose: string | null
+  costCenter: string | null
+  costCenterName: string | null
+  status: string | null
+  roundNo: number | null
+  currency: string | null
+  receivingAccountNo: string | null
+  receivingAccountName: string | null
+  reimburseTotal: string | number | null
+  lineCount: number | null
+  submittedAt: string | null
+  effectiveAt: string | null
+  rejectedAt: string | null
+  rejectReason: string | null
+  abandonedAt: string | null
+  abandonReason: string | null
+  /** 本单已选入的票据（占用中）；配对只能从这里面挑。 */
+  selectedInvoices: FilingInvoiceRef[]
+  /** 已选但还没配到任何一行的票据；提交前必须清零。 */
+  unpairedInvoices: FilingInvoiceRef[]
+  lines: FilingLineFacts[]
+  actions: unknown
+}
+
+/** 本单可作明细行的消费（host 已按 `filingId === orderId` 过滤）。 */
+export interface FilingEntryItem {
+  id: number
+  occurredAt: string | null
+  amount: string | number | null
+  currency: string | null
+  scene: string | null
+  expenseType: string | null
+  paymentMethod: string | null
+  /** 已被别的单据用掉（后端口径）；本单内的行不算占用。 */
+  used: boolean
+}
+
+/** 票据池里的一张票：能不能选入由 host 说了算，界面只照着做。 */
+export interface FilingInvoiceItem {
+  id: number
+  invoiceNo: string | null
+  invoiceCode: string | null
+  issuedAt: string | null
+  faceAmount: string | number | null
+  faceCurrency: string | null
+  status: string | null
+  /** 已经选入本单。 */
+  selected: boolean
+  selectable: boolean
+  blockedReason: string | null
+}
+
+/** 候选池：读不到（无权限／令牌过期／后端不通）时如实带原因，不冒充空清单。 */
+export type Pool<T> = { ok: true; items: T[] } | { ok: false; message: string }
+
+export interface FilingEditor {
+  taskId: number
+  orderId: number
+  sessionId: string
+  asOf: string | null
+  filing: FilingFacts
+  entries: Pool<FilingEntryItem>
+  invoices: Pool<FilingInvoiceItem>
+}
+
+/** 整单替换的一行：消费 + 已选票据 + 金额（留空则沿用消费金额）。 */
+export interface FilingLineInput {
+  entryId: number
+  pairedInvoiceIds: number[]
+  reimburseAmount: string | null
+}
+
+export async function fetchFilingEditor(orderId: number, sessionId: string): Promise<FilingEditor> {
+  const body = await request<{ ok: boolean; editor: FilingEditor }>(
+    `/rmb/workspace/filings/${orderId}/editor?sessionId=${encodeURIComponent(sessionId)}`,
+  )
+  const editor = body?.editor
+  if (editor === undefined || editor.filing === undefined || typeof editor.filing.id !== 'number') {
+    throw new WorkspaceApiError(502, 'contract', '填报编辑器响应缺少 editor 或 filing')
+  }
+  return {
+    ...editor,
+    filing: assertFiling(editor.filing),
+    entries: assertPool<FilingEntryItem>(editor.entries),
+    invoices: assertPool<FilingInvoiceItem>(editor.invoices),
+  }
+}
+
+/** 整单替换明细与行级配对；返回后端此刻的单据事实。 */
+export async function saveFilingLines(
+  orderId: number,
+  sessionId: string,
+  lines: FilingLineInput[],
+): Promise<FilingFacts> {
+  const body = await request<{ ok: boolean; filing: FilingFacts }>(`/rmb/workspace/filings/${orderId}/lines`, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId, lines }),
+  })
+  return assertFiling(body?.filing)
+}
+
+/** 选入一张票据（会占用它）；配对不改，随「保存整单」一起写。 */
+export async function selectFilingEvidence(
+  orderId: number,
+  sessionId: string,
+  invoiceId: number,
+): Promise<FilingFacts> {
+  const body = await request<{ ok: boolean; filing: FilingFacts }>(
+    `/rmb/workspace/filings/${orderId}/evidences/${invoiceId}/select?sessionId=${encodeURIComponent(sessionId)}`,
+    { method: 'POST' },
+  )
+  return assertFiling(body?.filing)
+}
+
+/** 移出一张票据（解除它的全部行级配对并释放占用）。 */
+export async function removeFilingEvidence(
+  orderId: number,
+  sessionId: string,
+  invoiceId: number,
+): Promise<FilingFacts> {
+  const body = await request<{ ok: boolean; filing: FilingFacts }>(
+    `/rmb/workspace/filings/${orderId}/evidences/${invoiceId}?sessionId=${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE' },
+  )
+  return assertFiling(body?.filing)
+}
+
+export async function abandonFiling(orderId: number, sessionId: string, reason: string): Promise<FilingFacts> {
+  const body = await request<{ ok: boolean; filing: FilingFacts }>(`/rmb/workspace/filings/${orderId}/abandon`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId, reason }),
+  })
+  return assertFiling(body?.filing)
+}
+
+function assertFiling(raw: FilingFacts | undefined): FilingFacts {
+  if (raw === null || typeof raw !== 'object' || typeof raw.id !== 'number') {
+    throw new WorkspaceApiError(502, 'contract', '报销单事实响应没有 filing')
+  }
+  return {
+    ...raw,
+    selectedInvoices: Array.isArray(raw.selectedInvoices) ? raw.selectedInvoices : [],
+    unpairedInvoices: Array.isArray(raw.unpairedInvoices) ? raw.unpairedInvoices : [],
+    lines: Array.isArray(raw.lines) ? raw.lines : [],
+  }
+}
+
+function assertPool<T>(raw: Pool<T> | undefined): Pool<T> {
+  if (raw === null || typeof raw !== 'object') {
+    throw new WorkspaceApiError(502, 'contract', '候选池响应形状不符')
+  }
+  if (raw.ok === false) return { ok: false, message: typeof raw.message === 'string' ? raw.message : '候选读不到' }
+  return { ok: true, items: Array.isArray(raw.items) ? raw.items : [] }
+}
+
+/* ---- 流水匹配（UC-13-02）编辑器：安排事实 + 候选流水 ---- */
+
+/** 后端 `Facts.Arrangement` 的投影；金额沿用后端的字符串/数字原样。 */
+export interface ArrangementFacts {
+  id: number
+  sourceId: number | null
+  sourceType: string | null
+  sourceDescription: string | null
+  fundDirection: string | null
+  counterpartyAccount: string | null
+  amount: string | number | null
+  currency: string | null
+  matchingDate: string | null
+  status: string | null
+  declaredBy: string | null
+  declaredAt: string | null
+  actions: unknown
+}
+
+/** 候选流水（`Facts.Statement` 的投影）；方向与安排相同/相反由界面标注，净额仍归后端判。 */
+export interface MatchCandidate {
+  id: number
+  bankRef: string | null
+  counterpartyAccount: string | null
+  counterpartyName: string | null
+  amount: string | number | null
+  currency: string | null
+  fundDirection: string | null
+  occurredAt: string | null
+}
+
+export interface MatchEditor {
+  taskId: number
+  arrangementId: number
+  sessionId: string
+  asOf: string | null
+  arrangement: ArrangementFacts
+  /** 候选读不到（安排未声明／无权限）时 `{ ok: false }`；不能冒充「没有候选」。 */
+  candidates: Pool<MatchCandidate>
+}
+
+export async function fetchMatchEditor(arrangementId: number, sessionId: string): Promise<MatchEditor> {
+  const body = await request<{ ok: boolean; editor: MatchEditor }>(
+    `/rmb/workspace/arrangements/${arrangementId}/match?sessionId=${encodeURIComponent(sessionId)}`,
+  )
+  const editor = body?.editor
+  if (editor === undefined || typeof editor.arrangement?.id !== 'number') {
+    throw new WorkspaceApiError(502, 'contract', '流水匹配编辑器响应缺少 editor 或 arrangement')
+  }
+  return { ...editor, candidates: assertPool<MatchCandidate>(editor.candidates) }
+}
+
 /**
  * 在工作台内完成一次落锤（走助手通道，不碰页面通道）。
  *
  * 第一次调用可能只拿到待确认摘要；带 `confirmId` 再调一次才真正执行。
+ * `sessionId` 必填：host 用它核对「这条会话绑定的就是 taskId」，不匹配直接 409。
+ * `statementIds` 只对人工匹配（`matchManual`）有意义：选中的流水组，形状由 host 校验。
  */
 export async function confirmTask(input: {
   taskId: number
+  sessionId: string
   action: string
   comment?: string
   confirmId?: string
+  statementIds?: number[]
 }): Promise<ConfirmResult> {
   return request<ConfirmResult>('/rmb/workspace/confirm', {
     method: 'POST',

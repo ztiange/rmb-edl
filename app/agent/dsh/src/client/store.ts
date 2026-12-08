@@ -11,16 +11,31 @@
 import { actionsOf, type ActionInfo } from './renderers'
 import {
   abandonApplication,
+  abandonFiling,
+  acknowledgeNavigation,
   confirmTask,
   createApplication,
+  fetchApplication,
+  fetchApplications,
   fetchApplicationOptions,
+  fetchFilingEditor,
+  fetchFormSpecs,
+  fetchMatchEditor,
+  removeFilingEvidence,
   saveApplication,
+  saveFilingLines,
+  selectFilingEvidence,
   settleProposal,
-  type ApplicationMaterial,
+  type FilingEditor,
+  type FilingFacts,
+  type FilingLineInput,
+  type MatchEditor,
   type TaskChangedEvent,
   type ServerConfirmation,
   type DraftProposal,
   type ApplicationOptions,
+  type ApplicationFacts,
+  type FormSpec,
   fetchStatus,
   fetchTaskDetail,
   fetchTasks,
@@ -75,19 +90,99 @@ export interface WorkbenchState {
   refreshedAt: string | null
   /** 最后一次落锤拿到的服务端待确认摘要（还没执行）。 */
   confirmation: ServerConfirmation | null
-  /** 备用金申请表单：关闭 / 新建 / 改某张草稿。 */
-  editing: { mode: 'new' | 'update' | 'revise'; applicationId: number | null } | null
+  /** 按对象类型的可编辑表单规格（host 拥有字段白名单）；读不到时为 null。 */
+  formSpecs: FormSpec[] | null
+  /** 表单规格读取失败的原因（与业务失败分开显示）。 */
+  specError: string | null
+  /** 正在编辑的表单：哪个对象类型、新建还是改稿/修订、对象 id。 */
+  editing: { objectType: string; mode: 'new' | 'update' | 'revise'; objectId: number | null } | null
   /** 开表单时用的页面会话（没选任务时也能和助手说话）。 */
   pageSessionId: string | null
   /** 当前会话收到的填表建议；采用后才填进本地表单。 */
   proposal: DraftProposal | null
-  /** 采用提案后交给表单的初值（覆盖详情里的原值）。 */
-  editorSeed: { purpose?: string; costCenter?: string; amount?: string } | null
-  /** 表单重挂载计数：seed 变了要强制表单按新初值重建。 */
-  editorKey: number
+  /** 待填进表单的字段（助手提案 / 导航预填）：只填用户还没动过的项，不覆盖已改内容。 */
+  pendingFill: Record<string, string> | null
+  /** 正在被采用的提案：填入结果回来后才知道该不该收卡片。 */
+  filling: DraftProposal | null
+  /** 上一次填入的结果说明（填了哪些、保留了哪些）。 */
+  fillNote: string | null
   /** 表单前置事实（费用归属、额度、收款账号），首次打开表单时读一次。 */
   applicationOptions: ApplicationOptions | null
+  /** 报销填报编辑器：单据事实 + 候选消费 + 候选票据（后两者读不到时带原因）。 */
+  filing: FilingState
+  /** 流水匹配编辑器（UC-13-02）：安排事实 + 候选流水。 */
+  match: MatchState
+  /** 本人备用金申请列表（只读浏览，零业务写）。 */
+  applications: ApplicationListState
+  /** 单笔申请详情（只读浏览）；与列表独立，返回列表不重新请求。 */
+  applicationDetail: ApplicationDetailState
+  /** 按会话隔离的待发引用；键是会话 id，页面会话建好前暂存于待定键。 */
+  references: Record<string, PendingReference[]>
 }
+
+/** 申请列表的一页：不存总数，翻页只看 hasMore。 */
+export interface ApplicationListState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  page: number
+  size: number
+  hasMore: boolean
+  asOf?: string
+  items: ApplicationFacts[]
+  error?: string
+}
+
+/** 单笔申请详情：读哪一笔、读到了什么，分开记。 */
+export interface ApplicationDetailState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  applicationId: number | null
+  asOf?: string
+  application?: ApplicationFacts
+  error?: string
+}
+
+/**
+ * 尚未发送的实体引用：只带类型、稳定 id 和供人核对的标签。
+ *
+ * 列表下标、排序和同名文字都不能定位实体；标签也不作为事实上传——host 会按 id 重读。
+ */
+export interface PendingReference {
+  objectType: 'expenseApplication'
+  objectId: number
+  label: string
+}
+
+/** 报销填报编辑器的浏览态。 */
+export interface FilingState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  editor?: FilingEditor
+  error?: string
+  /** 明细草稿有未保存改动：此时提交必须先拦下，不能让员工以为保存过了。 */
+  dirty: boolean
+  /** 每次「整单重读」加一：编辑器据此把草稿行重置成后端事实。 */
+  resetSeq: number
+}
+
+/** 流水匹配编辑器的浏览态。 */
+export interface MatchState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  editor?: MatchEditor
+  error?: string
+  /** 每次重读加一：编辑器据此清空本地勾选的流水。 */
+  resetSeq: number
+}
+
+const idleFiling: FilingState = { phase: 'idle', dirty: false, resetSeq: 0 }
+const idleMatch: MatchState = { phase: 'idle', resetSeq: 0 }
+const idleApplications: ApplicationListState = { phase: 'idle', page: 0, size: 20, hasMore: false, items: [] }
+const idleApplicationDetail: ApplicationDetailState = { phase: 'idle', applicationId: null }
+
+/** 页面会话还没建好时，先记在这个键下；会话建好后迁移到真实 id。 */
+const PENDING_REFERENCE_SCOPE = '@pending'
+
+/** 列表页大小上下限与 host 一致，避免前端先请求一个必被拒绝的页码。 */
+const MIN_PAGE_SIZE = 1
+const MAX_PAGE_SIZE = 200
+const DEFAULT_PAGE_SIZE = 20
 
 type Listener = () => void
 
@@ -101,12 +196,20 @@ const initialState: WorkbenchState = {
   sessionError: null,
   refreshedAt: null,
   confirmation: null,
+  formSpecs: null,
+  specError: null,
   editing: null,
   applicationOptions: null,
   pageSessionId: null,
   proposal: null,
-  editorSeed: null,
-  editorKey: 0,
+  pendingFill: null,
+  filling: null,
+  fillNote: null,
+  filing: idleFiling,
+  match: idleMatch,
+  applications: idleApplications,
+  applicationDetail: idleApplicationDetail,
+  references: {},
 }
 
 /**
@@ -119,6 +222,12 @@ class WorkbenchStore {
   private state: WorkbenchState = initialState
   private listeners = new Set<Listener>()
   private seq = 0
+  private filingSeq = 0
+  private matchSeq = 0
+  private applicationsSeq = 0
+  private applicationDetailSeq = 0
+  /** 已经应用过的导航指令：同一条 commandId 只应用一次（SSE 重放不能翻两次页）。 */
+  private appliedCommands = new Set<string>()
   private booted = false
 
   getState = (): WorkbenchState => this.state
@@ -147,19 +256,33 @@ class WorkbenchStore {
     this.watchReturnToPage()
     await this.refreshStatus()
     await this.refreshTasks()
+    await this.loadSpecs()
+  }
+
+  /** 表单规格：字段白名单在 host，客户端只渲染；读不到就如实记下原因，不假装有表单。 */
+  private async loadSpecs(): Promise<void> {
+    try {
+      this.set({ formSpecs: await fetchFormSpecs(), specError: null })
+    } catch (error) {
+      this.set({ formSpecs: [], specError: messageOf(error) })
+    }
   }
 
   /**
    * 在工作台内确认一次落锤。
    *
    * 不做乐观更新：成功后就重新读（host 也会通过 SSE 推一条），失败原样抛出给界面显示。
+   * `statementIds` 只对人工匹配有意义；重试（带 confirmId）时必须带同一组流水，
+   * 否则第二次调用写进去的对象就不是人看过摘要的那一组。
    */
-  async confirm(action: string, comment?: string, confirmId?: string): Promise<void> {
+  async confirm(action: string, comment?: string, confirmId?: string, statementIds?: number[]): Promise<void> {
     const taskId = this.state.selection.taskId
     if (taskId === null) throw new Error('没有选中的任务')
+    const sessionId = this.state.sessionId
+    if (sessionId === null) throw new Error('这条任务还没绑定会话：重新选中任务后再落锤')
     let result
     try {
-      result = await confirmTask({ taskId, action, comment, confirmId })
+      result = await confirmTask({ taskId, sessionId, action, comment, confirmId, statementIds })
     } catch (error) {
       throw new Error(messageOf(error))
     }
@@ -171,6 +294,9 @@ class WorkbenchStore {
     this.set({ confirmation: null })
     await this.refreshDetail()
     await this.refreshTasks()
+    // 落锤改的是单据状态（提交后不再是草稿）：编辑器要按后端事实重读
+    await this.loadFilingEditor()
+    await this.loadMatchEditor()
   }
 
   /**
@@ -186,24 +312,31 @@ class WorkbenchStore {
         this.set({ proposal: {
           sessionId: String(event.sessionId ?? ''),
           proposalId: String(event.proposalId ?? ''),
-          fields: (event.fields ?? {}) as DraftProposal['fields'],
+          objectType: String(event.objectType ?? ''),
+          fields: event.fields ?? {},
         } })
         return
       }
       if (event.kind === 'navigate') {
         // 会话驱动导航：只认当前这条会话的请求，别把别的任务的跳转执行到这张页面上
-        const current = this.state.sessionId ?? this.state.pageSessionId
-        if (event.sessionId !== undefined && event.sessionId !== current) return
+        if (this.isStaleNavigation(event)) return
         void this.applyNavigation(event)
         return
       }
-      if (event.kind === 'task-changed') return
+      if (event.kind === 'draft-proposal-settled') return
       const current = this.state.selection.taskId
       this.set({ refreshedAt: event.at })
       if (typeof event.taskId === 'number' && event.taskId === current) {
         void this.refreshDetail()
+        // 别人（助手／工具）改了单据：编辑器整单重读。自己点的那几次写已经在返回值里
+        // 拿到新事实了，再重读一遍会把本地还没保存的草稿行冲掉。
+        if (event.origin !== 'workbench') {
+          void this.loadFilingEditor()
+          void this.loadMatchEditor()
+        }
       }
       void this.refreshTasks()
+      this.refreshBrowse()
     })
   }
 
@@ -214,44 +347,245 @@ class WorkbenchStore {
   private watchReturnToPage(): void {
     const refresh = (): void => {
       if (document.visibilityState === 'hidden') return
+      // 令牌可能在后台过期/被撤销：状态也要重读，别等下一次操作失败才发现
+      void this.refreshStatus()
       void this.refreshTasks()
       if (this.state.selection.taskId !== null) void this.refreshDetail()
+      this.refreshBrowse()
     }
     window.addEventListener('focus', refresh)
     document.addEventListener('visibilitychange', refresh)
   }
 
+  /** 已呈现的浏览视图重读当前页/当前笔；没打开就不预读。 */
+  private refreshBrowse(): void {
+    if (this.state.menu !== 'advances') return
+    const list = this.state.applications
+    if (list.phase === 'ready') void this.openApplications(list.page, list.size)
+    const detail = this.state.applicationDetail
+    if (detail.phase === 'ready' && detail.applicationId !== null) void this.openApplication(detail.applicationId)
+  }
+
+  /** SSE 可能重放：同一条 commandId 已处理过就不再执行。 */
+  private isStaleNavigation(event: TaskChangedEvent): boolean {
+    const current = this.state.sessionId ?? this.state.pageSessionId
+    if (event.sessionId !== undefined && event.sessionId !== current) return true
+    return typeof event.commandId === 'string' && this.appliedCommands.has(event.commandId)
+  }
+
   /**
-   * 打开「新建备用金申请」表单。
+   * 回报导航的实际结局：加载成功 `applied`，失败 `unavailable`，目标不适用 `inactive`。
+   *
+   * 没有 commandId（旧 host）或回报失败都不回滚页面——页面已经呈现了，回执只是记账。
+   */
+  private async reportNavigation(
+    event: TaskChangedEvent,
+    status: 'applied' | 'inactive' | 'unavailable' | 'conflict',
+  ): Promise<void> {
+    const commandId = event.commandId
+    if (typeof commandId !== 'string' || commandId === '') return
+    if (this.appliedCommands.has(commandId)) return
+    this.appliedCommands.add(commandId)
+    while (this.appliedCommands.size > 200) {
+      const oldest = this.appliedCommands.values().next().value
+      if (oldest === undefined) break
+      this.appliedCommands.delete(oldest)
+    }
+    const sessionId = event.sessionId ?? this.state.sessionId ?? this.state.pageSessionId
+    if (sessionId === null) return
+    try {
+      await acknowledgeNavigation(
+        commandId,
+        sessionId,
+        status,
+        event.viewKey ?? null,
+        event.params ?? null,
+      )
+    } catch {
+      // Host 重启后命令已不在登记表里：页面照常可用，不把回执失败报给员工
+    }
+  }
+
+  /** 切菜单；备用金菜单顺手加载第一页（浏览是只读，不建会话、不写业务）。 */
+  async openMenu(menu: MenuId): Promise<void> {
+    this.setMenu(menu)
+    if (menu === 'advances') await this.openApplications(0)
+  }
+
+  /** 从任务上下文切进浏览页：当前不是「备用金 + 无任务」就先清掉选择。 */
+  private enterBrowse(): void {
+    if (this.state.menu === 'advances' && this.state.selection.taskId === null) return
+    this.setMenu('advances')
+  }
+
+  /** 打开本人申请列表的一页；翻页失败保留旧页码但标错误。 */
+  async openApplications(page = 0, size?: number): Promise<'applied' | 'superseded' | 'failed'> {
+    this.enterBrowse()
+    const safePage = Number.isSafeInteger(page) && page >= 0 ? page : 0
+    const requested = Number.isSafeInteger(size) ? Number(size) : this.state.applications.size
+    const safeSize =
+      requested >= MIN_PAGE_SIZE && requested <= MAX_PAGE_SIZE ? requested : DEFAULT_PAGE_SIZE
+    const seq = ++this.applicationsSeq
+    this.set({
+      applications: {
+        ...this.state.applications,
+        phase: 'loading',
+        page: safePage,
+        size: safeSize,
+        error: undefined,
+      },
+    })
+    try {
+      const response = await fetchApplications(safePage, safeSize)
+      if (seq !== this.applicationsSeq) return 'superseded'
+      this.set({
+        applications: {
+          phase: 'ready',
+          page: response.page,
+          size: response.size,
+          hasMore: response.hasMore,
+          asOf: response.asOf,
+          items: response.items,
+        },
+      })
+      return 'applied'
+    } catch (error) {
+      if (seq !== this.applicationsSeq) return 'superseded'
+      this.set({
+        applications: {
+          ...this.state.applications,
+          phase: 'error',
+          page: safePage,
+          size: safeSize,
+          error: messageOf(error),
+        },
+      })
+      return 'failed'
+    }
+  }
+
+  /** 打开单笔申请详情；列表留在背后，返回时不重新请求。 */
+  async openApplication(applicationId: number): Promise<'applied' | 'superseded' | 'failed'> {
+    if (!Number.isSafeInteger(applicationId) || applicationId <= 0) {
+      throw new Error('打开申请详情需要正整数编号')
+    }
+    this.enterBrowse()
+    const seq = ++this.applicationDetailSeq
+    this.set({ applicationDetail: { phase: 'loading', applicationId } })
+    try {
+      const response = await fetchApplication(applicationId)
+      if (seq !== this.applicationDetailSeq) return 'superseded'
+      this.set({
+        applicationDetail: {
+          phase: 'ready',
+          applicationId,
+          asOf: response.asOf,
+          application: response.application,
+        },
+      })
+      return 'applied'
+    } catch (error) {
+      if (seq !== this.applicationDetailSeq) return 'superseded'
+      this.set({
+        applicationDetail: { phase: 'error', applicationId, error: messageOf(error) },
+      })
+      return 'failed'
+    }
+  }
+
+  /** 从详情退回列表：只清详情态，列表页码与缓存不动。 */
+  closeApplication(): void {
+    this.applicationDetailSeq += 1
+    this.set({ applicationDetail: idleApplicationDetail })
+  }
+
+  /** 当前会话的待发引用；页面会话还没建好时先看暂存键。 */
+  currentReferences(): PendingReference[] {
+    return this.state.references[this.referenceKey()] ?? []
+  }
+
+  private referenceKey(): string {
+    return this.state.sessionId ?? this.state.pageSessionId ?? PENDING_REFERENCE_SCOPE
+  }
+
+  /** 加入/移出当前会话的提问引用；只改本地待发集合，不发送、不读业务。 */
+  toggleReference(reference: PendingReference): void {
+    const key = this.referenceKey()
+    const current = this.state.references[key] ?? []
+    const exists = current.some(
+      (item) => item.objectType === reference.objectType && item.objectId === reference.objectId,
+    )
+    const next = exists
+      ? current.filter(
+          (item) => !(item.objectType === reference.objectType && item.objectId === reference.objectId),
+        )
+      : [...current, reference]
+    const references = { ...this.state.references }
+    if (next.length === 0) delete references[key]
+    else references[key] = next
+    this.set({ references })
+  }
+
+  removeReference(reference: PendingReference): void {
+    const key = this.referenceKey()
+    const current = this.state.references[key] ?? []
+    const next = current.filter(
+      (item) => !(item.objectType === reference.objectType && item.objectId === reference.objectId),
+    )
+    const references = { ...this.state.references }
+    if (next.length === 0) delete references[key]
+    else references[key] = next
+    this.set({ references })
+  }
+
+  /** 发送成功后清掉该会话的待发引用；失败时保留，员工还能重发。 */
+  clearReferences(sessionId: string): void {
+    const references = { ...this.state.references }
+    delete references[sessionId]
+    delete references[PENDING_REFERENCE_SCOPE]
+    this.set({ references })
+  }
+
+  /**
+   * 打开某个对象类型的新建表单。
    *
    * 不需要额外登录：工作台的身份就是实例的助手令牌，建草稿只用 propose 能力。
    */
-  async startNewApplication(): Promise<void> {
-    await this.ensureOptions()
-    this.set({ editing: { mode: 'new', applicationId: null } })
+  async startCreate(objectType: string): Promise<void> {
+    const spec = this.requireSpec(objectType)
+    if (!spec.creatable) throw new Error(`「${spec.title}」不能在工作台里新建`)
+    await this.ensureOptionsFor(spec)
+    this.set({ editing: { objectType, mode: 'new', objectId: null }, pendingFill: null, fillNote: null })
   }
 
   /**
-   * 打开「改草稿 / 驳回后修订」表单。
+   * 打开当前任务的「改草稿 / 驳回后修订」表单；表单类型由详情里的对象类型决定。
    * @param mode update | revise
-   * @param seed 助手提案里带来的初值（可选）
    */
-  async startEditApplication(
-    mode: 'update' | 'revise',
-    seed?: { purpose?: string; costCenter?: string; amount?: string },
-  ): Promise<void> {
-    const applicationId = this.state.selection.detail?.objectId ?? null
-    if (applicationId === null) throw new Error('这条任务没有可编辑的申请对象')
-    await this.ensureOptions()
-    this.set({
-      editing: { mode, applicationId },
-      editorSeed: seed ?? null,
-      editorKey: this.state.editorKey + 1,
-    })
+  async startEdit(mode: 'update' | 'revise'): Promise<void> {
+    const detail = this.state.selection.detail
+    const objectType = detail?.objectType ?? null
+    const objectId = detail?.objectId ?? null
+    if (objectType === null || objectId === null) throw new Error('这条任务没有可编辑的业务对象')
+    const spec = this.requireSpec(objectType)
+    await this.ensureOptionsFor(spec)
+    this.set({ editing: { objectType, mode, objectId }, pendingFill: null, fillNote: null })
   }
 
   closeEditor(): void {
-    this.set({ editing: null, editorSeed: null })
+    this.set({ editing: null, pendingFill: null, fillNote: null })
+  }
+
+  private requireSpec(objectType: string): FormSpec {
+    const spec = (this.state.formSpecs ?? []).find((item) => item.objectType === objectType)
+    if (spec === undefined) throw new Error(`对象类型「${objectType}」没有可编辑表单`)
+    return spec
+  }
+
+  /** 这张表单要用到前置事实（候选清单或只读项）才去读；读一次就缓存。 */
+  private async ensureOptionsFor(spec: FormSpec): Promise<void> {
+    const needed = spec.fields.some((field) => field.options !== undefined) || spec.statics.length > 0
+    if (needed) await this.ensureOptions()
   }
 
   /** 表单前置事实：读一次就缓存；失败原样抛给界面。 */
@@ -262,35 +596,38 @@ class WorkbenchStore {
     return options
   }
 
-  /** 保存新建的草稿，然后刷新清单（新的 advanceDraft 任务会出现）。 */
-  async saveNewApplication(material: ApplicationMaterial): Promise<void> {
+  /**
+   * 保存表单：写通道按对象类型分派（目前只有备用金申请有后端写契约），
+   * 字段由 host 按同一份白名单再清洗一次。
+   */
+  async saveMaterial(material: Record<string, string>): Promise<void> {
+    const editing = this.state.editing
+    if (editing === null) throw new Error('没有正在编辑的表单')
     try {
-      await createApplication(material)
+      if (editing.objectType !== 'expenseApplication') {
+        throw new Error(`对象类型「${editing.objectType}」还没有接入写通道`)
+      }
+      if (editing.mode === 'new') {
+        await createApplication(material)
+      } else {
+        if (editing.objectId === null) throw new Error('没有正在编辑的对象')
+        await saveApplication(editing.objectId, material, editing.mode)
+      }
     } catch (error) {
       throw new Error(messageOf(error))
     }
     this.set({ editing: null })
     await this.refreshTasks()
-  }
-
-  /** 保存对既有草稿的修改/修订。 */
-  async saveApplicationChanges(material: ApplicationMaterial, mode: 'update' | 'revise'): Promise<void> {
-    const applicationId = this.state.editing?.applicationId ?? null
-    if (applicationId === null) throw new Error('没有正在编辑的申请')
-    try {
-      await saveApplication(applicationId, material, mode)
-    } catch (error) {
-      throw new Error(messageOf(error))
-    }
-    this.set({ editing: null })
-    await this.refreshTasks()
-    await this.refreshDetail()
+    if (editing.mode !== 'new') await this.refreshDetail()
   }
 
   /** 作废草稿（V2）：必须写原因。 */
   async abandon(reason: string): Promise<void> {
-    const applicationId = this.state.selection.detail?.objectId ?? null
-    if (applicationId === null) throw new Error('这条任务没有可作废的申请对象')
+    const detail = this.state.selection.detail
+    const applicationId = detail?.objectId ?? null
+    if (applicationId === null || detail?.objectType !== 'expenseApplication') {
+      throw new Error('这条任务没有可作废的申请对象')
+    }
     try {
       await abandonApplication(applicationId, reason)
     } catch (error) {
@@ -300,22 +637,187 @@ class WorkbenchStore {
     await this.refreshDetail()
   }
 
+  /* ---- 报销填报（advanceFiling）编辑器 ---- */
+
+  /** 这条会话绑定的报销单与页面会话；不是填报任务就不给读写。 */
+  private requireFilingTarget(): { orderId: number; sessionId: string } {
+    const detail = this.state.selection.detail
+    const sessionId = this.state.sessionId
+    const orderId = detail?.objectId ?? null
+    if (detail?.objectType !== 'advanceFiling' || orderId === null) {
+      throw new Error('当前选中的任务不是报销填报')
+    }
+    if (sessionId === null) throw new Error('这条任务还没绑定会话：重新选中任务后再操作单据')
+    return { orderId, sessionId }
+  }
+
+  /** 读一份编辑快照（单据事实 + 候选消费 + 候选票据）；整单重读，草稿行随之重置。 */
+  async loadFilingEditor(): Promise<void> {
+    const detail = this.state.selection.detail
+    const sessionId = this.state.sessionId
+    const orderId = detail?.objectId ?? null
+    if (detail?.objectType !== 'advanceFiling' || orderId === null || sessionId === null) {
+      this.filingSeq += 1
+      this.set({ filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq } })
+      return
+    }
+    const seq = ++this.filingSeq
+    this.set({ filing: { ...this.state.filing, phase: 'loading', error: undefined } })
+    try {
+      const editor = await fetchFilingEditor(orderId, sessionId)
+      if (seq !== this.filingSeq) return
+      this.set({
+        filing: { phase: 'ready', editor, error: undefined, dirty: false, resetSeq: this.state.filing.resetSeq + 1 },
+      })
+    } catch (error) {
+      if (seq !== this.filingSeq) return
+      this.set({
+        filing: {
+          phase: 'error',
+          error: messageOf(error),
+          dirty: false,
+          resetSeq: this.state.filing.resetSeq,
+        },
+      })
+    }
+  }
+
+  /** 写成功后把后端此刻的单据事实写回编辑器；reset 才会清掉本地草稿行。 */
+  private applyFiling(filing: FilingFacts, mode: 'reset' | 'reconcile'): void {
+    const editor = this.state.filing.editor
+    if (editor === undefined) return
+    this.set({
+      filing: {
+        phase: 'ready',
+        editor: { ...editor, filing },
+        error: undefined,
+        dirty: mode === 'reset' ? false : this.state.filing.dirty,
+        resetSeq: mode === 'reset' ? this.state.filing.resetSeq + 1 : this.state.filing.resetSeq,
+      },
+    })
+  }
+
+  /** 选入一张票据（会占用它）；行级配对不改，随「保存整单」一起写。 */
+  async selectFilingEvidence(invoiceId: number): Promise<void> {
+    const { orderId, sessionId } = this.requireFilingTarget()
+    try {
+      this.applyFiling(await selectFilingEvidence(orderId, sessionId, invoiceId), 'reconcile')
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+  }
+
+  /** 移出一张票据：后端会解除它的全部行级配对；本地草稿里对应的配对随之剔掉。 */
+  async removeFilingEvidence(invoiceId: number): Promise<void> {
+    const { orderId, sessionId } = this.requireFilingTarget()
+    try {
+      this.applyFiling(await removeFilingEvidence(orderId, sessionId, invoiceId), 'reconcile')
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+  }
+
+  /** 整单替换明细与行级配对；成功后草稿行按后端事实重置。 */
+  async saveFilingLines(lines: FilingLineInput[]): Promise<void> {
+    const { orderId, sessionId } = this.requireFilingTarget()
+    try {
+      this.applyFiling(await saveFilingLines(orderId, sessionId, lines), 'reset')
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+  }
+
+  /** 作废报销草稿：必须写原因；释放全部征召占用。 */
+  async abandonFiling(reason: string): Promise<void> {
+    const { orderId, sessionId } = this.requireFilingTarget()
+    try {
+      this.applyFiling(await abandonFiling(orderId, sessionId, reason), 'reset')
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+    await this.refreshTasks()
+    await this.refreshDetail()
+  }
+
+  /** 编辑器回报「明细草稿有未保存改动」。 */
+  setFilingDirty(dirty: boolean): void {
+    if (this.state.filing.dirty === dirty) return
+    this.set({ filing: { ...this.state.filing, dirty } })
+  }
+
+  /* ---- 流水匹配（UC-13-02）编辑器 ---- */
+
+  /**
+   * 读一份匹配快照（安排事实 + 候选流水）。
+   *
+   * 只有「已声明、可匹配」的资金安排才有编辑器：待声明的任务只办 declare，候选端点也还不
+   * 可用。每次重读都清空本地勾选——旧的候选可能已经不在清单里。
+   */
+  async loadMatchEditor(): Promise<void> {
+    const detail = this.state.selection.detail
+    const sessionId = this.state.sessionId
+    const arrangementId = detail?.objectId ?? null
+    const matching =
+      detail?.objectType === 'fundArrangement' &&
+      actionsOf(detail.detail).some((item) => item.action === 'matchAuto' || item.action === 'matchManual')
+    if (!matching || arrangementId === null || sessionId === null) {
+      this.matchSeq += 1
+      this.set({ match: { ...idleMatch, resetSeq: this.state.match.resetSeq } })
+      return
+    }
+    const seq = ++this.matchSeq
+    this.set({ match: { ...this.state.match, phase: 'loading', error: undefined } })
+    try {
+      const editor = await fetchMatchEditor(arrangementId, sessionId)
+      if (seq !== this.matchSeq) return
+      this.set({
+        match: { phase: 'ready', editor, error: undefined, resetSeq: this.state.match.resetSeq + 1 },
+      })
+    } catch (error) {
+      if (seq !== this.matchSeq) return
+      this.set({
+        match: { phase: 'error', error: messageOf(error), resetSeq: this.state.match.resetSeq },
+      })
+    }
+  }
+
   /**
    * 执行一次会话驱动的导航。
    *
    * 三条去处：开新建表单、开（当前或指定）草稿的修改表单、选中某条任务。
    * 带 form 就预填——和「打开修改」是同一张表单，之后可改可存。
+   * 表单类型由 host 在事件里给出（`objectType`），客户端不自己猜。
    */
   async applyNavigation(event: TaskChangedEvent): Promise<void> {
     const form = event.form ?? null
     try {
+      if (event.viewKey === 'application.list') {
+        const page = pageOf(event.params?.page)
+        const size = sizeOf(event.params?.size, this.state.applications.size)
+        // 列表导航要把详情收起来，否则页面还停在上一笔，不能报 applied
+        this.closeApplication()
+        await this.reportNavigation(event, loadStatus(await this.openApplications(page, size)))
+        return
+      }
+      if (event.viewKey === 'application.detail') {
+        const applicationId = event.params?.applicationId
+        if (applicationId === undefined || !Number.isSafeInteger(applicationId) || applicationId <= 0) {
+          this.sessionFailed('这条导航没有可打开的申请')
+          await this.reportNavigation(event, 'unavailable')
+          return
+        }
+        await this.reportNavigation(event, loadStatus(await this.openApplication(applicationId)))
+        return
+      }
       if (event.target === 'open-task' && typeof event.taskId === 'number') {
         await this.select(event.taskId)
+        await this.reportNavigation(event, 'applied')
         return
       }
       if (event.target === 'new-application') {
-        await this.startNewApplication()
-        if (form !== null) this.set({ editorSeed: form, editorKey: this.state.editorKey + 1 })
+        await this.startCreate(event.objectType ?? this.creatableType())
+        if (form !== null) this.set({ pendingFill: form })
+        await this.reportNavigation(event, 'applied')
         return
       }
       if (event.target === 'edit-application') {
@@ -328,32 +830,67 @@ class WorkbenchStore {
         const mode: 'update' | 'revise' = available.some((item) => item.action === 'revise') ? 'revise' : 'update'
         if (!available.some((item) => item.action === 'update' || item.action === 'revise')) {
           this.sessionFailed('当前选中的任务不是可编辑的草稿，没法打开修改表单')
+          await this.reportNavigation(event, 'inactive')
           return
         }
-        await this.startEditApplication(mode, form ?? undefined)
+        await this.startEdit(mode)
+        if (form !== null) this.set({ pendingFill: form })
+        await this.reportNavigation(event, 'applied')
+        return
       }
+      await this.reportNavigation(event, 'inactive')
     } catch (error) {
       this.sessionFailed(messageOf(error))
+      await this.reportNavigation(event, 'unavailable')
     }
+  }
+
+  /** 可新建的表单类型（host 规格里 `creatable` 的第一个）。 */
+  private creatableType(): string {
+    const spec = (this.state.formSpecs ?? []).find((item) => item.creatable)
+    if (spec === undefined) throw new Error('工作台现在没有可新建的表单')
+    return spec.objectType
   }
 
   /** 页面会话：开表单时创建一条不绑定任务的会话，用完留着（切回来还能接着聊）。 */
   setPageSession(sessionId: string): void {
-    this.set({ pageSessionId: sessionId })
+    // 页面会话建好前选的引用，跟着迁到真实会话下；否则它们会留在暂存键里看不见
+    const references = { ...this.state.references }
+    const pending = references[PENDING_REFERENCE_SCOPE]
+    if (pending !== undefined) {
+      references[sessionId] = [...(references[sessionId] ?? []), ...pending]
+      delete references[PENDING_REFERENCE_SCOPE]
+    }
+    this.set({ pageSessionId: sessionId, references })
   }
 
   /**
-   * 采用提案：填表在浏览器本地完成，这里只通知 host 收卡片。
-   * 表单已经开着就按 seed 重建；没开就由界面先开表单（见面板的「打开修改并填入」）。
+   * 采用提案：把建议字段交给表单，由表单决定填哪些（用户改过的项不覆盖）。
+   *
+   * 不在这里直接收卡片：填入结果由 `reportFill` 回报，一项都没填进去时卡片要留着，
+   * 否则员工会以为建议已经生效。
    */
   async acceptProposal(): Promise<void> {
     const proposal = this.state.proposal
     if (proposal === null) return
+    this.set({ pendingFill: proposal.fields, filling: proposal })
+  }
+
+  /** 表单回报这次填了哪些、保留了哪些。 */
+  async reportFill(result: { applied: string[]; skipped: string[] }): Promise<void> {
+    const proposal = this.state.filling
+    this.set({ pendingFill: null, filling: null })
+    if (result.applied.length === 0 && result.skipped.length === 0) return
+    if (result.applied.length === 0) {
+      this.set({ fillNote: '这几项你已经改过了，助手的建议没有可填的字段；卡片还留着，可以手动填或忽略。' })
+      return
+    }
+    const kept = result.skipped.length > 0 ? `；保留你自己的修改：${result.skipped.join('、')}` : ''
     this.set({
-      proposal: null,
-      editorSeed: proposal.fields,
-      editorKey: this.state.editorKey + 1,
+      fillNote: `已填入：${result.applied.join('、')}${kept}`,
+      proposal: proposal === null ? this.state.proposal : null,
     })
+    if (proposal === null) return
     try {
       await settleProposal(proposal.sessionId, proposal.proposalId, 'accepted')
     } catch {
@@ -411,7 +948,18 @@ class WorkbenchStore {
       // 清单刷新后，选中项若已不在清单里就退回未选中——不凭旧详情假装任务还在
       const selected = this.state.selection.taskId
       if (selected !== null && !response.items.some((item) => item.taskId === selected)) {
-        this.set({ selection: { phase: 'idle', taskId: null }, sessionId: null })
+        this.set({
+          selection: { phase: 'idle', taskId: null },
+          sessionId: null,
+          confirmation: null,
+          proposal: null,
+          editing: null,
+          pendingFill: null,
+          filling: null,
+          fillNote: null,
+          filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
+          match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+        })
       }
     } catch (error) {
       this.set({ tasks: { phase: 'error', items: [], error: messageOf(error) } })
@@ -424,10 +972,22 @@ class WorkbenchStore {
    */
   async select(taskId: number): Promise<void> {
     const seq = ++this.seq
+    // 切任务就是离开浏览页：迟到的列表/详情响应不再写状态，导航回执按已切走记 inactive
+    this.applicationsSeq += 1
+    this.applicationDetailSeq += 1
     this.set({
       menu: null,
       selection: { phase: 'selecting', taskId },
       sessionError: null,
+      // 换任务就是换上下文：上一条任务的待确认摘要、填表建议、打开的表单都不能带到新任务上
+      confirmation: null,
+      proposal: null,
+      editing: null,
+      pendingFill: null,
+      filling: null,
+      fillNote: null,
+      filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
+      match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
     })
     try {
       const response = await selectTask(taskId)
@@ -443,6 +1003,8 @@ class WorkbenchStore {
         },
         sessionId: response.binding.defaultSessionId,
       })
+      if (response.detail.objectType === 'advanceFiling') void this.loadFilingEditor()
+      if (response.detail.objectType === 'fundArrangement') void this.loadMatchEditor()
     } catch (error) {
       if (seq !== this.seq) return
       this.set({ selection: { phase: 'error', taskId, error: messageOf(error) }, sessionId: null })
@@ -469,19 +1031,30 @@ class WorkbenchStore {
   }
 
   /**
-   * 切业务菜单：清掉当前任务选择。
+   * 切业务菜单：清掉当前任务选择、回到页面语境。
    *
-   * 理由：菜单是「页面」，任务是「上下文」。页面会话还没实现（P4/V10），
-   * 如果留着任务会话而页面换成了菜单，右侧就成了隐藏的上一任务上下文——
-   * 宁可把选择清掉并显示「请选择任务」，也不让会话在页面背后继续代表某个任务。
+   * 理由：菜单是「页面」，任务是「上下文」。如果留着任务会话而页面换成了菜单，
+   * 右侧就成了隐藏的上一任务上下文——浏览页用页面会话，不让任务会话在页面背后继续代表某个任务。
    */
   setMenu(menu: MenuId): void {
     this.seq += 1
+    this.applicationsSeq += 1
+    this.applicationDetailSeq += 1
     this.set({
       menu,
       selection: { phase: 'idle', taskId: null },
       sessionId: null,
       sessionError: null,
+      confirmation: null,
+      proposal: null,
+      editing: null,
+      pendingFill: null,
+      filling: null,
+      fillNote: null,
+      filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
+      match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+      // 换页就退出详情；列表缓存留着，回来时先显示旧页再按第一页重读
+      applicationDetail: idleApplicationDetail,
     })
   }
 }
@@ -530,4 +1103,21 @@ export function isSupportedTask(task: WireTask): boolean {
 function messageOf(error: unknown): string {
   if (error instanceof Error && error.message !== '') return error.message
   return String(error)
+}
+
+/** 一次浏览加载的结局 → 导航回执状态：被更新导航取代记 inactive，加载失败记 unavailable。 */
+function loadStatus(result: 'applied' | 'superseded' | 'failed'): 'applied' | 'inactive' | 'unavailable' {
+  if (result === 'applied') return 'applied'
+  return result === 'failed' ? 'unavailable' : 'inactive'
+}
+
+/** 导航参数里的页码：非法值按第一页处理，不去赌 host 会不会拒绝。 */
+function pageOf(value: unknown): number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : 0
+}
+
+/** 导航参数里的页大小：越界退回当前页大小。 */
+function sizeOf(value: unknown, fallback: number): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value)) return fallback
+  return value >= MIN_PAGE_SIZE && value <= MAX_PAGE_SIZE ? value : fallback
 }

@@ -76,8 +76,9 @@ function fakeStore() {
     },
     all: () => [...rows.entries()],
     byTask: (taskId) => [...rows.entries()].filter(([, record]) => record.taskId === taskId),
-    findBySession: (sessionId) => {
+    findBySession: (sessionId, scope) => {
       for (const [, record] of rows.entries()) {
+        if (record.accountId !== scope.accountId || record.serverNamespace !== scope.namespace) continue
         if (record.defaultSessionId === sessionId) return record
         if (Array.isArray(record.sessions) && record.sessions.some((s) => s.sessionId === sessionId)) return record
       }
@@ -193,7 +194,7 @@ test('新会话挂到本任务、不改默认会话、不能抢别的任务的�
   const attached = await coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: TASK, sessionId: 'session-manual' })
   assert.equal(attached.added, true)
   assert.equal(attached.binding.defaultSessionId, 'session-1')
-  assert.equal(coordinator.lookupSession('session-manual').taskId, 101)
+  assert.equal(coordinator.lookupSession('session-manual', { accountId: 'E1001', namespace: 'ns' }).taskId, 101)
 
   const other = taskOf({ taskId: 202, taskType: 'advanceDraft', taskName: '别的任务', since: '2026-12-07T02:00:00Z' })
   await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: other })
@@ -201,6 +202,15 @@ test('新会话挂到本任务、不改默认会话、不能抢别的任务的�
     () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: other, sessionId: 'session-manual' }),
     (error) => error.code === 'session-bound-elsewhere',
   )
+})
+
+test('反查会话归属必须带身份范围：别的账号／别的后端的绑定拿不到', async () => {
+  const { coordinator } = coordinatorOf()
+  const ensured = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
+  const sessionId = ensured.binding.defaultSessionId
+  assert.equal(coordinator.lookupSession(sessionId, { accountId: 'E1001', namespace: 'ns' })?.taskId, 101)
+  assert.equal(coordinator.lookupSession(sessionId, { accountId: 'E1002', namespace: 'ns' }), undefined)
+  assert.equal(coordinator.lookupSession(sessionId, { accountId: 'E1001', namespace: 'other' }), undefined)
 })
 
 test('没有绑定或指纹不符时拒绝挂新会话', async () => {
@@ -298,6 +308,14 @@ test('绑定领域真的会拒坏记录（zod schema 生效）', async () => {
   const store = await openBindingStore({ storageDomain: domainWith() })
   await store.put('ok', BINDING)
   assert.deepEqual(store.get('ok'), BINDING)
+  // 真实存储的反查也带范围：换账号、换后端、漏传范围都拿不到
+  assert.equal(
+    store.findBySession('session-1', { accountId: 'E1002', namespace: 'http://127.0.0.1:8341' })?.taskId,
+    101,
+  )
+  assert.equal(store.findBySession('session-1', { accountId: 'E1001', namespace: 'http://127.0.0.1:8341' }), undefined)
+  assert.equal(store.findBySession('session-1', { accountId: 'E1002', namespace: 'http://127.0.0.1:9999' }), undefined)
+  assert.equal(store.findBySession('session-1'), undefined)
   await assert.rejects(() => store.put('bad', { taskId: 'not-a-number' }), /Invalid input|invalid/i)
   await assert.rejects(() => openBindingStore({}), (error) => error.code === 'storage-unavailable')
   await store.close()
