@@ -439,6 +439,20 @@ Mockup 只使用示例数据和脚本回复，其办理结果、历史区和布�
   （`src/client/session.ts`），卸载时延迟一拍释放。
 - 决策（补 P0 未决项的一部分）：默认会话 = ensure 建的那个；用户「新会话」只追加到本任务的会话集，
   不改默认、也不把别的任务的会话重绑过来；任务会话标题取任务名。页面会话与草稿仍未实现。
+- 第十六轮增量（2026-12-08，**合并主干并收尾**）：
+  - 主干推进了 3 个提交（`497d64c` 编译器钉正式版坐标、`4cbb433` Case/任务声明迁入 integration +
+    port 解耦、`6bd88a1` 编译器锚点跟随 5.0.1 重发并撤掉 Jackson 覆盖）。已并入本分支
+    （合并提交 `5cc9eb1`），分支领先 main 2、落后 0。
+  - 合并后重建：`domain/build.sh` 用新锚点（sha256 `19d239a1…`）校验通过，**156 项领域测试全过**；
+    `mvn -pl web/server,agent/server -am package` 通过。页面/助手通道换新 jar 重启后，
+    V_0_13 升级链执行（`MoveCaseTasksToIntegration.moveCasePackages:true`），存量任务槽完好。
+  - 验证：浏览器断言 **10/10**（含会话内确认：审批单摘要 → 确认并执行）、会话链路单独复验
+    （真实模型 2 秒回复并引用注入的任务上下文）、插件测试 **29 项**全过、`typecheck` 通过。
+  - 修掉一处冗余确认：`declare`（声明已办理）与 `submit`（提交审批）**后端不收备注**，
+    界面却让人先填一轮 → 改为无输入动作点一下直达服务端摘要，只剩「确认并执行」；
+    审批类（意见进记录）仍保留输入轮。实测：点「声明已办理」直接出摘要、无备注框。
+  - 教训：`scripts/rmb-workspace.sh start` 只补没在监听的端口，**换了 jar 不会自动重启**在跑的业务通道。
+    换 jar 后要 `scripts/rmb-dev.sh stop && start`（或 restart），否则验证的是旧进程。
 - 第十五轮增量（同日，**改正应用边界：工作台不再借用页面通道**）：
   - 删掉 `lib/workspace/human.mjs` 与 `/login`、`/human` 路由，以及工作台里的「登录页面通道」卡片；
     业务写动作全部改走助手通道（新增 `lib/workspace/writes.mjs`）。
@@ -564,3 +578,30 @@ Mockup 只使用示例数据和脚本回复，其办理结果、历史区和布�
 - **client 侧**：把 `acquireSession()` 从 `sessions.create()` 换成 `remote.ensureTask(taskId)` 返回的 `sessionId`；任务列表替换 `TASKS` 常量，先只接 `GET /api/agent/work`。
 - **验收**：V01（首次选任务不自动发 prompt）、V04（重启后恢复绑定，指纹不符不沿用）、V06（并发 ensure 只建一个会话）。
 - **注意**：`sessions` 必须在 `inject` 里；host 侧新增服务同样要声明 `inject`，Remote 注册走 Typert 的声明/生成链路，不能只注册 Cordis Service。
+
+---
+
+## 10. 交接（2026-12-08，本分支已并入 main）
+
+**已完成**：P0 裁决、P1 三栏骨架、P2 host 绑定与真实数据桥、P3 的真实清单与按类型详情渲染、
+P4.1 上下文注入 / P4.2 写范围 / P4.3 导航与提案、P5 会话内确认与事实刷新、验证环境脚本与证据。
+
+**下次从这里继续**（按优先级）：
+
+1. **P3 余项：按对象类型的表单**——现在只有详情渲染，没有可编辑的业务表单；
+   P4.3 的「显式发送草稿」也卡在这里（要先定字段白名单）。
+2. **报销填报（`advanceFiling`）**：选票/配对/明细编辑器，目前动作灰掉、只能去页面通道。
+3. **结清/退款（`advanceRefund`）与流水匹配（UC-13-02）**：任务能列出，动作未接。
+4. **D11 代理身份**：现在的会话内确认**不是人证**（令牌持有者也看得到凭据）；
+   要做真正的人证就落 D11（agentToken + 代表员工的 confirmationHandle）。
+5. **deck 已落后于代码**：`workspace-p2-verification.pptx` 的截图是 P4 之前的，
+   且当时还有「登录页面通道」卡片（已删除）；需要重拍。
+6. **窄屏会话列**（V16）：≤1180px 固定 320px，只有手动「收起会话」。
+
+**验证环境**（本 worktree 的槽位端口，`scripts/rmb-slot.sh` 计算）：
+
+- 共享库 PostgreSQL 5740、页面通道 8340、助手通道 8341（**启动时带 `RMB_AGENT_CONFIRM_IN_CHAT=true`**，
+  否则工作台内的落锤会被拒为「确认只能在页面通道」）；
+- 两个工作台实例：E1001 张三（5810）、E1002 李四（5801），各自一份隔离 `DSH_HOME`；
+- `scripts/rmb-workspace.sh status|start|watch N|stop` 管这五个部件，`status` 会打印**已验证**的入口地址；
+- 浏览器断言：`node app/agent/dsh/test/browser/verify-workbench.mjs --url '<地址>'`（需先起 headless Chrome 9333）。

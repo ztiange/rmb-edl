@@ -469,6 +469,8 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
   const needsComment = pendingAction !== null && ['approve', 'reject', 'approveFiling', 'rejectFiling'].includes(pendingAction.action)
   /** 工作台里能直接落锤的动作（与 host 的 CONFIRM_ENDPOINTS 对齐）。 */
   const CONFIRMABLE_ACTIONS = ['approve', 'reject', 'approveFiling', 'rejectFiling', 'declare', 'submit']
+  /** 需要人填文字、且这段文字会进业务记录的动作（意见/说明）。 */
+  const INPUT_ACTIONS = ['approve', 'reject', 'approveFiling', 'rejectFiling']
   /** 会打开表单的动作。 */
   const FORM_ACTIONS = ['update', 'revise']
   /** 就地处理、不弹确认框的动作。 */
@@ -488,10 +490,15 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
         ? '工作概览'
         : MENUS.find((menu) => menu.id === state.menu)?.label ?? '工作台'
 
-  const runConfirm = async (): Promise<void> => {
-    if (pendingAction === null || confirmBusy) return
-    const action = pendingAction.action
-    const commentText = comment.trim()
+  /**
+   * 落锤的唯一入口。
+   *
+   * 两次调用是刻意的：第一次拿服务端摘要（不执行），第二次带确认凭据才执行。
+   * 摘要是服务端**在那一刻**按对象事实生成的，界面不能改写——它保证「要执行什么被摊开」，
+   * 而不是「按键的是人」（令牌持有者同样看得到凭据，见计划 §4 的诚实说明）。
+   */
+  const confirmFor = async (action: string, commentText: string): Promise<void> => {
+    if (confirmBusy) return
     setConfirmBusy(true)
     setConfirmError(null)
     try {
@@ -506,6 +513,11 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
     } finally {
       setConfirmBusy(false)
     }
+  }
+
+  const runConfirm = async (): Promise<void> => {
+    if (pendingAction === null) return
+    await confirmFor(pendingAction.action, comment.trim())
   }
 
   return (
@@ -641,6 +653,9 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                             setComment('')
                             setConfirmError(null)
                             workbench.closeConfirmation()
+                            // 无输入的动作（声明已办理、提交审批）没有备注要填，后端也不收：
+                            // 直接进「看服务端摘要」这一步，别让人先填一段没人要的文字
+                            if (!INPUT_ACTIONS.includes(action.action)) void confirmFor(action.action, '')
                           }}
                         >
                           {action.label}
@@ -699,16 +714,20 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                     </p>
                     {state.confirmation === null ? (
                       <>
-                        <label className="rmb-field">
-                          <span>{commentLabel}</span>
-                          <textarea
-                            className="rmb-input"
-                            rows={2}
-                            value={comment}
-                            onChange={(event) => setComment(event.target.value)}
-                            placeholder="例如：同意，按申请金额审批"
-                          />
-                        </label>
+                        {INPUT_ACTIONS.includes(pendingAction.action) ? (
+                          <label className="rmb-field">
+                            <span>{commentLabel}</span>
+                            <textarea
+                              className="rmb-input"
+                              rows={2}
+                              value={comment}
+                              onChange={(event) => setComment(event.target.value)}
+                              placeholder="例如：同意，按申请金额审批"
+                            />
+                          </label>
+                        ) : (
+                          <p className="rmb-muted">这一步没有要填的内容；点下面的按钮会先给你看服务端生成的摘要。</p>
+                        )}
                         <div className="rmb-action-row">
                           <button
                             type="button"

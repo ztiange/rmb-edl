@@ -168,6 +168,7 @@ scripts/rmb-workspace.sh watch 15    # 每 15 秒巡检，掉的自动拉起
 # 首次用独立 home 时：
 #   RMB_WS_HOME_E1001=/tmp/rmb-ws-e1001 RMB_WS_HOME_E1002=/tmp/rmb-ws-verify scripts/rmb-workspace.sh start
 # 工作台内确认需要助手通道的 in-chat 档位；脚本默认传 RMB_AGENT_CONFIRM_IN_CHAT=true
+# 换了 jar 要 scripts/rmb-dev.sh stop && start：start 只补没在监听的端口，不会重启在跑的进程
 
 # 1. 真实双通道（领域与 app 先构建；编译器用 domain/tools/edl-compiler.jar）
 domain/build.sh && (source scripts/rmb-slot.sh && cd app && mvn -q -pl web/server,agent/server -am package)
@@ -210,6 +211,8 @@ host 只收这三个字段（白名单 + 金额格式校验），推 `draft-prop
 - `in-chat`（`RMB_AGENT_CONFIRM_IN_CHAT=true`）：第一次调用返回 428 + **服务端生成的确认摘要**
   （审批单号、申请人、事由、金额、意见、结论），工作台原样展示；员工点「确认并执行」后
   带一次性凭据重试才落锤。
+- 无输入的动作（`declare`、`submit`）点一下就直达摘要——后端不收备注，界面不再让人先填一轮；
+  有输入的动作（`approve`/`reject`，意见要进记录）保留输入轮。
 - `direct`（仅开发，需令牌带 confirm）：直接执行。
 - `page`（默认）：助手通道拒绝，工作台只能给「去页面通道」的出口。
 诚实说明：`in-chat` **不是人机证明**——令牌持有者（因而模型）也看得到凭据；它保证的是
