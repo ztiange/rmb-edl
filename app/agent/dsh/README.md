@@ -8,11 +8,15 @@ DSH 里的助手凭令牌访问助手服务端（默认 `http://127.0.0.1:8082`�
 
 ```
 app/agent/dsh/
-  index.js            # DSH host 插件：7 个工具 + 提示段
-  lib/api.mjs         # 令牌 HTTP 客户端
-  skills/rmb-agent/   # 领域模型 + API 说明（会被拼进系统提示）
-  smoke.mjs           # 不调模型的契约冒烟
-  cordis.patch.yml    # 插件清单
+  index.js              # DSH host 插件：7 个工具 + 提示段 + 工作台 host 面的挂载点
+  lib/api.mjs           # 令牌 HTTP 客户端
+  lib/workspace/        # 工作台 host 面：绑定（storage-domain）、ensure、/rmb/workspace/* 路由
+  lib/client.js         # 工作台 client 面产物（pnpm build 生成，勿手改）
+  src/client/           # 工作台 client 面源码（TypeScript + React）
+  test/                 # node --test 单元／契约测试；support/ 下有 stub 助手通道
+  skills/rmb-agent/     # 领域模型 + API 说明（会被拼进系统提示）
+  smoke.mjs             # 不调模型的契约冒烟
+  cordis.patch.yml      # 插件清单
 ```
 
 ## 1. 先起两个进程
@@ -99,6 +103,130 @@ RMB_AGENT_BASE=http://127.0.0.1:8082 RMB_AGENT_TOKEN=agt_... node smoke.mjs
 断言：`me` 能自述身份、`options` 给出费用归属与额度、`applications` 分页不假装 `total`、
 单条金额是十进制字符串且带 `asOf`、`work` 每条任务带 `taskId` / `taskType` / 状态 / 来源且不带业务动作，
 `task`（按 taskId）要么给出业务对象、要么给出 `blockedReason`。写侧不在冒烟里做（需要确认开关与能力档位）。
+
+## 4.1 工作台（Web 面，P2）
+
+插件同时是一个 Web 工作台：左栏是业务菜单 + 本人任务，中央是任务详情，右侧是与该任务绑定的
+原生 DSH 会话。它只在 Web 组合里挂载——`ctx.inject(['webServer','connection','sessionController',
+'storageDomain'])` 齐备时才有 `/rmb/workspace/*`，headless 组合仍只有 `rmb_*` 工具。
+
+```
+GET  /rmb/workspace/status            身份、后端命名空间、令牌是否配置/是否过期、绑定条数
+GET  /rmb/workspace/tasks             本人名下在办任务（后端 /api/agent/work 的投影）
+GET  /rmb/workspace/tasks/<id>        单条任务详情（只读，不建会话）
+POST /rmb/workspace/select {taskId}   一次拿到「详情 + 绑定 + 会话」并收敛绑定（ensure）
+POST /rmb/workspace/bind {taskId,sessionId}   把用户新建的会话挂到本任务（不改默认会话）
+GET  /rmb/workspace/bindings          本账号、本后端的绑定摘要（排查用）
+```
+
+**令牌不出 host。** 浏览器只调同源的 `/rmb/workspace/*`；助手令牌只从进程环境读
+（`RMB_AGENT_TOKEN`／`RMB_AGENT_BASE`／`RMB_AGENT_ACCOUNT`），不写进页面、URL、日志或绑定。
+每个请求先过 composition 的 connection 栅栏（Host/Origin 检查 + 浏览器会话认证），
+没有栅栏就不开放路由（503 `no-fence`）。
+
+**绑定。** 领域 `rmb_task_binding`（`@deepseek-ai/dsh-storage-domain`），键 =
+`serverNamespace\u0000accountId\u0000taskId`，记录里带任务指纹
+（`taskType|targetType|targetId|since|declaration`）。同一个 `taskId` 换库后指向别的任务时，
+指纹不符即重建会话，不沿用旧会话。并发 ensure 按绑定键串行，双击只建一个会话。
+默认会话是 ensure 建的那个；用户「新会话」只追加到本任务的会话集。
+
+**会话创建。** 由 host 的 `sessionController.create()` 建、按任务名 `rename()`
+（会话标题 = 任务名），再写绑定。不为导航发送任何 prompt：会话事件流里只有
+`session/title` 与元数据。客户端收到 sessionId 后 `retain`，换会话时旧引用延迟释放
+（见 `src/client/session.ts` 的注释：cleanup 里立刻 release 会让仍在渲染的旧 Provider 抛错）。
+
+**依赖与版本。** `@deepseek-ai/dsh-storage-domain@0.2.0-rc.2` 与 `zod@4.6.7` 必须与运行中的
+DSH 同版本（本仓库当前目标 `0.2.0-rc.2`）；升级 DSH 后同步升级这两个依赖，否则 storage-domain
+的 schema／类型契约可能对不上。
+
+**构建与验证。**
+
+```bash
+pnpm install          # 首次；profile 目录另有一份 link 安装
+pnpm typecheck        # client 与 host 两套 tsc program
+pnpm test             # node --test：绑定/ensure/上下文 12 项 + 路由契约 17 项
+pnpm build            # tsc → 多模块打包进 lib/client.js
+
+# 真实组合（含浏览器）：真实业务通道 + 真实模型 + 独立 DSH home + headless Chrome
+scripts/rmb-workspace.sh start          # 共享库 + 两条业务通道 + 两个工作台实例
+# 想用替身跑离线契约：node test/support/stub-backend.mjs --port 8341
+"$HOME/.cache/puppeteer/chrome-headless-shell/<ver>/chrome-headless-shell-mac-arm64/chrome-headless-shell" \
+  --remote-debugging-port=9333 --no-sandbox about:blank
+node test/browser/verify-workbench.mjs --url '<dsh web 打印的地址>'
+```
+
+浏览器断言 9 项：清单一渲染、不需要额外登录、选中出详情、单 Composer、详情接口通、
+落锤先给服务端摘要再执行、会话里一问一答、零控制台异常。
+
+**真实通道模式**（推荐）把 stub 后端换成真的助手通道，业务事实全部来自 PostgreSQL：
+
+```bash
+# 0. 一键起停与巡检（推荐；掉一个会自动补）
+scripts/rmb-workspace.sh status      # 五个部件是否在听 + 两个工作台入口地址
+scripts/rmb-workspace.sh start       # 缺什么起什么（幂等）
+scripts/rmb-workspace.sh watch 15    # 每 15 秒巡检，掉的自动拉起
+# 首次用独立 home 时：
+#   RMB_WS_HOME_E1001=/tmp/rmb-ws-e1001 RMB_WS_HOME_E1002=/tmp/rmb-ws-verify scripts/rmb-workspace.sh start
+# 工作台内确认需要助手通道的 in-chat 档位；脚本默认传 RMB_AGENT_CONFIRM_IN_CHAT=true
+
+# 1. 真实双通道（领域与 app 先构建；编译器用 domain/tools/edl-compiler.jar）
+domain/build.sh && (source scripts/rmb-slot.sh && cd app && mvn -q -pl web/server,agent/server -am package)
+scripts/rmb-dev.sh start            # PostgreSQL + 页面通道 + 助手通道（本 worktree 槽位：5740/8340/8341）
+# 2. 用页面登录签发令牌（见 §2）。模型直接用 DSH 已配置的 key：
+#    隔离 home 里软链一份凭据（不复制密钥），出站走本地代理
+ln -sf ~/.dsh/.credentials.yaml /tmp/rmb-ws-verify/.credentials.yaml
+export ALL_PROXY=http://127.0.0.1:7890 HTTPS_PROXY=http://127.0.0.1:7890
+DSH_HOME=/tmp/rmb-ws-verify RMB_AGENT_BASE=http://127.0.0.1:8341 RMB_AGENT_TOKEN=agt_… \
+  RMB_AGENT_ACCOUNT=E1002 RMB_AGENT_NAME=李四 \
+  dsh --profile rmb-workspace --port 5801 --no-open
+# 3. 真实通道断言（19 项）
+node test/browser/verify-workbench.mjs --mode real --url '<dsh web 打印的地址>'
+```
+
+**任务上下文（P4.1）**：`agent/created` 时给该 agent 注册 `rmb:task-context` 段，按 `agent.session.id`
+读绑定，把「这条会话绑定的是哪条任务」+ 上次读取的事实（带 `asOf`）写进 prompt；没绑定的会话注入空串。
+事实快照只在 `select` 时读一次，provider 保持同步——不会在装配里 await 后端。
+
+**写范围（P4.2）**：`approve` / `reject` / `approveFiling` / `rejectFiling` 这四类落锤先比对绑定任务的
+办理对象；越界直接拒绝（「对象 #N 不属于当前会话绑定的任务」），请求不会打到后端。
+
+**会话驱动导航（P4.3）**：`rmb_open` 让会话直接切页面——白名单三个去处
+（`new-application` 开新建表单、`edit-application` 开当前草稿的修改表单、`open-task` 选中某条任务），
+可带 `form` 预填；host 只做白名单与格式校验，再推 SSE `navigate`，浏览器自己决定渲染什么。
+模型给不了 URL、选择器或脚本。实测：草稿页说「修改金额到 4000 元」→ 表单直接打开并预填。
+
+**会话与表单联动（P4.3）**：开表单时工作台自动建一条**页面会话**（不绑定任务）。员工在对话里说
+「北京出差，3500 元」，助手调 `rmb_propose_form` 把事由/费用归属/金额整理成结构化建议；
+host 只收这三个字段（白名单 + 金额格式校验），推 `draft-proposal` 事件；客户端渲染
+「采用并填入 / 忽略」卡片，采用**只改本地表单**，不写业务、不提交。
+
+**备用金申请（UC-01-01）**：左栏「+ 新建备用金申请」打开表单（事由、费用归属、金额、收款账户只读），
+保存即落草稿；草稿任务的「修改草稿 / 提交审批 / 作废」分别走表单、确认、就地填原因。
+建/改/提交全部走**助手通道**（app/agent）——工作台是 agent-driven 这个应用自己的界面，
+身份就是实例的助手令牌，不借用页面通道（app/web）的登录态。多员工就开多个实例
+（每个实例一份 `DSH_HOME` + 一张该员工的令牌）。
+
+**落锤（确认）**：按助手通道自己的确认档位走。
+- `in-chat`（`RMB_AGENT_CONFIRM_IN_CHAT=true`）：第一次调用返回 428 + **服务端生成的确认摘要**
+  （审批单号、申请人、事由、金额、意见、结论），工作台原样展示；员工点「确认并执行」后
+  带一次性凭据重试才落锤。
+- `direct`（仅开发，需令牌带 confirm）：直接执行。
+- `page`（默认）：助手通道拒绝，工作台只能给「去页面通道」的出口。
+诚实说明：`in-chat` **不是人机证明**——令牌持有者（因而模型）也看得到凭据；它保证的是
+"提交什么被显式摆在员工面前"与"每次落锤都有可审计的凭据"。真正的人证要等代理身份（D11）。
+
+**仍未做**：P4.3 草稿提案/定位（依赖 P3 按对象类型的表单）、完全内嵌确认、令牌过期后的实跑。
+
+dev 种子只造主数据（人员、角色、额度、成本中心），不造业务事实；真实待办要靠真实提交产生
+（例如以 E1001 提交两笔备用金申请，E1002 就会收到两条审批任务）。
+
+**限制（截至 P2）。**
+
+- 验证用的是 stub 后端（只实现 `me`／`work`／`work/:id`），真实助手通道的权限与状态迁移还没联调。
+- 中央区只有「后端事实（原样）」的通用标量表，按对象类型的正式渲染在 P3。
+- 没有页面会话范围、未保存草稿、上下文注入与办理入口（P3–P5）。
+- 窄屏（<1180px）会话列固定 320px，只有手动「收起会话」；自动折叠/浮层未做。
+- 令牌过期只做「状态里标出 + 页面横幅」，续期仍需重新签发并重启实例（host 只从进程环境读令牌）。
 
 ## 5. 边界
 

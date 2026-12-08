@@ -6,9 +6,42 @@
   "main": "index.js",
   "exports": {
     ".": "./index.js",
+    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
-  "files": ["index.js", "lib", "skills", "cordis.patch.yml"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } }
+  "files": [
+    "index.js",
+    "lib",
+    "skills",
+    "cordis.patch.yml"
+  ],
+  "scripts": {
+    "types": "node scripts/dsh-types.mjs",
+    "typecheck": "node scripts/dsh-types.mjs && tsc -p tsconfig.client.json --noEmit && tsc -p tsconfig.host.json",
+    "test": "node --test 'test/*.test.mjs'",
+    "build": "node scripts/build-client.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-session"
+      ]
+    }
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "typescript": "5.7.2"
+  },
+  "dependencies": {
+    "@deepseek-ai/dsh-storage-domain": "0.2.0-rc.2",
+    "zod": "4.6.7"
+  }
 }

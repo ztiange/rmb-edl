@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentApiError, createAgentClient } from './lib/api.mjs'
+import { mountWorkspace, workspaceRuntime } from './lib/workspace/index.mjs'
 
 /**
  * 助手通道的 DSH 客户端插件。
@@ -42,7 +43,7 @@ const ok = (data) => ({ status: 'ok', data })
  */
 const ALLOWED_TOOLS = [
   'rmb_me', 'rmb_applications', 'rmb_application', 'rmb_options',
-  'rmb_work', 'rmb_read', 'rmb_act',
+  'rmb_work', 'rmb_read', 'rmb_act', 'rmb_propose_form', 'rmb_open',
   'read', 'glob', 'grep',
 ]
 
@@ -323,6 +324,40 @@ function invoiceMaterial(args) {
   }
 }
 
+/**
+ * 落锤动作与「任务的目标对象」的对应关系。
+ *
+ * 只收这几类：它们一一对应一条任务（审批单），越界就是拿别的任务的对象落锤。
+ * 匹配组、填报、流水之类的动作另有后端契约，不在这里套同一个 id。
+ */
+const TASK_OBJECT_OF_ACTION = {
+  approve: (args) => args?.approvalId,
+  reject: (args) => args?.approvalId,
+  approveFiling: (args) => args?.approvalId,
+  rejectFiling: (args) => args?.approvalId,
+}
+
+/**
+ * 校验这次落锤是不是落在当前会话绑定的任务上。
+ * 没有工作台（headless）或没有绑定时放行——那是既有通道的职责，不是这里的。
+ * @returns {null | { status: string, message: string, data: object }} null 表示放行
+ */
+function taskScopeRejection(exec, action, args) {
+  const pick = TASK_OBJECT_OF_ACTION[action]
+  if (pick === undefined) return null
+  const runtime = workspaceRuntime()
+  if (runtime === null) return null
+  const sessionId = exec?.agent?.session?.id ?? exec?.agent?.id
+  if (sessionId === undefined) return null
+  const raw = pick(args)
+  const objectId = Number(raw)
+  const verdict = runtime.targetAllowed(String(sessionId), {
+    objectId: Number.isSafeInteger(objectId) && objectId > 0 ? objectId : undefined,
+  })
+  if (verdict.ok) return null
+  return { status: 'forbidden', message: verdict.reason, data: { taskId: verdict.taskId } }
+}
+
 function actTool() {
   return {
     name: 'rmb_act',
@@ -442,7 +477,10 @@ function actTool() {
       const requestId = correlation(exec)
       const action = resolveAction(args?.action)
       const material = { purpose: args?.purpose, costCenter: args?.costCenter, amount: args?.amount }
+      const outOfScope = taskScopeRejection(exec, action, args)
+      if (outOfScope !== null) return outOfScope
       try {
+        const outcome = await (async () => {
         switch (action) {
           case 'createApplication':
             return ok(await client().createApplication(material, requestId))
@@ -533,8 +571,168 @@ function actTool() {
           default:
             return { status: 'error', message: `不支持的动作：${args?.action}` }
         }
+        })()
+        if (outcome?.status === 'ok') notifyWrite(exec, action, args)
+        return outcome
       } catch (error) {
         return fail(error)
+      }
+    },
+  }
+}
+
+/**
+ * 动作对应的业务对象类型：变化通知里带上它，浏览器才知道该刷新什么。
+ * 读型动作（previewStatements）不改变事实，不发通知。
+ */
+function objectTypeOfAction(action) {
+  switch (action) {
+    case 'approve':
+    case 'reject':
+      return 'approval'
+    case 'approveFiling':
+    case 'rejectFiling':
+      return 'filingApproval'
+    case 'declare':
+    case 'matchAuto':
+    case 'matchManual':
+    case 'releaseMatch':
+      return 'arrangement'
+    case 'declareRefund':
+    case 'initiateRefund':
+      return 'advanceSettlement'
+    default:
+      return null
+  }
+}
+
+/** 只预览、不改事实的动作。 */
+const READ_ONLY_ACTIONS = new Set(['previewStatements'])
+
+/**
+ * 写成功后发一条结构化变化通知：工作台据此刷新清单与详情。
+ * 这是**后端已经成功**之后才发的；模型有没有说「办完了」不参与判断。
+ */
+function notifyWrite(exec, action, args) {
+  if (READ_ONLY_ACTIONS.has(action)) return
+  const runtime = workspaceRuntime()
+  if (runtime === null) return
+  const sessionId = exec?.agent?.session?.id ?? exec?.agent?.id
+  if (sessionId === undefined) return
+  const objectId = Number(
+    args?.approvalId ?? args?.arrangementId ?? args?.matchId ?? args?.applicationId ?? args?.filingId ?? NaN,
+  )
+  runtime.publishWrite({
+    sessionId: String(sessionId),
+    action,
+    objectType: objectTypeOfAction(action),
+    objectId: Number.isSafeInteger(objectId) ? objectId : null,
+  })
+}
+
+/**
+ * 把「员工在对话里说的事由/金额」变成一份**填表建议**。
+ *
+ * 为什么是一个工具而不是让模型直接说答案：提案要**结构化**（字段白名单、服务端校验），
+ * 客户端才能把它渲染成卡片并在人点「采用」时填进表单。模型的口头复述不进表单。
+ * 它不改任何业务事实，也不提交——落锤仍然要人按提交审批。
+ */
+function proposeFormTool() {
+  return {
+    name: 'rmb_propose_form',
+    description:
+      '把员工说的申请材料整理成一份「填表建议」推到工作台表单上。**两种场景都要调用**：' +
+      '① 新建（表单已打开）：员工描述一笔备用金申请的事由/金额/费用归属；' +
+      '② 修改草稿（当前任务是备用金填报待提交）：员工说「修改金额到 4000 元」「事由改成去上海」这类话，' +
+      '只传**要改的那几个字段**，其余留空。' +
+      '字段：purpose（事由）、costCenter（费用归属编码或名称）、amount（金额，十进制字符串如 4000.00）。' +
+      '不传则不改该字段。它不提交、不改业务事实：员工点「打开修改并填入 / 采用」后才填进本地表单，' +
+      '保存与提交仍由员工自己按。信息不全（比如只说「改一下金额」没给数字）就先问清楚，不要猜。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        purpose: { type: 'string', description: '公务事由，例如「北京出差」。' },
+        costCenter: { type: 'string', description: '费用归属编码（如 CC-RD-PLATFORM）或名称。' },
+        amount: { type: 'string', description: '申请金额，十进制字符串，最多两位小数。' },
+      },
+      required: [],
+    },
+    output: { schema: RESULT_SCHEMA, render },
+    async execute(args, exec) {
+      const runtime = workspaceRuntime()
+      if (runtime === null) {
+        return { status: 'unavailable', message: '当前不是 Web 工作台组合，没有可填的表单' }
+      }
+      const sessionId = exec?.agent?.session?.id ?? exec?.agent?.id
+      if (sessionId === undefined) {
+        return { status: 'unavailable', message: '没有会话身份，无法把建议推给表单' }
+      }
+      try {
+        return ok(runtime.proposeDraft(String(sessionId), {
+          purpose: args?.purpose,
+          costCenter: args?.costCenter,
+          amount: args?.amount,
+        }))
+      } catch (error) {
+        return { status: 'error', message: String(error?.message ?? error), data: error?.data ?? null }
+      }
+    },
+  }
+}
+
+/**
+ * 会话直接驱动工作台导航：开新建表单、开草稿的修改表单、选中某条任务。
+ *
+ * 为什么不是一个 URL 工具：模型不该能决定浏览器去哪。这里只认工作台自己登记的三个去处，
+ * 客户端拿到 target 再自己决定渲染什么——「定位内容」在 §3.4 里就是这么定义的。
+ */
+function openTool() {
+  return {
+    name: 'rmb_open',
+    description:
+      '把工作台导航到某个去处。员工说「我要申请备用金」「修改一下金额」「打开那条任务」时调用。' +
+      'target 三选一：new-application（打开新建备用金申请表单）、edit-application（打开当前草稿的修改表单，' +
+      '可带 form 预填值）、open-task（选中 taskId 指定任务）。' +
+      '改金额这类请求就用 edit-application + form:{amount:"4000.00"}，只带要改的字段。' +
+      '它只负责打开界面，不保存、不提交：保存与提交仍由员工自己按。',
+    parameters: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        target: { type: 'string', enum: ['new-application', 'edit-application', 'open-task'] },
+        taskId: { type: 'number', description: 'target=open-task 时必填，从 rmb_work 的清单里取。' },
+        form: {
+          type: 'object',
+          additionalProperties: false,
+          description: '预填字段（可选）：只传要改的项。',
+          properties: {
+            purpose: { type: 'string', description: '事由' },
+            costCenter: { type: 'string', description: '费用归属编码或名称' },
+            amount: { type: 'string', description: '金额，十进制字符串' },
+          },
+        },
+      },
+      required: ['target'],
+    },
+    output: { schema: RESULT_SCHEMA, render },
+    async execute(args, exec) {
+      const runtime = workspaceRuntime()
+      if (runtime === null) {
+        return { status: 'unavailable', message: '当前不是 Web 工作台组合，没有可导航的界面' }
+      }
+      const sessionId = exec?.agent?.session?.id ?? exec?.agent?.id
+      if (sessionId === undefined) {
+        return { status: 'unavailable', message: '没有会话身份，无法导航工作台' }
+      }
+      try {
+        return ok(runtime.navigate(String(sessionId), {
+          target: args?.target,
+          taskId: args?.taskId,
+          form: args?.form,
+        }))
+      } catch (error) {
+        return { status: 'error', message: String(error?.message ?? error), data: error?.data ?? null }
       }
     },
   }
@@ -563,6 +761,15 @@ function promptSection() {
         '- rmb_act 的 previewStatements / importStatements：传本机流水文件路径（statementFile），',
         '  助手只上传原件，服务端解析、留存并回显预览。不要自己解析 Excel、也不要把表格转写成行再提交；',
         '  先 previewStatements 把「文件、抬头账号、笔数、合计、重复/异常」报给员工，认可后再 importStatements。',
+        '',
+        '### 填表建议（工作台表单联动）',
+        '- 员工在工作台开表单时，常常直接在对话里说「北京出差，3500 元」。这时候调用 `rmb_propose_form`，',
+        '  把事由/费用归属/金额整理成结构化建议；工作台会显示一张卡片，员工点「采用」才填进表单。',
+        '- 员工说「修改金额到 4000 元」「打开新建申请」「打开那条任务」时，用 `rmb_open` 直接导航：',
+        '  edit-application / new-application / open-task，带 form 就是预填。',
+        '  工作台会真的切到那张表单或那条任务（这是会话驱动页面导航，不是让模型描述怎么做）。',
+        '- 只提建议、不需要跳转时用 `rmb_propose_form`。两者都不保存、不提交。',
+        '- 它**不提交**、也不改任何业务事实：提交审批仍由员工自己按。信息不全（缺金额或费用归属）就先问清楚，不要猜。',
         '',
         '### 纪律',
         '- 事实只能来自工具读回；用户口述、会话记忆都不能当事实。读不到就直说读不到。',
@@ -644,6 +851,10 @@ export function apply(ctx) {
     table.push(...identityInjections())
   })
 
+  // 工作台 host 面：只在 Web 组合里挂载（webServer/connection/sessionController/storageDomain
+  // 齐备时），见 lib/workspace/index.mjs。headless 组合不会走到这里。
+  mountWorkspace(ctx)
+
   ctx.effect(() => ctx.tools.register(meTool()), 'rmb-agent.tool.me')
   ctx.effect(() => ctx.tools.register(applicationsTool()), 'rmb-agent.tool.applications')
   ctx.effect(() => ctx.tools.register(applicationTool()), 'rmb-agent.tool.application')
@@ -651,14 +862,33 @@ export function apply(ctx) {
   ctx.effect(() => ctx.tools.register(workTool()), 'rmb-agent.tool.work')
   ctx.effect(() => ctx.tools.register(readTool()), 'rmb-agent.tool.read')
   ctx.effect(() => ctx.tools.register(actTool()), 'rmb-agent.tool.act')
+  ctx.effect(() => ctx.tools.register(proposeFormTool()), 'rmb-agent.tool.propose-form')
+  ctx.effect(() => ctx.tools.register(openTool()), 'rmb-agent.tool.open')
   ctx.effect(() => ctx.systemPrompt.section(promptSection()), 'rmb-agent.prompt')
 
   // 会话可见的工具：业务工具 + 只读文件工具（见 ALLOWED_TOOLS）
+  // 以及「这条会话绑定的是哪个任务」——后者只在 agent 作用域里注册：
+  // 诊断调用没有 agent，就带不走任何人的任务上下文（见设计 §3.3）。
   ctx.on('agent/created', ({ agent }) => {
     if (!agent?.ctx?.tools) return
     agent.ctx.effect(
       () => agent.ctx.tools.restrict({ allow: ALLOWED_TOOLS }),
       'rmb-agent.restrict',
     )
+
+    const sessionId = agent.session?.id ?? agent.id
+    if (agent.ctx.systemPrompt !== undefined && sessionId !== undefined) {
+      agent.ctx.effect(
+        () => agent.ctx.systemPrompt.section({
+          name: 'rmb:task-context',
+          order: 8500,
+          interpolate: false,
+          // 同步 provider：身份来自持久绑定，事实来自 select 时读好的快照；
+          // 没有绑定任务的会话返回空串，不把上一条任务带进菜单页会话。
+          text: () => workspaceRuntime()?.taskSectionOf(String(sessionId)) ?? '',
+        }),
+        'rmb-agent.task-context',
+      )
+    }
   })
 }
