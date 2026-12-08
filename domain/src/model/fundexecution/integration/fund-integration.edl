@@ -1,24 +1,21 @@
 package rmb.domain.fundexecution.integration {
 
+    import java.util.Date
     import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.authorder.AdvanceApplication
+    import rmb.domain.authorder.integration.AdvanceFundArrangementPort
+    import rmb.domain.authorder.integration.MatchActiveGuard
     import rmb.domain.fundexecution.FundArrangement
     import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
     import rmb.domain.fundexecution.FundPurpose
     import rmb.domain.fundexecution.FundSourceRef
-    import rmb.domain.fundexecution.RefundParticipantResolver
+    import rmb.domain.fundexecution.MatchGroupDAO
+    import rmb.domain.fundexecution.integration.RefundParticipantResolver
+    import rmb.domain.reimbursement.integration.ReimbursementFundPort
     import rmb.domain.Money
     import rmb.domain.organization.Employee
     import static com.uniquesoft.uidl.validation.Validates.*
-
-    // 生效的备用金费用申请单作为首次放款来源；资金安排不等同于付款事实。
-    // 批准事件先于生效指针写入触发，来源快照取当前已冻结方案。
-    ref-binding FundSourceRefFromAdvanceApplication for FundSourceRef {
-        from AdvanceApplication {
-            description : currentProposal.purpose
-        }
-    }
 
     service AdvanceRefundParticipantResolver implements RefundParticipantResolver {
         op borrowerOf(source : FundSourceRef) : WorkflowParticipantRef {
@@ -93,6 +90,68 @@ package rmb.domain.fundexecution.integration {
             result.amount := amount.amount
             result.currency := amount.currency
             result
+        }
+    }
+
+    // 费用申请侧的资金安排门禁与退款声明：安排的状态语义留在本模块，费用申请只发起。
+    service AdvanceFundArrangementAdapter implements AdvanceFundArrangementPort {
+        inject fundArrangementDAO : FundArrangementDAO
+
+        op requireDisbursementConfirmed(sourceId : Long, source : String) : void {
+            val arrangement := fundArrangementDAO.findBySource(sourceId, source)
+            Assert(arrangement !== null, '放款安排不存在')
+            Assert(arrangement.isDeclared || arrangement.isMatched, '放款安排尚未执行确认，不能登记欠款')
+        }
+
+        op declareRefund(sourceId : Long, source : String, declaredBy : String,
+                declaredAt : Date) : FundArrangement {
+            val arrangement := fundArrangementDAO.findRefundBySource(sourceId, source)
+            Assert(arrangement !== null, '尚未发起退款结清，不能声明已办理')
+            Assert(arrangement.isPending, '退款安排已声明或已匹配，不能重复声明')
+            arrangement.declare(declaredBy, declaredAt)
+            arrangement
+        }
+
+        op toProxy() : Object {
+            null
+        }
+    }
+
+    // 费用申请侧的匹配有效性门禁：只转调本模块匹配组的解析与有效性，不缓存、不兜底。
+    service MatchActiveGuardAdapter implements MatchActiveGuard {
+        inject matchGroupDAO : MatchGroupDAO
+
+        op requireActiveMatch(matchId : String) : void {
+            matchGroupDAO.requireActiveById(matchId)
+        }
+
+        op toProxy() : Object {
+            null
+        }
+    }
+
+    // 报销侧的补付付款安排：来源、收款账号与金额由报销侧按契约给出，用途与方向由本端口固定。
+    service ReimbursementFundAdapter implements ReimbursementFundPort {
+        inject fundArrangementDAO : FundArrangementDAO
+
+        op arrangeSupplementPayment(source : FundSourceRef, payeeAccount : String,
+                amount : Money) : FundArrangement {
+            Assert(source !== null, '补付业务来源不能为空')
+            Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号缺失，不能形成补付安排')
+            Assert(amount !== null && amount.amount.signum() > 0, '补付金额必须为正')
+            fundArrangementDAO.^create(source, FundDirection.payment, payeeAccount,
+                copy(amount), new Date(), FundPurpose.supplement)
+        }
+
+        private op copy(amount : Money) : Money {
+            val result := new Money
+            result.amount := amount.amount
+            result.currency := amount.currency
+            result
+        }
+
+        op toProxy() : Object {
+            null
         }
     }
 }

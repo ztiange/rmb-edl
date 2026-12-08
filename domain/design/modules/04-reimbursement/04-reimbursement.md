@@ -91,7 +91,7 @@
 
 ### 2.4 待办（Case 驱动）
 
-报销单的两类员工待办由 `case-tasks.edl` 承载，任务壳是运行时的 `TSKTask`，单据状态机不复制待办语义：
+报销单的两类员工待办由 `integration/reimbursement-cases.edl` 承载，任务壳是运行时的 `TSKTask`，单据状态机不复制待办语义：
 
 | 待办 | 建立 | 结束 | 归属 |
 |---|---|---|---|

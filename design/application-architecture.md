@@ -105,10 +105,10 @@ domain  ←  app/core
 
 | 当前 Case / 流程 | 宿主或关联 | 模型落点 |
 | --- | --- | --- |
-| `AdvanceApplicationCase` | 稳定的 `AdvanceApplication`；草稿、驳回待改归本人；审批绑定 `currentProposal` | [申请 Case](../domain/src/model/authorder/case-tasks.edl) |
-| `AdvanceBalanceCase` | 同一 `AdvanceApplication`，余额与活动报销、退款事实决定是否出现“继续报销或发起结清”任务；放在报销模块，避免申请模块反向依赖报销 | [余额 Case](../domain/src/model/reimbursement/case-tasks.edl) |
-| `ReimbursementCase` | `ReimbursementOrder`；填报与修订归本人，提交交审批，待补付交资金安排 Case | [报销 Case](../domain/src/model/reimbursement/case-tasks.edl) |
-| `FundArrangementCase` | 每笔 `FundArrangement`；付款待办理归出纳，退款待办理归借款人，声明后待匹配归出纳 | [资金安排 Case](../domain/src/model/fundexecution/case-tasks.edl) |
+| `AdvanceApplicationCase` | 稳定的 `AdvanceApplication`；草稿、驳回待改归本人；审批绑定 `currentProposal` | [申请 Case](../domain/src/model/authorder/integration/advance-application-case.edl) |
+| `AdvanceBalanceCase` | 同一 `AdvanceApplication`，余额与活动报销、退款事实决定是否出现“继续报销或发起结清”任务；放在报销模块的集成包，避免申请模块反向依赖报销 | [余额 Case](../domain/src/model/reimbursement/integration/reimbursement-cases.edl) |
+| `ReimbursementCase` | `ReimbursementOrder`；填报与修订归本人，提交交审批，待补付交资金安排 Case | [报销 Case](../domain/src/model/reimbursement/integration/reimbursement-cases.edl) |
+| `FundArrangementCase` | 每笔 `FundArrangement`；付款待办理归出纳，退款待办理归借款人，声明后待匹配归出纳 | [资金安排 Case](../domain/src/model/fundexecution/integration/fund-arrangement-case.edl) |
 | `ExpenseApplicationApproval` / `ReimbursementApproval` | 提交轮次 / 报销单关联审批流程，办理事实与历史留在流程实例 | [申请审批](../domain/src/model/authorder/approval-process.edl)、[报销审批](../domain/src/model/reimbursement/approval-process.edl) |
 
 - 申请身份、提交轮次和任务轮次是三件事：编辑、驳回重提不能把稳定业务宿主换成一次性表单；审批必须关联正确的提交事实，旧流程和任务历史不能被新轮次覆盖。
@@ -121,7 +121,7 @@ domain  ←  app/core
 
 - 宿主状态机实际迁移触发 Case 重算；在业务事务内完成任务的创建、复用、销办和工作流交接核对，业务失败时一并回滚。任务调度不搬到浏览器、助手提示词或清单查询中。
 - 创建时首次派单依赖的关系须在 `create T(...) [ ... ]` 初始化块内准备好，不能放到状态机启动后的 `=> [ ... ]` 链式赋值中。
-- 宿主状态不变而余额、关联报销单等事实变化时，不能假定会自动重算。当前由 `CaseTaskRefreshPort` 与 [CaseTaskRefresher](../domain/src/main/java/rmb/domain/reimbursement/CaseTaskRefresher.java) 补充刷新；这是现行接入点，不是已经具备全量跨对象依赖自动追踪的声明，后续建模须检查触发是否完整。
+- 宿主状态不变而余额、关联报销单等事实变化时，不能假定会自动重算。当前由 `CaseTaskRefreshPort` 与 [CaseTaskRefresher](../domain/src/main/java/rmb/domain/reimbursement/integration/CaseTaskRefresher.java) 补充刷新；这是现行接入点，不是已经具备全量跨对象依赖自动追踪的声明，后续建模须检查触发是否完整。
 - 编辑材料等动作可保留原任务；只有业务结果使该任务不再适用时才销办。失败操作不应留下下一环节任务或误关原任务。
 
 **清单、详情、办理三段契约**

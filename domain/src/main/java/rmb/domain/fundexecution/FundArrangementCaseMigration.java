@@ -8,6 +8,7 @@ import jakarta.persistence.PersistenceContext;
 @Component
 public class FundArrangementCaseMigration {
 
+    // 保留历史 Case 全限定名：V_0_13 的 CaseTaskPackageMigration 负责统一迁入集成包。
     private static final String FUND_CASE = "rmb.domain.fundexecution.FundArrangementCase";
     private static final String FUND_HOST = "rmb.domain.fundexecution.FundArrangement";
 

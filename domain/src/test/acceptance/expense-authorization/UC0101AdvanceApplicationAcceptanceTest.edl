@@ -216,7 +216,7 @@ package rmb.domain.authorder {
                 '原始事由', 'CC-UC0101R', money(new BigDecimal('1000')))
             // 草稿待办：建档即成立
             val draftTask := caseRuntime.activeTasks(
-                'rmb.domain.authorder.AdvanceApplicationCase',
+                'rmb.domain.authorder.integration.AdvanceApplicationCase',
                 typeof(AdvanceApplication).name,
                 application.getId()).head
             assertEquals(TSKTaskStatus.processing, draftTask.status)
@@ -229,7 +229,7 @@ package rmb.domain.authorder {
             firstApproval.pendingApproval_reject('请补充公务事由')
             // 驳回即成立修改待办，归属申请人
             val revisionTask := caseRuntime.activeTasks(
-                'rmb.domain.authorder.AdvanceApplicationCase',
+                'rmb.domain.authorder.integration.AdvanceApplicationCase',
                 typeof(AdvanceApplication).name, application.getId()).head
             assertEquals(TSKTaskStatus.processing, revisionTask.status)
             assertTrue(application.isRejected)

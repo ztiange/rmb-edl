@@ -79,7 +79,7 @@ package rmb.domain.fundexecution {
         test-op releasesPaymentMatchBeforeAndAfterRegistration() : void {
             // 1. 建立有效匹配，并为办理账号配置解除资金匹配动作
             val arrangement := newDeclaredArrangement()
-            val caseName := 'rmb.domain.fundexecution.FundArrangementCase'
+            val caseName := 'rmb.domain.fundexecution.integration.FundArrangementCase'
             val initialTask := caseRuntime.activeTasks(caseName, typeof(FundArrangement).name, arrangement.getId()).head
             assertEquals('ArrangementMatchingTask', initialTask.taskType)
             val statement := importStatement('UC1302-RELEASE', '-1000')

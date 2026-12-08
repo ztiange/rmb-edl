@@ -236,6 +236,6 @@ case AdvanceFund for FundArrangement fund
 ## 7. 实现参照
 
 - 语言仓库：`language/35-state-machine.md`、`language/60-process.md`、`language/65-task-entity.md`、`lang-edl/compiler-tests/README.md`。重点复用 process-task fixture 已有的任务运行时装配。
-- RMB 的三个待办定义：[申请](../domain/src/model/authorder/case-tasks.edl)、[报销](../domain/src/model/reimbursement/case-tasks.edl)、[资金安排](../domain/src/model/fundexecution/case-tasks.edl)。
+- RMB 的三个待办定义：[申请](../domain/src/model/authorder/integration/advance-application-case.edl)、[报销](../domain/src/model/reimbursement/integration/reimbursement-cases.edl)、[资金安排](../domain/src/model/fundexecution/integration/fund-arrangement-case.edl)。
 - RMB 的工作流与跨对象编排：[申请审批](../domain/src/model/authorder/approval-process.edl)、[报销审批](../domain/src/model/reimbursement/approval-process.edl)、[认账分流](../domain/src/model/reimbursement/integration/reimbursement-integration.edl)、[放款与退款入口](../app/core/src/main/java/rmb/app/core/fund/FundMatchOrchestrator.java)。
 - 业务验收：[备用金全程待办验收](../domain/src/test/acceptance/e2e/UC0101AdvanceFullCycleE2EAcceptanceTest.edl)、[退款、补付与平账验收](../domain/src/test/acceptance/expense-authorization/UC0103AdvanceSettlementAcceptanceTest.edl)、[结清用例及未决事项](../domain/spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md)。

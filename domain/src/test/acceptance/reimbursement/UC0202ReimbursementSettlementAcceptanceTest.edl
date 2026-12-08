@@ -521,7 +521,7 @@ package rmb.domain.authorder {
             addLineWithEvidences(employee, rebOrder, entry, newArrayList(invoice))
             // 草稿待办：任务表里已成立，归属填报本人（task-driven）
             val draftTask := caseRuntime.activeTasks(
-                'rmb.domain.reimbursement.ReimbursementCase',
+                'rmb.domain.reimbursement.integration.ReimbursementCase',
                 typeof(ReimbursementOrder).name, rebOrder.getId()).head
             assertEquals(TSKTaskStatus.processing, draftTask.status)
             assertEquals(employee.getId(), taskOwnerId(draftTask))
@@ -552,7 +552,7 @@ package rmb.domain.authorder {
             assertEquals(cashier, dutyDAO.requireAssigneeOf(DutyCode.cashier))
             // 出纳待办理待办成立，归属「出纳」职责指定人
             val pendingTask := caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundArrangementCase',
+                'rmb.domain.fundexecution.integration.FundArrangementCase',
                 typeof(FundArrangement).name, supplement.getId()).head
             assertEquals('ArrangementPendingTask', pendingTask.taskType)
             assertEquals(TSKTaskStatus.processing, pendingTask.status)
@@ -565,7 +565,7 @@ package rmb.domain.authorder {
             // 声明销办待办理，转入待匹配任务
             assertEquals(TSKTaskStatus.finished, pendingTask.status)
             val matchingTask := caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundArrangementCase',
+                'rmb.domain.fundexecution.integration.FundArrangementCase',
                 typeof(FundArrangement).name, supplement.getId()).head
             assertEquals('ArrangementMatchingTask', matchingTask.taskType)
             assertEquals(TSKTaskStatus.processing, matchingTask.status)

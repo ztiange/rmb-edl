@@ -17,8 +17,7 @@ package rmb.domain.authorder.integration {
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.FundArrangement
-    import rmb.domain.fundexecution.FundArrangementDAO
-    import rmb.domain.fundexecution.MatchGroupDAO
+    import rmb.domain.fundexecution.FundSourceRef
     import rmb.domain.fundexecution.MatchUsagePort
     import rmb.domain.fundexecution.integration.CashAdvanceFundService
     import rmb.domain.fundexecution.integration.ExpenseApplicationFundService
@@ -45,6 +44,26 @@ package rmb.domain.authorder.integration {
         }
     }
 
+    // 生效的备用金费用申请单作为首次放款来源；资金安排不等同于付款事实。
+    // 批准事件先于生效指针写入触发，来源快照取当前已冻结方案。
+    // 契约由资金执行定义，绑定由来源模块声明（REV-EXP-37）。
+    ref-binding FundSourceRefFromAdvanceApplication for FundSourceRef {
+        from AdvanceApplication {
+            description : currentProposal.purpose
+        }
+    }
+
+    // 资金安排的状态语义归资金执行：费用申请只发起门禁与声明，不读也不推进安排本身。
+    interface AdvanceFundArrangementPort {
+        op requireDisbursementConfirmed(sourceId : Long, source : String) : void
+        op declareRefund(sourceId : Long, source : String, declaredBy : String, declaredAt : Date) : FundArrangement
+    }
+
+    // 退款登记须引用仍然有效的匹配；匹配的有效性判定归资金执行。
+    interface MatchActiveGuard {
+        op requireActiveMatch(matchId : String) : void
+    }
+
     // 解除守卫的「使用」只认退款登记：付款（发放、补付）不再以匹配为依据，
     // 其匹配属事后核对，解除边界改由关账/证据闭环（UC3）决定（REV-EXP-54）。
     service FundTransactionUsage implements MatchUsagePort {
@@ -61,7 +80,7 @@ package rmb.domain.authorder.integration {
 
         inject accountDAO : ExpenseCurrentAccountDAO
         inject disbursementDAO : DisbursementTransactionDAO
-        inject arrangementDAO : FundArrangementDAO
+        inject fundArrangementPort : AdvanceFundArrangementPort
 
         // 步骤 1：创建备用金申请；收款账户与费用归属名称由申请单向外部主数据取快照。
         op createAdvanceApplication(employee : Employee, purpose : String,
@@ -100,9 +119,7 @@ package rmb.domain.authorder.integration {
             Assert(application.isAwaitingFund, '备用金申请不在待放款状态')
 
             val sourceName := typeof(AdvanceApplication).getName()
-            val arrangement := arrangementDAO.findBySource(application.getId(), sourceName)
-            Assert(arrangement !== null, '放款安排不存在')
-            Assert(arrangement.isDeclared || arrangement.isMatched, '放款安排尚未执行确认，不能登记欠款')
+            fundArrangementPort.requireDisbursementConfirmed(application.getId(), sourceName)
             Assert(disbursementDAO.findByApplication(application.getId()) === null, '该备用金申请已登记发放交易')
             Assert(accountDAO.findByApplication(application.getId(), sourceName) === null, '该备用金申请已开立往来账户')
 
@@ -128,7 +145,7 @@ package rmb.domain.authorder.integration {
     service AdvanceSettlementService {
         inject accountDAO : ExpenseCurrentAccountDAO
         inject refundFundService : CashAdvanceFundService
-        inject arrangementDAO : FundArrangementDAO
+        inject fundArrangementPort : AdvanceFundArrangementPort
 
         op initiateRefund(application : AdvanceApplication) : FundArrangement {
             Assert(application !== null, '备用金申请不能为空')
@@ -152,11 +169,8 @@ package rmb.domain.authorder.integration {
             Assert(declaredBy !== null && declaredBy.trim.length > 0, '声明人不能为空')
             Assert(declaredAt !== null, '声明时间不能为空')
             Assert(application.isRefundRequested, '备用金退款安排尚未成立，不能声明已办理')
-            val arrangement := arrangementDAO.findRefundBySource(application.getId(),
-                typeof(AdvanceApplication).getName())
-            Assert(arrangement !== null, '尚未发起退款结清，不能声明已办理')
-            Assert(arrangement.isPending, '退款安排已声明或已匹配，不能重复声明')
-            arrangement.declare(declaredBy, declaredAt)
+            val arrangement := fundArrangementPort.declareRefund(application.getId(),
+                typeof(AdvanceApplication).getName(), declaredBy, declaredAt)
             application.declareRefund(declaredAt)
             arrangement
         }
@@ -175,7 +189,7 @@ package rmb.domain.authorder.integration {
         inject accountDAO : ExpenseCurrentAccountDAO
         inject refundDAO : RefundTransactionDAO
         inject supplementDAO : SupplementTransactionDAO
-        inject matchGroupDAO : MatchGroupDAO
+        inject matchGuard : MatchActiveGuard
 
         // 员工退款：员工欠公司时冲减余额，金额受调用方按实际往来余额校验。
         op registerRefund(application : AdvanceApplication, matchId : String,
@@ -188,7 +202,7 @@ package rmb.domain.authorder.integration {
                 typeof(AdvanceApplication).getName())
             Assert(account !== null, '费用申请尚未开立往来账户')
             Assert(account.balance.amount.signum() > 0, '只有员工欠公司时才能登记退款')
-            matchGroupDAO.requireActiveById(matchId)
+            matchGuard.requireActiveMatch(matchId)
             val transaction := refundDAO.^create(application, matchId, registeredAt)
             val signed := copyMoney(amount)
             signed.amount := amount.amount.negate()

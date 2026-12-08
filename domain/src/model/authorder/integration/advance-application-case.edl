@@ -1,6 +1,8 @@
-package rmb.domain.authorder {
+package rmb.domain.authorder.integration {
 
     import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
+    import rmb.domain.authorder.AdvanceApplication
+    import rmb.domain.authorder.ExpenseApplicationApproval
     import rmb.domain.organization.Employee
 
     // 备用金申请自身同时是 Case 宿主和任务目标，不经过联合申请再分派。

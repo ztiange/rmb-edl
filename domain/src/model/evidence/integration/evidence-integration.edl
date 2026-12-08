@@ -1,0 +1,15 @@
+package rmb.domain.evidence.integration {
+
+    import rmb.domain.evidence.Invoice
+    import rmb.domain.reimbursement.ConsumptionEvidenceRef
+
+    // 报销只取凭证身份与匹配参考快照；来源实体和其余票面事实仍由消费凭证模块拥有。
+    // 准入后票面定格，本期不订阅自动刷新事件（REV-EXP-52）。
+    ref-binding ConsumptionEvidenceFromInvoice for ConsumptionEvidenceRef {
+        from Invoice {
+            faceAmount : faceAmount
+            faceCurrency : faceCurrency
+            issuedAt : issuedAt
+        }
+    }
+}
