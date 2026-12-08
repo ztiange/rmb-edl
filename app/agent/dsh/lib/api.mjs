@@ -20,6 +20,13 @@ export function createAgentClient(options = {}) {
   const base = (options.base ?? process.env.RMB_AGENT_BASE ?? DEFAULT_BASE).replace(/\/$/, '')
   const token = options.token ?? process.env.RMB_AGENT_TOKEN
 
+  /**
+   * 一次后端调用。
+   * @param {'GET'|'POST'|'PUT'|'DELETE'} method HTTP 方法
+   * @param {string} path 路径（以 / 开头）
+   * @param {{ body?: unknown, form?: FormData, requestId?: string, confirmId?: string }} [options]
+   * @returns {Promise<any>}
+   */
   async function call(method, path, { body, form, requestId, confirmId } = {}) {
     if (!token) {
       throw new AgentApiError(401, 'AGENT_TOKEN_REQUIRED', '未配置 RMB_AGENT_TOKEN：请在系统「助手接入」页签发令牌')
@@ -58,7 +65,13 @@ export function createAgentClient(options = {}) {
     return data
   }
 
-  /** 上传文件：multipart，文件名保留员工上传时的原名；解析、分类、留存都由服务端做。 */
+  /**
+   * 上传文件：multipart，文件名保留员工上传时的原名；解析、分类、留存都由服务端做。
+   * @param {string} path 上传端点
+   * @param {{ fileName: string, bytes: Uint8Array }} file 原件
+   * @param {{ requestId?: string, confirmId?: string }} [options]
+   * @returns {Promise<any>}
+   */
   function upload(path, { fileName, bytes }, { requestId, confirmId } = {}) {
     const form = new FormData()
     form.append('file', new Blob([bytes]), fileName)

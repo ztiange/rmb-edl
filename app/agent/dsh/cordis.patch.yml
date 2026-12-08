@@ -3,3 +3,10 @@
     - id: rmb-agent
       name: dsh-rmb-agent
       config: {}
+
+# 路线 A（工作台接管左栏，见 design/agent-driven/workspace-plan.md §2.2）：
+# 原生 sidebar 的整列 occupant 让位，由 dsh-rmb-agent 的 client 半面重新声明
+# sidebar.settings 等座位。整行重述是为了避免按 id 覆盖时丢失 name。
+- id: ui-sidebar
+  name: '@deepseek-ai/dsh-client-ui-sidebar'
+  disabled: true
