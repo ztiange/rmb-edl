@@ -35,7 +35,7 @@
 | 编号 | 事项 | 现状 | 处理 |
 |---|---|---|---|
 | E-1 | lang-edl `signal`→`event` 迁移未做 | 2026-11-23 核对：7 个模型文件已无 `signal` 声明，按默认查找顺序的编译器构建 domain 151 项全通过 | 迁移已完成，待确认后核销 |
-| E-2 | `domain/tools` 固定工具链去留 | 运行时模型与实现已改由 maven 依赖 jar（`edl.common` / `edldomain`）提供（2026-11-23），`tools/` 只需 `edl-compiler.jar`；编译器仍为 `1.0.0-SNAPSHOT`，无版本锚点 | 锚定编译器版本（jar + 来源 commit / sha256）后按默认查找顺序构建 |
+| E-2 | `domain/tools` 固定工具链去留 | 2026-12-07 起编译器钉在 `domain/edl-compiler.version`：`~/.m2` 里的正式版坐标 `edu.fudan.lang.edl:edl-compiler:<version>`，锚点含 sha256 与来源 commit；`domain/build.sh` 只认 `COMPILER` 显式覆盖或这份坐标，缺失/不符即失败，不再读 `tools/` 也不回退到别的 checkout 的构建产物 | 已处理；`domain/tools/` 下残留 jar 不再被读取，可删 |
 
 ## 5. 已核销（备查）
 

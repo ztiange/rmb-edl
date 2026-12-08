@@ -4,7 +4,7 @@ title 06i · 资金执行集成 — 资金来源引用绑定
 left to right direction
 
 class "费用申请单" as ExpenseApplication
-class "FundSourceRefFromExpenseApplication" as FundSourceBindingFromExpenseApplication <<ref-binding>> {
+class "FundSourceRefFromAdvanceApplication" as FundSourceBindingFromAdvanceApplication <<ref-binding>> {
   事由快照 ← 当前方案事由
 }
 
@@ -19,8 +19,8 @@ class "资金来源引用" as FundSourceRef <<ref-contract>> {
   事由快照 : 文本
 }
 
-FundSourceBindingFromExpenseApplication ..|> FundSourceRef : 实现
-FundSourceBindingFromExpenseApplication ..> ExpenseApplication : 引用
+FundSourceBindingFromAdvanceApplication ..|> FundSourceRef : 实现
+FundSourceBindingFromAdvanceApplication ..> ExpenseApplication : 引用
 FundSourceBindingFromReimbursement ..|> FundSourceRef : 实现
 FundSourceBindingFromReimbursement ..> ReimbursementOrder : 引用
 

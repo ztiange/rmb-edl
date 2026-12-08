@@ -1,11 +1,14 @@
-package rmb.domain.reimbursement {
+package rmb.domain.reimbursement.integration {
 
     import edu.fudan.langlab.domain.workflow.WorkflowParticipantRef
     import rmb.domain.authorder.AdvanceApplication
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.FundArrangementDAO
-    import rmb.domain.fundexecution.FundArrangementCase
+    import rmb.domain.fundexecution.integration.FundArrangementCase
     import rmb.domain.organization.Employee
+    import rmb.domain.reimbursement.ReimbursementApproval
+    import rmb.domain.reimbursement.ReimbursementOrder
+    import rmb.domain.reimbursement.ReimbursementOrderDAO
 
     // 备用金余额待处理：一张备用金申请可串行关联多张报销单。
     // 本任务只在当前没有活动报销单时成立，申请人可继续新建下一张报销单，或改为退款结清。

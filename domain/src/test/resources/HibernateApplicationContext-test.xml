@@ -50,6 +50,7 @@
         <value>rmb.domain.expenseaccount</value>
         <value>rmb.domain.authorder</value>
         <value>rmb.domain.authorder.integration</value>
+        <value>rmb.domain.caseplan</value>
         <value>rmb.domain.fundexecution</value>
         <value>rmb.domain.external</value>
         <value>rmb.domain.evidence</value>
@@ -112,6 +113,7 @@
   <context:component-scan base-package="rmb.domain.organization" />
   <context:component-scan base-package="rmb.domain.expenseaccount" />
   <context:component-scan base-package="rmb.domain.authorder" />
+  <context:component-scan base-package="rmb.domain.caseplan" />
   <context:component-scan base-package="rmb.domain.fundexecution" />
   <context:component-scan base-package="rmb.domain.external" />
   <context:component-scan base-package="rmb.domain.evidence" />

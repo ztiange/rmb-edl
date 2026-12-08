@@ -56,6 +56,7 @@
 依赖方向规则：
 
 - **跨边界经契约**：引用数据用引用契约（`ExpenseApplicationRef`、`ConsumptionEvidenceRef`、`FundSourceRef`），绑定由来源模块声明；调用能力用服务接口；新增来源只增加绑定，消费方不增加类型分支；
+- **核心不反向依赖，集成层是粘合剂**：模块根包（实体、值对象、契约与自身状态机）不反向依赖其他业务模块；`*.integration` 包可依赖其他模块的契约与实体，跨模块绑定与适配归集成层；
 - **交易归办理业务的模块**：具体交易由费用申请、报销创建，再以有符号金额调用往来结算记账；往来结算不反向依赖任何业务模块（[REV-EXP-33](../../../doc/decisions/2026-11-15-current-account-transaction-ownership.md)、[REV-EXP-41](../../../doc/decisions/2026-11-17-restore-abstract-transaction.md)）；
 - **跨模块编排归应用层**：交易创建、记账与资金事实的一致性由应用编排协调，事务边界与失败恢复归调用方（[05 设计书 §3.3](../05-current-account/05-current-account.md)）；
 - **访问控制授权判定独立于员工档案**：账号访问身份与 RBAC 配置不依赖员工档案，流程职责不混入授权角色；账号核心持有可选的 `AccountabilityRef`，员工绑定与建档联动由集成包承担（[REV-AC-12](../../../doc/decisions/2026-12-02-accountability-ref.md)）；建档联动开通与离职联动终止只改变账号成立与状态，不改变授权配置（[REV-ORG-04](../../../doc/decisions/2026-11-19-auto-provision-account-on-onboarding.md)、[REV-ORG-06](../../../doc/decisions/2026-11-19-resign-terminates-auto-provisioned-account.md)、[REV-ORG-03](../../../doc/decisions/2026-11-19-restore-employee-management.md)）。

@@ -14,31 +14,55 @@ fi
 MVN="${MVN:-mvn}"
 MVN_OPTS="${MVN_OPTS:-}"
 
-# 编译器 jar 查找顺序：显式 COMPILER → 工程内置 tools/edl-compiler.jar（便于锁定版本）
-# → 上层仓库的本地构建 → 与依赖运行时同源的编译器 → 已安装的 EDL VS Code 扩展
-# 这样本工程放在仓库里、单独拷出去、或者在没有编译器的机器上都还能构建。
-# 注意：扩展内置编译器可能落后于依赖 jar 里的运行时模型（如缺少 IUpgrader.getSteps），
-# 优先使用与 edl.common / edldomain 依赖版本同源的编译器。
-# 模型已迁移到 command/event/emit 与 ref 契约命令文法，编译器须支持这些文法。
+# 编译器只认两处：显式 COMPILER，或 edl-compiler.version 钉住的正式版坐标
+# （~/.m2 里 edu/fudan/lang/edl/edl-compiler/<version>/）。不再回退到 tools/、上层仓库构建产物
+# 或 VS Code 扩展——那些是别的 checkout 的在途产物，语法可能与本工程模型不匹配，
+# 会报成一堆看似模型错误的解析失败。缺失或 sha256 不符直接失败。
+COMPILER_PIN="$PROJECT_DIR/edl-compiler.version"
+M2_REPO="${M2_REPO:-$HOME/.m2/repository}"
+
+pin_value() {
+  [[ -f "$COMPILER_PIN" ]] || return 1
+  awk -F= -v k="$1" '$1 == k { print $2 }' "$COMPILER_PIN" | tail -1
+}
+
+sha256_of() {
+  if command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    sha256sum "$1" | cut -d' ' -f1
+  fi
+}
+
 find_compiler() {
   if [[ -n "${COMPILER:-}" ]]; then
     echo "$COMPILER"
     return
   fi
-  local candidate
-  for candidate in \
-    "$PROJECT_DIR/tools/edl-compiler.jar" \
-    "$REPO_DIR/lang-edl/cli/target/edl-compiler.jar" \
-    "$HOME/Projects/lang-edl-v5/lang-edl/cli/target/edl-compiler.jar"; do
-    if [[ -f "$candidate" ]]; then
-      echo "$candidate"
-      return
-    fi
-  done
-  # 装了多个版本的扩展时取版本号最大的那个
-  candidate="$(ls -1 "$HOME"/.vscode/extensions/langlab.edl-vscode-*/resources/edl-compiler.jar 2>/dev/null \
-    | sort -V | tail -1 || true)"
-  echo "$candidate"
+  local version sha jar actual
+  version="$(pin_value version || true)"
+  [[ -n "$version" ]] || {
+    echo "缺少编译器版本锚点：$COMPILER_PIN 里没有 version=…" >&2
+    exit 1
+  }
+  jar="$M2_REPO/edu/fudan/lang/edl/edl-compiler/$version/edl-compiler-$version.jar"
+  [[ -f "$jar" ]] || {
+    echo "找不到 EDL 编译器 $version：$jar" >&2
+    echo "安装：cd ~/Projects/lang-edl-v5 && ./release.sh --compiler $version --ref <该版本发布的 commit>" >&2
+    echo "或临时指定：COMPILER=/path/to/edl-compiler.jar ./build.sh" >&2
+    exit 1
+  }
+  sha="$(pin_value sha256 || true)"
+  if [[ -n "$sha" ]]; then
+    actual="$(sha256_of "$jar")"
+    [[ "$actual" == "$sha" ]] || {
+      echo "EDL 编译器 $version 与锚点不符：$jar" >&2
+      echo "  锚点 sha256 $sha" >&2
+      echo "  实际 sha256 $actual" >&2
+      exit 1
+    }
+  fi
+  echo "$jar"
 }
 COMPILER="$(find_compiler)"
 
@@ -52,8 +76,7 @@ if [[ -z "${JAVA_HOME:-}" ]]; then
 fi
 
 [[ -f "$COMPILER" ]] || {
-  echo "找不到 EDL 编译器（试过 tools/edl-compiler.jar、上层仓库构建和已安装的 EDL 扩展）。" >&2
-  echo "请先在仓库根目录运行 ./build.sh，或安装 EDL VS Code 扩展，或用 COMPILER=/path/to/edl-compiler.jar 指定。" >&2
+  echo "找不到 EDL 编译器：$COMPILER" >&2
   exit 1
 }
 echo "==> 使用编译器：$COMPILER"

@@ -1,4 +1,4 @@
-package rmb.domain.reimbursement;
+package rmb.domain.reimbursement.integration;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

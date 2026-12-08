@@ -45,11 +45,11 @@ import rmb.domain.accessctl.RoleDAO;
 import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.AdvanceApplicationDAO;
 import rmb.domain.fundexecution.FundArrangement;
-import rmb.domain.fundexecution.FundArrangementCase;
 import rmb.domain.fundexecution.FundArrangementDAO;
 import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.fundexecution.FundPurpose;
 import rmb.domain.fundexecution.FundSourceRef;
+import rmb.domain.fundexecution.integration.FundArrangementCase;
 import rmb.domain.organization.Employee;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.integration.ApplicantRefFromEmployee;
@@ -68,10 +68,11 @@ class UpgradeChainIntegrationTest {
             "rmb.domain.accessctl.SeedAdvanceSettlementCatalog",
             "rmb.domain.accessctl.SeedAdvanceFilingCatalog",
             "rmb.domain.fundexecution.MergeFundArrangementCases",
-            "rmb.domain.fundexecution.MoveAdvanceRefundTasks");
+            "rmb.domain.fundexecution.MoveAdvanceRefundTasks",
+            "rmb.domain.caseplan.MoveCaseTasksToIntegration");
 
-    private static final String TARGET_VERSION = "V_0_12";
-    private static final int TARGET_STEPS = 23;
+    private static final String TARGET_VERSION = "V_0_13";
+    private static final int TARGET_STEPS = 24;
 
     @Test
     void freshDatabaseReachesTargetAndRepeatedRefreshDoesNotReplay() {
@@ -271,15 +272,15 @@ class UpgradeChainIntegrationTest {
     void unknownVersionRefusesStartupWithoutRunningUpgrades() {
         String url = databaseUrl();
         preparePrefix(url, 3);
-        jdbc(url).update("update upsystemupdatestatus set curVersion = ?", "V_0_13");
+        jdbc(url).update("update upsystemupdatestatus set curVersion = ?", "V_0_14");
         List<String> previousHistory = historyIds(jdbc(url));
 
         try (var context = configuredContext(url, false, false)) {
             RuntimeException failure = assertThrows(RuntimeException.class, context::refresh);
-            assertTrue(hasMessage(failure, "Unsupported database upgrade version V_0_13"));
+            assertTrue(hasMessage(failure, "Unsupported database upgrade version V_0_14"));
         }
 
-        assertEquals("V_0_13", version(jdbc(url)));
+        assertEquals("V_0_14", version(jdbc(url)));
         assertEquals(previousHistory, historyIds(jdbc(url)));
         try (var inspection = openContext(url, false, true)) {
             assertNull(inspection.getBean(ActionDAO.class).findAction("duty", "configureDuty"));

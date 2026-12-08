@@ -1,0 +1,11 @@
+package rmb.domain.caseplan {
+
+    // Case 迁入各模块集成包后，已落库的任务槽与扩展仍保存旧全限定名，随安装统一改写。
+    upgrade MoveCaseTasksToIntegration from V_0_12 to V_0_13 {
+        inject migration : CaseTaskPackageMigration
+
+        update moveCasePackages {
+            migration.moveCasePackages()
+        }
+    }
+}

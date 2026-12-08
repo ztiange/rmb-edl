@@ -23,9 +23,7 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.expenseaccount.ExpenseCurrentAccount
     import rmb.domain.expenseaccount.ExpenseCurrentAccountDAO
     import rmb.domain.fundexecution.FundArrangement
-    import rmb.domain.fundexecution.FundArrangementDAO
     import rmb.domain.fundexecution.FundDirection
-    import rmb.domain.fundexecution.FundPurpose
     import rmb.domain.fundexecution.FundSourceRef
     import rmb.domain.fundexecution.integration.CashAdvanceFundService
     import rmb.domain.reimbursement.ExpenseEntry
@@ -44,16 +42,6 @@ package rmb.domain.reimbursement.integration {
         from ReimbursementOrder {
             // 事由沿申请定格：取报销单引用的申请事由快照，不取申请人姓名。
             description : sourceApplication.description
-        }
-    }
-
-    // 报销只取凭证身份与匹配参考快照；来源实体和其余票面事实仍由消费凭证模块拥有。
-    // 准入后票面定格，本期不订阅自动刷新事件（REV-EXP-52）。
-    ref-binding ConsumptionEvidenceFromInvoice for ConsumptionEvidenceRef {
-        from Invoice {
-            faceAmount : faceAmount
-            faceCurrency : faceCurrency
-            issuedAt : issuedAt
         }
     }
 
@@ -287,9 +275,14 @@ package rmb.domain.reimbursement.integration {
 
     }
 
+    // 资金安排的建立归资金执行：报销侧只解析业务来源与收款账号，按契约发起补付付款安排。
+    interface ReimbursementFundPort {
+        op arrangeSupplementPayment(source : FundSourceRef, payeeAccount : String, amount : Money) : FundArrangement
+    }
+
     // 直报补付资金安排：业务来源为报销单；备用金差额补付由费用授权按原申请形成。
     service ReimbursementFundService {
-        inject fundArrangementDAO : FundArrangementDAO
+        inject fundPort : ReimbursementFundPort
 
         // 补付收款账号沿费用申请生效方案的收款账户快照，不在报销单另建。
         op arrangePaymentForOrder(rebOrder : ReimbursementOrder, amount : Money) : FundArrangement {
@@ -302,8 +295,7 @@ package rmb.domain.reimbursement.integration {
             Assert(proposal !== null, '费用申请未生效')
             val payeeAccount := proposal.receivingAccount.accountNo
             Assert(payeeAccount !== null && payeeAccount.trim.length > 0, '收款账号缺失，不能形成补付安排')
-            fundArrangementDAO.^create(ref-build FundSourceRef(rebOrder), FundDirection.payment, payeeAccount,
-                copyMoney(amount), new Date(), FundPurpose.supplement)
+            fundPort.arrangeSupplementPayment(ref-build FundSourceRef(rebOrder), payeeAccount, copyMoney(amount))
         }
 
         private op copyMoney(amount : Money) : Money {

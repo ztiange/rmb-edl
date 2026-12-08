@@ -533,35 +533,35 @@ package rmb.domain.authorder {
             advanceForm(application).approve(application.currentProposal, new Date())
             val payment := arrangementDAO.findBySource(application.getId(), typeof(AdvanceApplication).getName())
             assertEquals(1, caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundArrangementCase',
+                'rmb.domain.fundexecution.integration.FundArrangementCase',
                 typeof(FundArrangement).name, payment.getId()).size)
             // 付款安排不是退款，不建立借款人退款待办
             assertTrue(caseRuntime.activeTasks(
-                'rmb.domain.authorder.AdvanceApplicationCase',
+                'rmb.domain.authorder.integration.AdvanceApplicationCase',
                 typeof(AdvanceApplication).name, application.getId()).isEmpty)
 
             // 2. 出纳执行确认并登记放款 → 待办理销办；借款人仍无退款待办
             val paymentTask := caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundArrangementCase',
+                'rmb.domain.fundexecution.integration.FundArrangementCase',
                 typeof(FundArrangement).name, payment.getId()).head
             assertEquals('ArrangementPendingTask', paymentTask.taskType)
             payment.declare('出纳A', new Date())
             applicationService.registerDisbursement(application, new Date())
             assertEquals(TSKTaskStatus.finished, paymentTask.status)
             assertTrue(caseRuntime.activeTasks(
-                'rmb.domain.authorder.AdvanceRefundCase',
+                'rmb.domain.authorder.integration.AdvanceApplicationCase',
                 typeof(ExpenseApplication).name, application.getId()).isEmpty)
 
             // 3. 发起退款结清 → 借款人出现退款待办（归属本人、尚在办理），退款安排不再产生出纳待办理
             val refund := settlementService.initiateRefund(application)
             val refundTask := caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundArrangementCase',
+                'rmb.domain.fundexecution.integration.FundArrangementCase',
                 typeof(FundArrangement).name, refund.getId()).head
             assertEquals('AdvanceRefundTask', refundTask.taskType)
             assertEquals(TSKTaskStatus.processing, refundTask.status)
             assertEquals(employee.getId(), ownerId(refundTask))
             assertEquals('备用金退款待办理：请在网银向公司转回欠款后声明已办理', refundTask.description)
-            assertEquals(1, caseRuntime.activeTasks('rmb.domain.fundexecution.FundArrangementCase',
+            assertEquals(1, caseRuntime.activeTasks('rmb.domain.fundexecution.integration.FundArrangementCase',
                 typeof(FundArrangement).name, refund.getId()).size)
 
             // 4. 借款人声明「已办理」 → 退款待办结束、安排转入待匹配（出纳的匹配待办另建）
@@ -569,7 +569,7 @@ package rmb.domain.authorder {
             assertEquals(TSKTaskStatus.finished, refundTask.status)
             assertTrue(refund.isDeclared)
             val matchingTasks := caseRuntime.activeTasks(
-                'rmb.domain.fundexecution.FundArrangementCase',
+                'rmb.domain.fundexecution.integration.FundArrangementCase',
                 typeof(FundArrangement).name, refund.getId())
             assertEquals(1, matchingTasks.size)
             assertEquals('ArrangementMatchingTask', matchingTasks.head.taskType)

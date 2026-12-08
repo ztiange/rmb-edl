@@ -1,0 +1,7 @@
+# EDL 编译器版本锚点。domain/build.sh 只用这里的正式版坐标：
+#   ~/.m2/repository/edu/fudan/lang/edl/edl-compiler/<version>/edl-compiler-<version>.jar
+# 缺失或 sha256 不符即失败，不回退到别的 checkout 的构建产物。
+# 换版本：lang-edl-v5 侧先 ./release.sh --compiler <version> --ref <commit>，再改下面三项。
+version=5.0.1
+sha256=19d239a1e50f14e683a9cf65c0038a75ed416c2527786cd1fe9376b726179f5f
+source=e6c238106c6919b139447205edc3ebec26a7e985

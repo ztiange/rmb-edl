@@ -1,0 +1,30 @@
+package rmb.domain.fundexecution {
+
+    import edu.fudan.langlab.domain.caseplan.CaseTaskSlot
+
+    // 历史迁移保留原 Case 标识：V_0_13 再把全部 Case 统一迁入各模块集成包。
+    upgrade MergeFundArrangementCases from V_0_10 to V_0_11 {
+        inject migration : FundArrangementCaseMigration
+
+        update moveTaskSlots {
+            migration.moveTaskSlots()
+        }
+    }
+
+    upgrade MoveAdvanceRefundTasks from V_0_11 to V_0_12 {
+        inject migration : FundArrangementCaseMigration
+        inject arrangementDAO : FundArrangementDAO
+
+        update moveRefundTaskSlots {
+            val previousCase := 'rmb.domain.authorder.AdvanceApplicationCase'
+            val declaration := 'AdvanceRefundTask'
+            for (slot : #[from CaseTaskSlot as s
+                    where s.caseName = {previousCase} and s.declarationName = {declaration}].list) {
+                val arrangement := arrangementDAO.findRefundBySource(slot.hostId, slot.hostType)
+                if (arrangement !== null) {
+                    migration.moveRefundTask(slot.slotKey, arrangement.getId())
+                }
+            }
+        }
+    }
+}

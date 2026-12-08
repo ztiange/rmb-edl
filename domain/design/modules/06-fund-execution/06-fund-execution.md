@@ -48,11 +48,11 @@
 
 概念、属性、组合、关联与多重性见图 06，来源引用契约与绑定见图 06i；UML 语法无法表达的约束见 §2.2。
 
-`FundArrangementCase` 按资金安排的 `Status` 统一派发付款办理、退款办理和流水匹配待办。图 06b 表达资金事实，待办规则由 `case-tasks.edl` 声明。
+`FundArrangementCase` 按资金安排的 `Status` 统一派发付款办理、退款办理和流水匹配待办。图 06b 表达资金事实，待办规则由 `integration/fund-arrangement-case.edl` 声明。
 
 视图取舍：
 
-- 待匹配资金安排列表是「已执行确认且未匹配」条件下的集合视图，不建独立实体；进入、移出、重试与解除恢复规则以 [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md) 为权威；其待办由 `case-tasks.edl` 的 `ArrangementMatchingTask` 承载（[TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)）；
+- 待匹配资金安排列表是「已执行确认且未匹配」条件下的集合视图，不建独立实体；进入、移出、重试与解除恢复规则以 [UC-13-02 §7.1](../../../spec/modules/module-13-fund-execution/use-cases/UC-13-02-流水核对.md) 为权威；其待办由 `integration/fund-arrangement-case.edl` 的 `ArrangementMatchingTask` 承载（[TECH-20261203-01](../../../doc/decisions/2026-12-03-case-driven-tasks.md)）；
 - 流水金额按正数存储、方向单列，原始行内容完整保留；不以金额正负号表达方向（[REV-EXP-43](../../../doc/decisions/2026-11-20-bank-statement-import-format.md)）；
 - 资金安排待办以 `FundArrangement` 为宿主和目标。付款待办 `ArrangementPendingTask` 按出纳职责分派，备用金退款待办 `AdvanceRefundTask` 通过安排来源取得借款员工并投影到结清入口。两种待办各在办理人自己的工作台展示（[UC-01-01 步骤 7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-01-备用金申请.md)、[UC-01-03 §7](../../../spec/modules/module-01-expense-authorization/use-cases/UC-01-03-备用金结清.md#7-业务规则)）。
 - 匹配组不设「已使用」状态：退款匹配是否已用于退款登记是消费方的登记事实，付款匹配的关账冻结由 UC3 提供，本模块不持有使用标记，解除边界以守卫表达（图 06a）；
@@ -124,7 +124,7 @@
 
 ## 4. 扩展
 
-1. **`FundSourceRef` 来源绑定**：契约由本模块定义（图 06），绑定由来源模块声明（图 06i）：费用申请单绑定见 [01 §4](../01-application/01-application.md)，报销单绑定见 [04 §4](../04-reimbursement/04-reimbursement.md)。新增来源只增加绑定，本模块与消费方不增加类型分支（REV-EXP-37）。
+1. **`FundSourceRef` 来源绑定**：契约由本模块定义（图 06），绑定由来源模块声明（图 06i）：费用申请单绑定见 [01 §7](../01-application/01-application.md)，报销单绑定见 [04 §4](../04-reimbursement/04-reimbursement.md)。新增来源只增加绑定，本模块与消费方不增加类型分支（REV-EXP-37）。
 2. **自动匹配服务**：候选搜索与组合逻辑由自动匹配服务承载，用例只约束净额条件与完整留痕；日期窗等规则细则待裁决（UC-13-02 §8），不预设算法结构。
 
 ## 5. 需求追溯
