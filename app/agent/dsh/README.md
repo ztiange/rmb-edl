@@ -117,7 +117,7 @@ GET  /rmb/workspace/tasks/<id>        单条任务详情（只读，不建会话
 GET  /rmb/workspace/applications?page=&size=   本人备用金申请列表（只给 hasMore，零业务写）
 GET  /rmb/workspace/applications/<id>          单笔申请详情（只读）
 POST /rmb/workspace/select {taskId}   一次拿到「详情 + 绑定 + 会话」并收敛绑定（ensure）
-POST /rmb/workspace/confirm {taskId,sessionId,action,…}  落锤（先 428 摘要，带 confirmId 重试）
+POST /rmb/workspace/confirm {taskId,sessionId,action,…}  落锤（先 428 摘要，带 confirmationId 句柄重试；后端凭据只在 Host）
 POST /rmb/workspace/navigate/ack {commandId,sessionId,status}  导航回执（applied/inactive/unavailable/conflict）
 GET  /rmb/workspace/events             SSE：写成功通知、填表提案、会话导航
 GET  /rmb/workspace/forms              按对象类型的字段白名单（客户端只渲染）

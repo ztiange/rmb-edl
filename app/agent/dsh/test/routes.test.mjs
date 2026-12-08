@@ -180,7 +180,9 @@ test('落锤走助手通道：先给服务端摘要，带凭据重试才执行',
   })
   assert.equal(first.status, 200)
   assert.equal(first.body.needConfirmation, true)
-  assert.equal(typeof first.body.confirmation.proposalId, 'string')
+  // 浏览器只拿 Host 句柄，后端 proposalId 不得出现
+  assert.equal(typeof first.body.confirmation.confirmationId, 'string')
+  assert.equal(first.body.confirmation.proposalId, undefined)
   assert.equal(first.body.confirmation.items.length, 3)
   assert.equal(first.body.confirmation.confirmHeader, 'X-RMB-Confirm')
 
@@ -189,11 +191,56 @@ test('落锤走助手通道：先给服务端摘要，带凭据重试才执行',
     sessionId,
     action: 'approve',
     comment: '同意',
-    confirmId: first.body.confirmation.proposalId,
+    confirmationId: first.body.confirmation.confirmationId,
   })
   assert.equal(second.status, 200)
   assert.equal(second.body.ok, true)
   assert.equal(second.body.action, 'approve')
+})
+
+test('确认句柄一次性：重放同一个句柄被拒，摘要里不出现后端凭据', async () => {
+  const { host } = hostOf()
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
+  const sessionId = selected.body.binding.defaultSessionId
+
+  const first = await call(host, 'POST', '/rmb/workspace/confirm', {
+    taskId: 101,
+    sessionId,
+    action: 'approve',
+    comment: '同意',
+  })
+  const confirmationId = first.body.confirmation.confirmationId
+  assert.equal(typeof confirmationId, 'string')
+
+  const applied = await call(host, 'POST', '/rmb/workspace/confirm', {
+    taskId: 101,
+    sessionId,
+    action: 'approve',
+    comment: '同意',
+    confirmationId,
+  })
+  assert.equal(applied.status, 200)
+
+  // 同一个句柄不能再用一次；也不接受拿后端 proposalId 冒充句柄
+  const replay = await call(host, 'POST', '/rmb/workspace/confirm', {
+    taskId: 101,
+    sessionId,
+    action: 'approve',
+    comment: '同意',
+    confirmationId,
+  })
+  assert.equal(replay.status, 409)
+  assert.equal(replay.body.code, 'confirmation-invalid')
+
+  const raw = await call(host, 'POST', '/rmb/workspace/confirm', {
+    taskId: 101,
+    sessionId,
+    action: 'approve',
+    comment: '同意',
+    confirmationId: 'cfm_1',
+  })
+  assert.equal(raw.status, 409)
+  assert.equal(raw.body.code, 'confirmation-invalid')
 })
 
 test('落锤必须落在会话绑定的任务上：没带会话、没绑任务、绑的是别的任务都拒', async () => {
@@ -1147,7 +1194,7 @@ test('自动匹配：先给服务端摘要，带确认凭据重试才落锤', as
     taskId: 108,
     sessionId,
     action: 'matchAuto',
-    confirmId: first.body.confirmation.proposalId,
+    confirmationId: first.body.confirmation.confirmationId,
   })
   assert.equal(second.status, 200)
   assert.equal(second.body.action, 'matchAuto')
@@ -1192,7 +1239,7 @@ test('人工匹配：流水组形状在 host 挡，净额由后端判', async ()
   const second = await call(host, 'POST', '/rmb/workspace/confirm', {
     ...confirmBase,
     statementIds: statements,
-    confirmId: first.body.confirmation.proposalId,
+    confirmationId: first.body.confirmation.confirmationId,
   })
   assert.equal(second.status, 200)
   assert.equal(second.body.action, 'matchManual')
@@ -1224,7 +1271,7 @@ test('声明已办理：428 后安排转已声明；退款方向出纳侧没有�
     taskId: 107,
     sessionId,
     action: 'declare',
-    confirmId: first.body.confirmation.proposalId,
+    confirmationId: first.body.confirmation.confirmationId,
   })
   assert.equal(second.status, 200)
   assert.equal(second.body.action, 'declare')
@@ -1275,7 +1322,7 @@ test('退款结清：发起与声明各走确认通道，落锤后动作不再�
     taskId: 105,
     sessionId: balanceSession,
     action: 'initiateRefund',
-    confirmId: first.body.confirmation.proposalId,
+    confirmationId: first.body.confirmation.confirmationId,
   })
   assert.equal(initiated.status, 200)
   assert.equal(initiated.body.action, 'initiateRefund')
@@ -1302,7 +1349,7 @@ test('退款结清：发起与声明各走确认通道，落锤后动作不再�
     taskId: 106,
     sessionId: refundSession,
     action: 'declareRefund',
-    confirmId: declareFirst.body.confirmation.proposalId,
+    confirmationId: declareFirst.body.confirmation.confirmationId,
   })
   assert.equal(declared.status, 200)
   assert.equal(declared.body.action, 'declareRefund')
@@ -1330,7 +1377,7 @@ test('提交报销走确认通道；作废要写原因', async () => {
     taskId: 104,
     sessionId,
     action: 'submitAdvanceFiling',
-    confirmId: first.body.confirmation.proposalId,
+    confirmationId: first.body.confirmation.confirmationId,
   })
   assert.equal(second.status, 200)
   assert.equal(second.body.action, 'submitAdvanceFiling')

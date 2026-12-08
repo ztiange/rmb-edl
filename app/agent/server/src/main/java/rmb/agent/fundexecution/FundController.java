@@ -142,12 +142,22 @@ public class FundController {
         Employee employee = subjects.requireEmployee();
         FundArrangement arrangement = requireDeclared(req == null ? null : req.arrangementId());
         Facts.Arrangement snapshot = facts.of(arrangement);
+        // 候选由服务端按基准日期与占用状态派生；员工看过摘要后候选若增减，旧凭据必须作废，
+        // 否则「自动选取」会落到没被展示过的那组流水上
+        List<BankStatement> candidates = new ArrayList<>(orchestrator.candidatesOf(arrangement));
+        List<String> material = new ArrayList<>();
+        for (BankStatement statement : candidates) {
+            material.add("statement=" + statement.getId());
+        }
+        material.sort(null);
         guard.requireConfirmation(request, "matchAuto", "arrangement", arrangement.getId(), "自动匹配银行流水",
                 List.of(
                         new ConfirmInChat.Item("资金安排", "#" + arrangement.getId()),
                         new ConfirmInChat.Item("金额", snapshot.amount() + " " + snapshot.currency()),
                         new ConfirmInChat.Item("匹配规则", "候选内按净额自动选取，不产生部分匹配"),
-                        new ConfirmInChat.Item("匹配后", "安排转为已匹配，占用所选流水")));
+                        new ConfirmInChat.Item("候选流水", candidates.size() + " 笔"),
+                        new ConfirmInChat.Item("匹配后", "安排转为已匹配，占用所选流水")),
+                material);
         MatchGroup matchedGroup = orchestrator.autoMatch(arrangement, employee.getName());
         return facts.of(matchedGroup);
     }
@@ -173,12 +183,19 @@ public class FundController {
             statements.add(statement);
         }
         Facts.Arrangement snapshot = facts.of(arrangement);
+        // 摘要只写「几笔」；具体选了哪几笔是决定动作的材料，必须一起绑定
+        List<String> material = new ArrayList<>();
+        for (BankStatement statement : statements) {
+            material.add("statement=" + statement.getId());
+        }
+        material.sort(null);
         guard.requireConfirmation(request, "matchManual", "arrangement", arrangement.getId(), "人工匹配银行流水",
                 List.of(
                         new ConfirmInChat.Item("资金安排", "#" + arrangement.getId()),
                         new ConfirmInChat.Item("金额", snapshot.amount() + " " + snapshot.currency()),
                         new ConfirmInChat.Item("选中流水", statements.size() + " 笔"),
-                        new ConfirmInChat.Item("匹配后", "安排转为已匹配，占用所选流水")));
+                        new ConfirmInChat.Item("匹配后", "安排转为已匹配，占用所选流水")),
+                material);
         return facts.of(orchestrator.confirm(arrangement, statements, employee.getName()));
     }
 

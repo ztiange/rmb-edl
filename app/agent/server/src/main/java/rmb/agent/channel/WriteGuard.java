@@ -48,6 +48,16 @@ public class WriteGuard {
     // 会话内确认：没开任何例外时仍按页面确认拒绝；开了确认卡片则要求先看摘要再落锤
     public void requireConfirmation(HttpServletRequest request, String action, String objectType, long objectId,
             String title, List<ConfirmInChat.Item> items) {
+        requireConfirmation(request, action, objectType, objectId, title, items, List.of());
+    }
+
+    /**
+     * 同上的完整版：{@code material} 是没进摘要展示、但决定这次动作结果的材料
+     * （如人工匹配的流水组、导入文件的字节摘要）。确认凭据绑定「摘要 + 材料」的哈希，
+     * 员工看过之后任一变化都会让重试作废，不能拿旧摘要落锤新内容。
+     */
+    public void requireConfirmation(HttpServletRequest request, String action, String objectType, long objectId,
+            String title, List<ConfirmInChat.Item> items, List<String> material) {
         if (devDirectConfirm) {
             requireConfirmScope(request);
             return;
@@ -57,11 +67,11 @@ public class WriteGuard {
                     "确认须由员工在系统页面完成；助手只能提议，不能替员工提交或确认");
         }
         if (request.getHeader(ConfirmInChat.HEADER) != null) {
-            confirmInChat.consume(request, action, objectType, objectId);
+            confirmInChat.consume(request, action, objectType, objectId, items, material);
             return;
         }
         ConfirmInChat.Confirmation confirmation =
-                confirmInChat.propose(request, action, objectType, objectId, title, items);
+                confirmInChat.propose(request, action, objectType, objectId, title, items, material);
         throw ApiRejection.of(428, "CONFIRM_IN_CHAT_REQUIRED",
                 "这一步需要员工确认：" + title + "。请把 confirmation 原样展示给员工，"
                         + "得到认可后再带 " + ConfirmInChat.HEADER + " 重试同一请求",

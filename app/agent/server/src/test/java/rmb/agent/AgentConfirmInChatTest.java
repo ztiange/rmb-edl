@@ -8,6 +8,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Date;
+import java.util.List;
 import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +34,10 @@ import rmb.domain.external.BudgetFixtureDAO;
 import rmb.domain.external.CostCenterFixtureDAO;
 import rmb.domain.external.EmployeeCostCenterAssignmentFixtureDAO;
 import rmb.domain.external.QuotaRuleFixtureDAO;
+import rmb.domain.fundexecution.BankStatementDAO;
+import rmb.domain.fundexecution.BankStatementImportService;
+import rmb.domain.fundexecution.BankStatementRow;
+import rmb.domain.fundexecution.FundDirection;
 import rmb.domain.organization.DutyAssignmentDAO;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.EmployeeService;
@@ -40,7 +46,9 @@ import rmb.domain.organization.EmployeeService;
  * 会话内确认（A 档）：提交类落锤动作先返回服务端生成的待确认摘要，员工看过再落锤。
  *
  * 覆盖：首次调用不执行且返回摘要 → 未确认时事实不变 → 带确认凭据重试才提交 →
- * 同一凭据只能用一次 → 凭据绑定对象 → 没有 confirm 能力的令牌照样能走这条通道。
+ * 同一凭据只能用一次 → 凭据绑定对象 → 凭据绑定员工看过的摘要内容（意见变了就作废）→
+ * 自动匹配绑定候选流水集合（候选增减就作废）→
+ * 没有 confirm 能力的令牌照样能走这条通道。
  * 正式环境的页面确认边界由 AgentApiTest 的默认配置守护（两个开关都关）。
  */
 @SpringBootTest(classes = AgentApplication.class, properties = {
@@ -95,6 +103,12 @@ class AgentConfirmInChatTest {
 
     @Autowired
     private DutyAssignmentDAO dutyDAO;
+
+    @Autowired
+    private BankStatementImportService importService;
+
+    @Autowired
+    private BankStatementDAO statementDAO;
 
     @Autowired
     private RestAuditFilter auditFilter;
@@ -295,6 +309,210 @@ class AgentConfirmInChatTest {
                         .content("{\"comment\":\"同意\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.approval.outcome").value("APPROVED"));
+    }
+
+    // 凭据绑定员工看过的摘要：意见从「同意」改「不同意」，旧凭据必须作废而不是按新意见落锤
+    @Test
+    void confirmationIsBoundToDisplayedMaterial() throws Exception {
+        newEmployee(EMPLOYEE_ID, "张三", "bootstrapClaimant");
+        newEmployee("C2001", "李四", "bootstrapApprover");
+        dutyDAO.assign(DutyCode.financeApproval, "C2001");
+        dutyDAO.assign(DutyCode.cashier, "C2001");
+        seedFixtures(EMPLOYEE_ID);
+        String claimant = token(EMPLOYEE_ID, Set.of(READ, PROPOSE, CONFIRM));
+        String approver = token("C2001", Set.of(READ, PROPOSE, CONFIRM));
+
+        // 1. 申请人走会话内确认提交，产生待审批任务
+        long applicationId = draft(claimant, "下周去北京出差", 3500);
+        String submitAsked = mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().is(428))
+                .andReturn().getResponse().getContentAsString();
+        String submitProposalId = JsonPath.read(submitAsked, "$.confirmation.proposalId");
+        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + claimant)
+                        .header(CONFIRM_HEADER, submitProposalId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.status").value("pending"));
+
+        // 2. 审批人领出审批单
+        String work = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        Number taskId = JsonPath.read(work, "$.items[0].taskId");
+        Number approvalId = JsonPath.read(mockMvc.perform(get("/api/agent/work/" + taskId)
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.objectId");
+
+        // 3. 按「同意」生成摘要
+        String asked = mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"comment\":\"同意\"}"))
+                .andExpect(status().is(428))
+                .andExpect(jsonPath("$.confirmation.items[4].value").value("同意"))
+                .andReturn().getResponse().getContentAsString();
+        String proposalId = JsonPath.read(asked, "$.confirmation.proposalId");
+
+        // 4. 换成「不同意」再带旧凭据：摘要对不上，拒绝且审批单仍待办
+        mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .header(CONFIRM_HEADER, proposalId)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"comment\":\"不同意\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("CONFIRMATION_MISMATCH"));
+        mockMvc.perform(get("/api/agent/approvals/" + approvalId).header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approval.outcome").value("PENDING"));
+
+        // 5. 重新按新意见确认：先拿新摘要，再原样重试才落锤
+        String reAsked = mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"comment\":\"不同意\"}"))
+                .andExpect(status().is(428))
+                .andExpect(jsonPath("$.confirmation.items[4].value").value("不同意"))
+                .andReturn().getResponse().getContentAsString();
+        String reProposalId = JsonPath.read(reAsked, "$.confirmation.proposalId");
+        mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .header(CONFIRM_HEADER, reProposalId)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"comment\":\"不同意\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.approval.outcome").value("APPROVED"));
+    }
+
+    // 自动匹配的摘要绑定候选流水集合：员工看完摘要后候选增减，旧凭据必须作废
+    @Test
+    void autoMatchBindsCandidateSet() throws Exception {
+        newEmployee(EMPLOYEE_ID, "张三", "bootstrapClaimant");
+        newEmployee("C2001", "李四", "bootstrapApprover");
+        newEmployee("C3001", "王五", "bootstrapCashier");
+        dutyDAO.assign(DutyCode.financeApproval, "C2001");
+        dutyDAO.assign(DutyCode.cashier, "C3001");
+        seedFixtures(EMPLOYEE_ID);
+        String claimant = token(EMPLOYEE_ID, Set.of(READ, PROPOSE));
+        String approver = token("C2001", Set.of(READ, PROPOSE));
+        String cashier = token("C3001", Set.of(READ, PROPOSE));
+
+        // 1. 提交、批准都走会话内确认，走到出纳待办理
+        long applicationId = draft(claimant, "下周去北京出差", 3500);
+        String submitAsked = mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().is(428))
+                .andReturn().getResponse().getContentAsString();
+        String submitProposalId = JsonPath.read(submitAsked, "$.confirmation.proposalId");
+        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + claimant)
+                        .header(CONFIRM_HEADER, submitProposalId))
+                .andExpect(status().isOk());
+
+        String approvalWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].taskType").value("advanceApproval"))
+                .andReturn().getResponse().getContentAsString();
+        long approvalTaskId = number(approvalWork, "$.items[0].taskId");
+        long approvalId = number(mockMvc.perform(get("/api/agent/work/" + approvalTaskId)
+                        .header(BEARER, "Bearer " + approver))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.objectId");
+        String approveAsked = mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"comment\":\"同意\"}"))
+                .andExpect(status().is(428))
+                .andReturn().getResponse().getContentAsString();
+        String approveProposalId = JsonPath.read(approveAsked, "$.confirmation.proposalId");
+        mockMvc.perform(post("/api/agent/approvals/" + approvalId + "/approve")
+                        .header(BEARER, "Bearer " + approver)
+                        .header(CONFIRM_HEADER, approveProposalId)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"comment\":\"同意\"}"))
+                .andExpect(status().isOk());
+
+        // 2. 出纳声明已办理（会话内确认），进入待匹配
+        String cashierWork = mockMvc.perform(get("/api/agent/work").header(BEARER, "Bearer " + cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].taskType").value("arrangementPending"))
+                .andReturn().getResponse().getContentAsString();
+        long cashierTaskId = number(cashierWork, "$.items[0].taskId");
+        long arrangementId = number(mockMvc.perform(get("/api/agent/work/" + cashierTaskId)
+                        .header(BEARER, "Bearer " + cashier))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(), "$.objectId");
+        String declareAsked = mockMvc.perform(post("/api/agent/arrangements/" + arrangementId + "/declare")
+                        .header(BEARER, "Bearer " + cashier))
+                .andExpect(status().is(428))
+                .andReturn().getResponse().getContentAsString();
+        String declareProposalId = JsonPath.read(declareAsked, "$.confirmation.proposalId");
+        mockMvc.perform(post("/api/agent/arrangements/" + arrangementId + "/declare")
+                        .header(BEARER, "Bearer " + cashier)
+                        .header(CONFIRM_HEADER, declareProposalId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.arrangement.status").value("declared"));
+
+        // 3. 导入一笔候选流水；自动匹配先给摘要，候选 1 笔
+        importStatement("B-C1001-3500", "6222-" + EMPLOYEE_ID, FundDirection.payment, "3500");
+        String asked = mockMvc.perform(post("/api/agent/matches/auto")
+                        .header(BEARER, "Bearer " + cashier)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"arrangementId\":" + arrangementId + "}"))
+                .andExpect(status().is(428))
+                .andExpect(jsonPath("$.confirmation.action").value("matchAuto"))
+                .andExpect(jsonPath("$.confirmation.items[3].value").value("1 笔"))
+                .andReturn().getResponse().getContentAsString();
+        String proposalId = JsonPath.read(asked, "$.confirmation.proposalId");
+
+        // 4. 看完摘要后候选集合变了：同对方账号、同基准日期的第二笔流水入库
+        importStatement("B-C1001-100", "6222-" + EMPLOYEE_ID, FundDirection.payment, "100");
+
+        // 5. 旧凭据作废：不得按新候选自动选取，也不得产生任何匹配
+        mockMvc.perform(post("/api/agent/matches/auto")
+                        .header(BEARER, "Bearer " + cashier)
+                        .header(CONFIRM_HEADER, proposalId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"arrangementId\":" + arrangementId + "}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("CONFIRMATION_MISMATCH"));
+        mockMvc.perform(get("/api/agent/matches/active").header(BEARER, "Bearer " + cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+        mockMvc.perform(get("/api/agent/arrangements/" + arrangementId).header(BEARER, "Bearer " + cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.arrangement.status").value("declared"));
+
+        // 6. 按当前候选重新确认：摘要显示 2 笔，原样重试才落锤
+        String reAsked = mockMvc.perform(post("/api/agent/matches/auto")
+                        .header(BEARER, "Bearer " + cashier)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"arrangementId\":" + arrangementId + "}"))
+                .andExpect(status().is(428))
+                .andExpect(jsonPath("$.confirmation.items[3].value").value("2 笔"))
+                .andReturn().getResponse().getContentAsString();
+        String reProposalId = JsonPath.read(reAsked, "$.confirmation.proposalId");
+        mockMvc.perform(post("/api/agent/matches/auto")
+                        .header(BEARER, "Bearer " + cashier)
+                        .header(CONFIRM_HEADER, reProposalId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"arrangementId\":" + arrangementId + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.netAmount").value("3500"));
+    }
+
+    private long importStatement(String bankRef, String counterpartyAccount, FundDirection direction, String amount) {
+        BankStatementRow row = new BankStatementRow();
+        row.setBankRef(bankRef);
+        row.setCounterpartyAccount(counterpartyAccount);
+        row.setCounterpartyName("张三");
+        row.setFundDirection(direction);
+        row.setAmount(money(amount));
+        row.setOccurredAt(new Date());
+        row.setRawContent(bankRef + "|" + amount);
+        importService.importRows("agent-confirm.xls", "COMPANY-CONFIRM", "王五", new Date(), List.of(row));
+        return statementDAO.findByAccountAndBankRef("COMPANY-CONFIRM", bankRef).getId();
     }
 
     private long draft(String token, String purpose, int amount) throws Exception {

@@ -304,7 +304,7 @@ async function fetchMatchEditor(arrangementId, sessionId) {
 /**
  * 在工作台内完成一次落锤（走助手通道，不碰页面通道）。
  *
- * 第一次调用可能只拿到待确认摘要；带 `confirmId` 再调一次才真正执行。
+ * 第一次调用可能只拿到待确认摘要；带 `confirmationId`（Host 发的一次性句柄）再调一次才真正执行。
  * `sessionId` 必填：host 用它核对「这条会话绑定的就是 taskId」，不匹配直接 409。
  * `statementIds` 只对人工匹配（`matchManual`）有意义：选中的流水组，形状由 host 校验。
  */
@@ -911,6 +911,9 @@ function WorkbenchPanel(props) {
     // 会话引用：跟随 store 里的 sessionId（换任务/换历史会话都只是换它）
     const session = (0, session_1.useSessionReference)(clientCtx, state.sessionId ?? state.pageSessionId, (0, react_1.useCallback)((message) => store_1.workbench.sessionFailed(message), []));
     const referenceSessionId = state.sessionId ?? state.pageSessionId;
+    // 异步发送完成后要确认还停在同一会话；闭包里的 referenceSessionId 不会跟着切换更新
+    const referenceSessionIdRef = (0, react_1.useRef)(referenceSessionId);
+    referenceSessionIdRef.current = referenceSessionId;
     // 换会话就是换一份待发引用：问题草稿与上一轮提示都不跟过去
     (0, react_1.useEffect)(() => {
         setRefQuestion('');
@@ -939,17 +942,23 @@ function WorkbenchPanel(props) {
         const taskId = selection.taskId;
         if (!ctx || taskId === null || busy)
             return;
+        const version = store_1.workbench.selectionVersion();
         setBusy(true);
         try {
             const created = await ctx.sessions.create();
             const sessionId = String(created);
             const response = await (0, api_1.bindSession)(taskId, sessionId);
+            // 绑定照旧记账；但员工已经切走时，不能把这条会话显示到当前任务旁边
             store_1.workbench.updateBinding(response.binding);
+            if (store_1.workbench.selectionVersion() !== version)
+                return;
             store_1.workbench.showSession(sessionId);
             setHistoryOpen(false);
         }
         catch (error) {
-            store_1.workbench.sessionFailed(`新建会话失败：${messageOf(error)}`);
+            if (store_1.workbench.selectionVersion() === version) {
+                store_1.workbench.sessionFailed(`新建会话失败：${messageOf(error)}`);
+            }
         }
         finally {
             setBusy(false);
@@ -1008,6 +1017,7 @@ function WorkbenchPanel(props) {
      */
     const sendReferenceQuestion = async () => {
         const sessionId = state.sessionId ?? state.pageSessionId;
+        const sessionKey = referenceSessionId;
         const sessionRef = session;
         const references = store_1.workbench.currentReferences();
         const question = refQuestion.trim();
@@ -1043,13 +1053,17 @@ function WorkbenchPanel(props) {
                 handle.abandon();
                 throw failure;
             }
-            store_1.workbench.clearReferences(sessionId);
-            setRefQuestion('');
-            setRefNote(`已发出：引用 ${handoff.references.length} 笔申请` +
-                (handoff.dropped.length > 0 ? `；${handoff.dropped.length} 笔不可读，未写入消息` : ''));
+            // 只结算这一次发出去的引用；等待期间新选的、以及新输入的问题都保留
+            store_1.workbench.settleSentReferences(sessionId, references);
+            setRefQuestion((current) => (current.trim() === question ? '' : current));
+            if (referenceSessionIdRef.current === sessionKey) {
+                setRefNote(`已发出：引用 ${handoff.references.length} 笔申请` +
+                    (handoff.dropped.length > 0 ? `；${handoff.dropped.length} 笔不可读，未写入消息` : ''));
+            }
         }
         catch (error) {
-            setRefError(messageOf(error));
+            if (referenceSessionIdRef.current === sessionKey)
+                setRefError(messageOf(error));
         }
         finally {
             setRefBusy(false);
@@ -1126,9 +1140,9 @@ function WorkbenchPanel(props) {
     /**
      * 落锤的唯一入口。
      *
-     * 两次调用是刻意的：第一次拿服务端摘要（不执行），第二次带确认凭据才执行。
-     * 摘要是服务端**在那一刻**按对象事实生成的，界面不能改写——它保证「要执行什么被摊开」，
-     * 而不是「按键的是人」（令牌持有者同样看得到凭据，见计划 §4 的诚实说明）。
+     * 两次调用是刻意的：第一次拿服务端摘要（不执行），第二次带 Host 句柄才执行。
+     * 摘要是服务端**在那一刻**按对象事实生成的，界面不能改写——它保证「要执行什么被摊开」；
+     * 后端确认凭据只在 Host 进程里，浏览器只拿一次性句柄，见计划 §4 的诚实说明。
      */
     const confirmFor = async (action, commentText, statementIds) => {
         if (confirmBusy)
@@ -1136,7 +1150,7 @@ function WorkbenchPanel(props) {
         setConfirmBusy(true);
         setConfirmError(null);
         try {
-            await store_1.workbench.confirm(action, commentText === '' ? undefined : commentText, state.confirmation?.proposalId, statementIds);
+            await store_1.workbench.confirm(action, commentText === '' ? undefined : commentText, state.confirmation?.confirmationId ?? undefined, statementIds);
             // 只拿到待确认摘要时**不能**收起确认框：下一步要把摘要摆出来让人点「确认并执行」
             if (store_1.workbench.getState().confirmation === null) {
                 setPendingAction(null);
@@ -1913,7 +1927,7 @@ function releaseQuietly(reference) {
 		"store": function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SUPPORTED_TASK_TYPES = exports.workbench = void 0;
+exports.SUPPORTED_TASK_TYPES = exports.workbench = exports.WorkbenchStore = void 0;
 exports.taskTypeLabel = taskTypeLabel;
 exports.isSupportedTask = isSupportedTask;
 /**
@@ -1979,6 +1993,8 @@ class WorkbenchStore {
     applicationDetailSeq = 0;
     /** 已经应用过的导航指令：同一条 commandId 只应用一次（SSE 重放不能翻两次页）。 */
     appliedCommands = new Set();
+    /** 正在执行的导航指令：重复投递不能同时执行两遍，结局由第一次执行统一回报。 */
+    navigationsInFlight = new Set();
     booted = false;
     getState = () => this.state;
     subscribe = (listener) => {
@@ -2019,10 +2035,10 @@ class WorkbenchStore {
      * 在工作台内确认一次落锤。
      *
      * 不做乐观更新：成功后就重新读（host 也会通过 SSE 推一条），失败原样抛出给界面显示。
-     * `statementIds` 只对人工匹配有意义；重试（带 confirmId）时必须带同一组流水，
+     * `statementIds` 只对人工匹配有意义；重试（带 confirmationId）时必须带同一组流水，
      * 否则第二次调用写进去的对象就不是人看过摘要的那一组。
      */
-    async confirm(action, comment, confirmId, statementIds) {
+    async confirm(action, comment, confirmationId, statementIds) {
         const taskId = this.state.selection.taskId;
         if (taskId === null)
             throw new Error('没有选中的任务');
@@ -2031,13 +2047,13 @@ class WorkbenchStore {
             throw new Error('这条任务还没绑定会话：重新选中任务后再落锤');
         let result;
         try {
-            result = await (0, api_1.confirmTask)({ taskId, sessionId, action, comment, confirmId, statementIds });
+            result = await (0, api_1.confirmTask)({ taskId, sessionId, action, comment, confirmationId, statementIds });
         }
         catch (error) {
             throw new Error(messageOf(error));
         }
         if (result.needConfirmation === true) {
-            // 还没落锤：把服务端生成的摘要交给界面，员工点头后再带 confirmId 调一次
+            // 还没落锤：把服务端生成的摘要交给界面，员工点头后再带 confirmationId 调一次
             this.set({ confirmation: result.confirmation ?? null });
             return;
         }
@@ -2136,6 +2152,7 @@ class WorkbenchStore {
         const commandId = event.commandId;
         if (typeof commandId !== 'string' || commandId === '')
             return;
+        this.navigationsInFlight.delete(commandId);
         if (this.appliedCommands.has(commandId))
             return;
         this.appliedCommands.add(commandId);
@@ -2283,11 +2300,19 @@ class WorkbenchStore {
             references[key] = next;
         this.set({ references });
     }
-    /** 发送成功后清掉该会话的待发引用；失败时保留，员工还能重发。 */
-    clearReferences(sessionId) {
+    /**
+     * 发送成功后只结算这一次发出去的引用；等待期间新选的保留，失败时全部保留。
+     * 不能整桶清空：发送期间员工仍可继续挑选，那些没发出去的内容不属于本次结果。
+     */
+    settleSentReferences(sessionId, sent) {
+        const current = this.state.references[sessionId] ?? [];
+        const sentKeys = new Set(sent.map((item) => `${item.objectType}:${item.objectId}`));
+        const next = current.filter((item) => !sentKeys.has(`${item.objectType}:${item.objectId}`));
         const references = { ...this.state.references };
-        delete references[sessionId];
-        delete references[PENDING_REFERENCE_SCOPE];
+        if (next.length === 0)
+            delete references[sessionId];
+        else
+            references[sessionId] = next;
         this.set({ references });
     }
     /**
@@ -2299,8 +2324,14 @@ class WorkbenchStore {
         const spec = this.requireSpec(objectType);
         if (!spec.creatable)
             throw new Error(`「${spec.title}」不能在工作台里新建`);
+        const version = this.seq;
+        const taskId = this.state.selection.taskId;
         await this.ensureOptionsFor(spec);
+        // 等待前置事实期间切了任务：这次请求只属于原来的页面语境，不能再打开表单
+        if (version !== this.seq || taskId !== this.state.selection.taskId)
+            return 'inactive';
         this.set({ editing: { objectType, mode: 'new', objectId: null }, pendingFill: null, fillNote: null });
+        return 'applied';
     }
     /**
      * 打开当前任务的「改草稿 / 驳回后修订」表单；表单类型由详情里的对象类型决定。
@@ -2313,8 +2344,15 @@ class WorkbenchStore {
         if (objectType === null || objectId === null)
             throw new Error('这条任务没有可编辑的业务对象');
         const spec = this.requireSpec(objectType);
+        const version = this.seq;
         await this.ensureOptionsFor(spec);
+        // 表单的初值来自当前详情；详情换过就不能再沿用这次预读，否则目标、初值会各说各话
+        const current = this.state.selection.detail;
+        if (version !== this.seq || current?.objectId !== objectId || current?.objectType !== objectType) {
+            return 'inactive';
+        }
         this.set({ editing: { objectType, mode, objectId }, pendingFill: null, fillNote: null });
+        return 'applied';
     }
     closeEditor() {
         this.set({ editing: null, pendingFill: null, fillNote: null });
@@ -2538,6 +2576,13 @@ class WorkbenchStore {
      */
     async applyNavigation(event) {
         const form = event.form ?? null;
+        const commandId = typeof event.commandId === 'string' ? event.commandId : '';
+        // 在接收时就登记：两条重复命令不能同时读两遍，后来者复用第一次执行的结局
+        if (commandId !== '') {
+            if (this.appliedCommands.has(commandId) || this.navigationsInFlight.has(commandId))
+                return;
+            this.navigationsInFlight.add(commandId);
+        }
         try {
             if (event.viewKey === 'application.list') {
                 const page = pageOf(event.params?.page);
@@ -2558,12 +2603,17 @@ class WorkbenchStore {
                 return;
             }
             if (event.target === 'open-task' && typeof event.taskId === 'number') {
-                await this.select(event.taskId);
-                await this.reportNavigation(event, 'applied');
+                // 选中失败不能回报 applied：回执要说明这次导航实际有没有落到目标上
+                const outcome = await this.select(event.taskId);
+                await this.reportNavigation(event, outcome === 'applied' ? 'applied' : outcome === 'failed' ? 'unavailable' : 'inactive');
                 return;
             }
             if (event.target === 'new-application') {
-                await this.startCreate(event.objectType ?? this.creatableType());
+                const outcome = await this.startCreate(event.objectType ?? this.creatableType());
+                if (outcome !== 'applied') {
+                    await this.reportNavigation(event, 'inactive');
+                    return;
+                }
                 if (form !== null)
                     this.set({ pendingFill: form });
                 await this.reportNavigation(event, 'applied');
@@ -2572,7 +2622,11 @@ class WorkbenchStore {
             if (event.target === 'edit-application') {
                 // 指定了 taskId 就先切过去；否则用当前选中的草稿
                 if (typeof event.taskId === 'number' && event.taskId !== this.state.selection.taskId) {
-                    await this.select(event.taskId);
+                    const selected = await this.select(event.taskId);
+                    if (selected !== 'applied') {
+                        await this.reportNavigation(event, selected === 'failed' ? 'unavailable' : 'inactive');
+                        return;
+                    }
                 }
                 const current = this.state.selection.detail;
                 const available = current === undefined ? [] : (0, renderers_1.actionsOf)(current.detail);
@@ -2582,7 +2636,11 @@ class WorkbenchStore {
                     await this.reportNavigation(event, 'inactive');
                     return;
                 }
-                await this.startEdit(mode);
+                const opened = await this.startEdit(mode);
+                if (opened !== 'applied') {
+                    await this.reportNavigation(event, 'inactive');
+                    return;
+                }
                 if (form !== null)
                     this.set({ pendingFill: form });
                 await this.reportNavigation(event, 'applied');
@@ -2685,14 +2743,54 @@ class WorkbenchStore {
         }
     }
     async refreshStatus() {
+        const previous = this.state.status;
         this.set({ status: { ...this.state.status, phase: 'loading' } });
         try {
             const value = await (0, api_1.fetchStatus)();
             this.set({ status: { phase: 'ready', value } });
+            // 同一页面换账号／换后端：旧范围的会话、引用与表单草稿都不能继续用
+            const before = previous.phase === 'ready' ? previous.value : undefined;
+            if (before !== undefined &&
+                (before.serverNamespace !== value.serverNamespace || before.accountId !== value.accountId)) {
+                this.resetScope();
+            }
         }
         catch (error) {
             this.set({ status: { phase: 'error', error: messageOf(error) } });
         }
+    }
+    /** 当前选择代际：异步动作在 await 后用它确认目标没有被切走。 */
+    selectionVersion() {
+        return this.seq;
+    }
+    /** 身份范围变化：清掉只属于旧范围的本地状态，不替后端判断权限。 */
+    resetScope() {
+        this.seq += 1;
+        this.applicationsSeq += 1;
+        this.applicationDetailSeq += 1;
+        this.appliedCommands.clear();
+        this.navigationsInFlight.clear();
+        this.set({
+            tasks: { phase: 'loading', items: [] },
+            selection: { phase: 'idle', taskId: null },
+            sessionId: null,
+            pageSessionId: null,
+            sessionError: null,
+            refreshedAt: null,
+            confirmation: null,
+            proposal: null,
+            pendingFill: null,
+            filling: null,
+            fillNote: null,
+            editing: null,
+            applicationOptions: null,
+            applications: { ...idleApplications, size: this.state.applications.size },
+            applicationDetail: idleApplicationDetail,
+            references: {},
+            filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
+            match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+        });
+        void this.refreshTasks();
     }
     async refreshTasks() {
         this.set({ tasks: { ...this.state.tasks, phase: 'loading', error: undefined } });
@@ -2746,7 +2844,7 @@ class WorkbenchStore {
         try {
             const response = await (0, api_1.selectTask)(taskId);
             if (seq !== this.seq)
-                return;
+                return 'inactive';
             this.set({
                 selection: {
                     phase: 'ready',
@@ -2762,11 +2860,13 @@ class WorkbenchStore {
                 void this.loadFilingEditor();
             if (response.detail.objectType === 'fundArrangement')
                 void this.loadMatchEditor();
+            return 'applied';
         }
         catch (error) {
             if (seq !== this.seq)
-                return;
+                return 'inactive';
             this.set({ selection: { phase: 'error', taskId, error: messageOf(error) }, sessionId: null });
+            return 'failed';
         }
     }
     /** 右侧会话换成另一个（同一任务下的历史会话，或新建后由 host 记进绑定）。 */
@@ -2813,6 +2913,7 @@ class WorkbenchStore {
         });
     }
 }
+exports.WorkbenchStore = WorkbenchStore;
 exports.workbench = new WorkbenchStore();
 /** 任务类型的中文名；未知类型原样显示，不假装支持。 */
 const TASK_TYPE_LABELS = {

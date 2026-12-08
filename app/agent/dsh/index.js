@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AgentApiError, createAgentClient } from './lib/api.mjs'
+import { createConfirmationVault } from './lib/workspace/confirmations.mjs'
 import { mountWorkspace, workspaceRuntime } from './lib/workspace/index.mjs'
 
 /**
@@ -91,6 +92,82 @@ function fail(error) {
 
 function client() {
   return createAgentClient()
+}
+
+/**
+ * 模型侧确认凭据仓：后端 proposalId 只留在 Host 内存。
+ *
+ * 工具返回值里只出现一次性句柄（`confirmationId`）；模型手上有句柄也拿不到后端凭据，
+ * 重试时由这里换回 proposalId 注入助手通道。与工作台浏览器的凭据仓分属两个入口，
+ * 互不通用——这是有意的：一个入口发的句柄不能在另一个入口落锤。
+ */
+const modelConfirmations = createConfirmationVault()
+
+/** 模型工具调用所属的会话：确认句柄按会话隔离，避免跨会话重放。 */
+function agentSessionIdOf(exec) {
+  return String(exec?.agent?.session?.id ?? exec?.agent?.id ?? '')
+}
+
+/**
+ * 动作对应的业务对象 id（只用于把确认句柄绑到对象上；取了不算业务判断）。
+ * @returns {number|undefined}
+ */
+function actionObjectId(action, args) {
+  const pick = TASK_OBJECT_OF_ACTION[action]
+  if (pick === undefined) return undefined
+  const objectId = Number(pick(args))
+  return Number.isSafeInteger(objectId) && objectId > 0 ? objectId : undefined
+}
+
+/**
+ * 把模型带来的句柄换回后端确认凭据。
+ * 空句柄表示首次落锤（应当拿到 428 摘要）；无效句柄如实拒绝，绝不当作凭据透传。
+ */
+function takeModelCredential(handle, exec, action, args) {
+  if (handle === undefined || handle === null || (typeof handle === 'string' && handle.trim() === '')) {
+    return { ok: true, credential: undefined }
+  }
+  const taken = modelConfirmations.take(String(handle), {
+    sessionId: agentSessionIdOf(exec),
+    action,
+    objectId: actionObjectId(action, args),
+  })
+  if (taken.ok) return { ok: true, credential: taken.proposalId }
+  const reasons = {
+    missing: '没有拿到确认句柄',
+    unknown: '确认已失效或已被使用',
+    expired: '确认已过期',
+    mismatch: '确认句柄与本次会话、动作或对象不一致',
+  }
+  return {
+    ok: false,
+    message: `${reasons[taken.reason] ?? reasons.unknown}，请重新发起这次动作并让员工确认`,
+    reason: taken.reason,
+  }
+}
+
+/**
+ * 失败结果的确认摘要也要摘掉 proposalId：换成句柄，模型只用它重试。
+ * 非 428 或没有摘要时保持原样。
+ */
+function confirmedFailure(error, exec, action, args) {
+  const failure = fail(error)
+  if (!(error instanceof AgentApiError) || error.status !== 428) return failure
+  const confirmation = error.data?.confirmation
+  if (confirmation === null || typeof confirmation !== 'object') return failure
+  const { proposalId, ...safe } = confirmation
+  const confirmationId =
+    typeof proposalId === 'string' && proposalId !== ''
+      ? modelConfirmations.stash({
+          sessionId: agentSessionIdOf(exec),
+          action,
+          objectId: actionObjectId(action, args),
+          proposalId,
+          expiresAt: typeof confirmation.expiresAt === 'string' ? confirmation.expiresAt : undefined,
+        })
+      : null
+  const data = failure.data !== null && typeof failure.data === 'object' ? failure.data : {}
+  return { ...failure, data: { ...data, confirmation: { ...safe, confirmationId } } }
 }
 
 /**
@@ -325,10 +402,11 @@ function invoiceMaterial(args) {
 }
 
 /**
- * 落锤动作与「任务的目标对象」的对应关系。
+ * 落锤/写动作与「任务的目标对象」的对应关系。
  *
- * 只收这几类：它们一一对应一条任务（审批单），越界就是拿别的任务的对象落锤。
- * 匹配组、填报、流水之类的动作另有后端契约，不在这里套同一个 id。
+ * 只收对象 id 能直接对上绑定任务办理对象的动作：越界就是拿别的任务的对象写业务。
+ * 新增写动作时必须先在这里登记，否则工作台会话里不会做任务范围校验。
+ * 建单、导入、解除匹配等没有单一绑定对象的动作暂不在此列，属于后续表单协作收敛范围。
  */
 const TASK_OBJECT_OF_ACTION = {
   approve: (args) => args?.approvalId,
@@ -336,7 +414,30 @@ const TASK_OBJECT_OF_ACTION = {
   approveFiling: (args) => args?.approvalId,
   rejectFiling: (args) => args?.approvalId,
   declare: (args) => args?.arrangementId,
+  // 结清/退款的动作对象是备用金申请本身（工作台任务详情给的也是 applicationId）
+  declareRefund: (args) => args?.applicationId,
+  initiateRefund: (args) => args?.applicationId,
   submitApplication: (args) => args?.applicationId,
+  updateApplication: (args) => args?.applicationId,
+  reviseApplication: (args) => args?.applicationId,
+  abandonApplication: (args) => args?.applicationId,
+  matchAuto: (args) => args?.arrangementId,
+  matchManual: (args) => args?.arrangementId,
+  // 报销（filing / advanceFiling）的绑定对象就是单据 id
+  saveFiling: (args) => args?.filingId,
+  selectFilingEvidence: (args) => args?.filingId,
+  pairFilingEvidence: (args) => args?.filingId,
+  unpairFilingEvidence: (args) => args?.filingId,
+  removeFilingEvidence: (args) => args?.filingId,
+  submitFiling: (args) => args?.filingId,
+  abandonFiling: (args) => args?.filingId,
+  saveAdvanceFiling: (args) => args?.filingId,
+  selectAdvanceFilingEvidence: (args) => args?.filingId,
+  pairAdvanceFilingEvidence: (args) => args?.filingId,
+  unpairAdvanceFilingEvidence: (args) => args?.filingId,
+  removeAdvanceFilingEvidence: (args) => args?.filingId,
+  submitAdvanceFiling: (args) => args?.filingId,
+  abandonAdvanceFiling: (args) => args?.filingId,
 }
 
 /**
@@ -344,13 +445,24 @@ const TASK_OBJECT_OF_ACTION = {
  *
  * 没有工作台（headless）时放行——那是既有通道的职责，不是这里的。
  * 有工作台时一律 fail closed：会话没绑任务、读不到绑定任务的事实、对象对不上，都拒绝。
+ * 未登记对象归属的写动作（建单、导入、解除匹配等）同样拒绝：工作台的业务写只能由
+ * 员工在页面表单提交，模型只保留读／准备能力。
  * @returns {Promise<null | { status: string, message: string, data: object }>} null 表示放行
  */
 async function taskScopeRejection(exec, action, args) {
-  const pick = TASK_OBJECT_OF_ACTION[action]
-  if (pick === undefined) return null
   const runtime = workspaceRuntime()
   if (runtime === null) return null
+  const pick = TASK_OBJECT_OF_ACTION[action]
+  if (pick === undefined) {
+    if (READ_ONLY_ACTIONS.has(action)) return null
+    return {
+      status: 'forbidden',
+      message:
+        '工作台会话里，助手不能直接写业务（建单、改单、导入、解除匹配等）；' +
+        '请让员工在页面表单里检查并提交。',
+      data: { taskId: null },
+    }
+  }
   const sessionId = exec?.agent?.session?.id ?? exec?.agent?.id
   if (sessionId === undefined) {
     return { status: 'forbidden', message: '拿不到会话 id，核对不了这次落锤属于哪条任务。', data: { taskId: null } }
@@ -371,9 +483,10 @@ function actTool() {
       '办理一个动作。action 取自对象的 actions[].action；每个动作都按对象 id 作用，不接受自己编的 id。\n' +
       '落锤动作（提交、提交填报、批准、驳回、声明、匹配、解除、作废、导入）在测试环境会先返回' +
       ' CONFIRM_IN_CHAT_REQUIRED：把 confirmation.title 与 confirmation.items 原样展示给员工，' +
-      '得到明确认可后，用同样的参数加 confirm=confirmation.proposalId 再调一次，才会真正执行。\n' +
+      '得到明确认可后，用同样的参数加 confirm=confirmation.confirmationId 再调一次，才会真正执行。\n' +
       '未开启会话内确认时，提交/批准/驳回/声明/匹配/解除会被拒绝（CONFIRM_CHANNEL_REQUIRED），' +
-      '此时如实告诉用户去页面确认，不要重试或绕路。',
+      '此时如实告诉用户去页面确认，不要重试或绕路。\n' +
+      '工作台会话里只允许作用于当前任务办理对象的动作；建单、导入、解除匹配等请让员工在页面表单提交。',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -429,7 +542,7 @@ function actTool() {
         },
         confirm: {
           type: 'string',
-          description: '待确认凭据：上一次调用返回的 confirmation.proposalId。只在这个动作刚被确认过时使用一次。',
+          description: '待确认句柄：上一次调用返回的 confirmation.confirmationId。只在这个动作刚被确认过时使用一次。',
         },
         applicationId: { type: 'string' },
         approvalId: { type: 'string', description: '审批单 id（approve / reject 为备用金申请审批单；approveFiling / rejectFiling 为报销审批单，取自待办 objectId）。' },
@@ -485,6 +598,11 @@ function actTool() {
       const material = { purpose: args?.purpose, costCenter: args?.costCenter, amount: args?.amount }
       const outOfScope = await taskScopeRejection(exec, action, args)
       if (outOfScope !== null) return outOfScope
+      const resolved = takeModelCredential(args?.confirm, exec, action, args)
+      if (resolved.ok === false) {
+        return { status: 'error', message: resolved.message, data: { reason: resolved.reason } }
+      }
+      const credential = resolved.credential
       try {
         const outcome = await (async () => {
         switch (action) {
@@ -493,29 +611,29 @@ function actTool() {
           case 'updateApplication':
             return ok(await client().updateApplication(args?.applicationId, material, requestId))
           case 'submitApplication':
-            return ok(await client().submitApplication(args?.applicationId, args?.confirm, requestId))
+            return ok(await client().submitApplication(args?.applicationId, credential, requestId))
           case 'reviseApplication':
             return ok(await client().reviseApplication(args?.applicationId, material, requestId))
           case 'abandonApplication':
             return ok(await client().abandonApplication(args?.applicationId, args?.reason, requestId))
           case 'approve':
-            return ok(await client().approve(args?.approvalId, args?.comment, args?.confirm, requestId))
+            return ok(await client().approve(args?.approvalId, args?.comment, credential, requestId))
           case 'reject':
-            return ok(await client().reject(args?.approvalId, args?.comment, args?.confirm, requestId))
+            return ok(await client().reject(args?.approvalId, args?.comment, credential, requestId))
           case 'approveFiling':
-            return ok(await client().approveFiling(args?.approvalId, args?.comment, args?.confirm, requestId))
+            return ok(await client().approveFiling(args?.approvalId, args?.comment, credential, requestId))
           case 'rejectFiling':
-            return ok(await client().rejectFiling(args?.approvalId, args?.comment, args?.confirm, requestId))
+            return ok(await client().rejectFiling(args?.approvalId, args?.comment, credential, requestId))
           case 'declare':
-            return ok(await client().declare(args?.arrangementId, args?.confirm, requestId))
+            return ok(await client().declare(args?.arrangementId, credential, requestId))
           case 'declareRefund':
-            return ok(await client().declareRefund(args?.applicationId, args?.confirm, requestId))
+            return ok(await client().declareRefund(args?.applicationId, credential, requestId))
           case 'matchAuto':
-            return ok(await client().matchAuto(args?.arrangementId, args?.confirm, requestId))
+            return ok(await client().matchAuto(args?.arrangementId, credential, requestId))
           case 'matchManual':
-            return ok(await client().matchManual(args?.arrangementId, args?.statementIds, args?.confirm, requestId))
+            return ok(await client().matchManual(args?.arrangementId, args?.statementIds, credential, requestId))
           case 'releaseMatch':
-            return ok(await client().releaseMatch(args?.matchId, args?.confirm, requestId))
+            return ok(await client().releaseMatch(args?.matchId, credential, requestId))
           case 'createFiling':
             return ok(await client().createFiling(material, requestId))
           case 'saveFiling':
@@ -534,7 +652,7 @@ function actTool() {
             return ok(await client().removeFilingEvidence(
               args?.filingId, args?.invoiceId, requestId))
           case 'submitFiling':
-            return ok(await client().submitFiling(args?.filingId, args?.confirm, requestId))
+            return ok(await client().submitFiling(args?.filingId, credential, requestId))
           case 'abandonFiling':
             return ok(await client().abandonFiling(args?.filingId, args?.reason, requestId))
           case 'createEntry':
@@ -542,7 +660,7 @@ function actTool() {
           case 'editEntry':
             return ok(await client().editEntry(args?.entryId, entryMaterial(args), requestId))
           case 'voidEntry':
-            return ok(await client().voidEntry(args?.entryId, args?.reason, args?.confirm, requestId))
+            return ok(await client().voidEntry(args?.entryId, args?.reason, credential, requestId))
           case 'receiveInvoice':
             return ok(await client().receiveInvoice(invoiceMaterial(args), requestId))
           case 'recheckInvoice':
@@ -564,14 +682,14 @@ function actTool() {
             return ok(await client().removeAdvanceFilingEvidence(
               args?.filingId, args?.invoiceId, requestId))
           case 'submitAdvanceFiling':
-            return ok(await client().submitAdvanceFiling(args?.filingId, args?.confirm, requestId))
+            return ok(await client().submitAdvanceFiling(args?.filingId, credential, requestId))
           case 'abandonAdvanceFiling':
             return ok(await client().abandonAdvanceFiling(args?.filingId, args?.reason, requestId))
           case 'initiateRefund':
-            return ok(await client().initiateRefund(args?.applicationId, args?.confirm, requestId))
+            return ok(await client().initiateRefund(args?.applicationId, credential, requestId))
           case 'importStatements':
             return ok(await client().importStatements(
-              statementFileOf(args?.statementFile), args?.confirm, requestId))
+              statementFileOf(args?.statementFile), credential, requestId))
           case 'previewStatements':
             return ok(await client().previewStatements(statementFileOf(args?.statementFile), requestId))
           default:
@@ -581,7 +699,7 @@ function actTool() {
         if (outcome?.status === 'ok') notifyWrite(exec, action, args)
         return outcome
       } catch (error) {
-        return fail(error)
+        return confirmedFailure(error, exec, action, args)
       }
     },
   }

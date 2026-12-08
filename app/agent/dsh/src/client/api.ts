@@ -137,7 +137,11 @@ export interface SelectResponse {
  * 以及"每次落锤都有可审计的凭据"。真正的人证要等代理身份（D11）或留在页面通道。
  */
 export interface ServerConfirmation {
-  proposalId: string
+  /**
+   * Host 发给浏览器的一次性句柄（非后端凭据）：后端 proposalId 只在 Host 进程内存里，
+   * 这里拿到的值不具备单独授权含义，只能用一次。
+   */
+  confirmationId: string | null
   action: string
   objectType: string
   objectId: number
@@ -769,7 +773,7 @@ export async function fetchMatchEditor(arrangementId: number, sessionId: string)
 /**
  * 在工作台内完成一次落锤（走助手通道，不碰页面通道）。
  *
- * 第一次调用可能只拿到待确认摘要；带 `confirmId` 再调一次才真正执行。
+ * 第一次调用可能只拿到待确认摘要；带 `confirmationId`（Host 发的一次性句柄）再调一次才真正执行。
  * `sessionId` 必填：host 用它核对「这条会话绑定的就是 taskId」，不匹配直接 409。
  * `statementIds` 只对人工匹配（`matchManual`）有意义：选中的流水组，形状由 host 校验。
  */
@@ -778,7 +782,7 @@ export async function confirmTask(input: {
   sessionId: string
   action: string
   comment?: string
-  confirmId?: string
+  confirmationId?: string
   statementIds?: number[]
 }): Promise<ConfirmResult> {
   return request<ConfirmResult>('/rmb/workspace/confirm', {

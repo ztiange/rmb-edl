@@ -733,7 +733,7 @@ export async function startStubBackend({
           confirmation: {
             proposalId,
             ...proposal,
-            expiresAt: '2026-12-07T05:02:00Z',
+            expiresAt: new Date(Date.now() + 120_000).toISOString(),
             confirmHeader: 'X-RMB-Confirm',
           },
         })
@@ -894,7 +894,7 @@ export async function startStubBackend({
                 value: `${current.lineCount} 行 / 已选 ${current.selectedInvoices.length} 张（未配对 ${current.unpairedInvoices.length} 张）`,
               },
             ],
-            expiresAt: '2026-12-07T05:02:00Z',
+            expiresAt: new Date(Date.now() + 120_000).toISOString(),
             confirmHeader: 'X-RMB-Confirm',
           },
         })
@@ -1177,7 +1177,7 @@ export async function startStubBackend({
               { label: '申请人', value: '张三（E1001）' },
               { label: '申请金额', value: '3500.00 CNY' },
             ],
-            expiresAt: '2026-12-07T05:02:00Z',
+            expiresAt: new Date(Date.now() + 120_000).toISOString(),
             confirmHeader: 'X-RMB-Confirm',
           },
         })

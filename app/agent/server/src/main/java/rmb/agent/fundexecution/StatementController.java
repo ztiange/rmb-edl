@@ -3,9 +3,12 @@ package rmb.agent.fundexecution;
 import java.io.IOException;
 import java.io.InputStream;
 import java.math.BigDecimal;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -114,7 +117,9 @@ public class StatementController {
                         new ConfirmInChat.Item("抬头账号", parsed.accountNo()),
                         new ConfirmInChat.Item("来源文件", fileName),
                         new ConfirmInChat.Item("流水", parsed.rows().size() + " 笔，合计 " + total.toPlainString() + " CNY"),
-                        new ConfirmInChat.Item("导入后", "整批入库或整批拒绝；重复流水会被挡下")));
+                        new ConfirmInChat.Item("导入后", "整批入库或整批拒绝；重复流水会被挡下")),
+                // 摘要展示的是文件名与统计；真正入库的是文件内容，必须绑定字节摘要
+                List.of("file.sha256=" + digestOfFile(file)));
         BankStatementBatch batch = commands.importRows(fileName, parsed.accountNo(),
                 employee.getEmployeeId(), StatementImportCommands.inputsOf(parsed.rows()));
         archiveBytes(file, batch, parsed.accountNo(), employee.getEmployeeId());
@@ -166,6 +171,18 @@ public class StatementController {
     private String fileNameOf(MultipartFile file) {
         String name = file.getOriginalFilename();
         return name == null || name.trim().isEmpty() ? "未命名流水文件" : name.trim();
+    }
+
+    // 确认凭据绑定文件字节：员工看过摘要后换了文件，重试必须作废
+    private String digestOfFile(MultipartFile file) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(file.getBytes()));
+        } catch (IOException e) {
+            throw ApiRejection.badRequest("STATEMENT_FILE_UNREADABLE", "流水文件无法读取：" + e.getMessage());
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("当前运行时不支持 SHA-256", e);
+        }
     }
 
     private Facts.StatementRow rowFact(BankStatementPreviewRow preview) {

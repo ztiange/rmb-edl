@@ -218,7 +218,7 @@ const initialState: WorkbenchState = {
  * 选择序号（`seq`）是必要的：快速 A→B 时 A 的响应可能晚到，只有序号等于当前选择的
  * 结果才允许写状态（V02）。过期响应不写任何字段，也不释放别人持有的会话。
  */
-class WorkbenchStore {
+export class WorkbenchStore {
   private state: WorkbenchState = initialState
   private listeners = new Set<Listener>()
   private seq = 0
@@ -228,6 +228,8 @@ class WorkbenchStore {
   private applicationDetailSeq = 0
   /** 已经应用过的导航指令：同一条 commandId 只应用一次（SSE 重放不能翻两次页）。 */
   private appliedCommands = new Set<string>()
+  /** 正在执行的导航指令：重复投递不能同时执行两遍，结局由第一次执行统一回报。 */
+  private navigationsInFlight = new Set<string>()
   private booted = false
 
   getState = (): WorkbenchState => this.state
@@ -272,22 +274,22 @@ class WorkbenchStore {
    * 在工作台内确认一次落锤。
    *
    * 不做乐观更新：成功后就重新读（host 也会通过 SSE 推一条），失败原样抛出给界面显示。
-   * `statementIds` 只对人工匹配有意义；重试（带 confirmId）时必须带同一组流水，
+   * `statementIds` 只对人工匹配有意义；重试（带 confirmationId）时必须带同一组流水，
    * 否则第二次调用写进去的对象就不是人看过摘要的那一组。
    */
-  async confirm(action: string, comment?: string, confirmId?: string, statementIds?: number[]): Promise<void> {
+  async confirm(action: string, comment?: string, confirmationId?: string, statementIds?: number[]): Promise<void> {
     const taskId = this.state.selection.taskId
     if (taskId === null) throw new Error('没有选中的任务')
     const sessionId = this.state.sessionId
     if (sessionId === null) throw new Error('这条任务还没绑定会话：重新选中任务后再落锤')
     let result
     try {
-      result = await confirmTask({ taskId, sessionId, action, comment, confirmId, statementIds })
+      result = await confirmTask({ taskId, sessionId, action, comment, confirmationId, statementIds })
     } catch (error) {
       throw new Error(messageOf(error))
     }
     if (result.needConfirmation === true) {
-      // 还没落锤：把服务端生成的摘要交给界面，员工点头后再带 confirmId 调一次
+      // 还没落锤：把服务端生成的摘要交给界面，员工点头后再带 confirmationId 调一次
       this.set({ confirmation: result.confirmation ?? null })
       return
     }
@@ -384,6 +386,7 @@ class WorkbenchStore {
   ): Promise<void> {
     const commandId = event.commandId
     if (typeof commandId !== 'string' || commandId === '') return
+    this.navigationsInFlight.delete(commandId)
     if (this.appliedCommands.has(commandId)) return
     this.appliedCommands.add(commandId)
     while (this.appliedCommands.size > 200) {
@@ -538,11 +541,17 @@ class WorkbenchStore {
     this.set({ references })
   }
 
-  /** 发送成功后清掉该会话的待发引用；失败时保留，员工还能重发。 */
-  clearReferences(sessionId: string): void {
+  /**
+   * 发送成功后只结算这一次发出去的引用；等待期间新选的保留，失败时全部保留。
+   * 不能整桶清空：发送期间员工仍可继续挑选，那些没发出去的内容不属于本次结果。
+   */
+  settleSentReferences(sessionId: string, sent: PendingReference[]): void {
+    const current = this.state.references[sessionId] ?? []
+    const sentKeys = new Set(sent.map((item) => `${item.objectType}:${item.objectId}`))
+    const next = current.filter((item) => !sentKeys.has(`${item.objectType}:${item.objectId}`))
     const references = { ...this.state.references }
-    delete references[sessionId]
-    delete references[PENDING_REFERENCE_SCOPE]
+    if (next.length === 0) delete references[sessionId]
+    else references[sessionId] = next
     this.set({ references })
   }
 
@@ -551,25 +560,37 @@ class WorkbenchStore {
    *
    * 不需要额外登录：工作台的身份就是实例的助手令牌，建草稿只用 propose 能力。
    */
-  async startCreate(objectType: string): Promise<void> {
+  async startCreate(objectType: string): Promise<'applied' | 'inactive'> {
     const spec = this.requireSpec(objectType)
     if (!spec.creatable) throw new Error(`「${spec.title}」不能在工作台里新建`)
+    const version = this.seq
+    const taskId = this.state.selection.taskId
     await this.ensureOptionsFor(spec)
+    // 等待前置事实期间切了任务：这次请求只属于原来的页面语境，不能再打开表单
+    if (version !== this.seq || taskId !== this.state.selection.taskId) return 'inactive'
     this.set({ editing: { objectType, mode: 'new', objectId: null }, pendingFill: null, fillNote: null })
+    return 'applied'
   }
 
   /**
    * 打开当前任务的「改草稿 / 驳回后修订」表单；表单类型由详情里的对象类型决定。
    * @param mode update | revise
    */
-  async startEdit(mode: 'update' | 'revise'): Promise<void> {
+  async startEdit(mode: 'update' | 'revise'): Promise<'applied' | 'inactive'> {
     const detail = this.state.selection.detail
     const objectType = detail?.objectType ?? null
     const objectId = detail?.objectId ?? null
     if (objectType === null || objectId === null) throw new Error('这条任务没有可编辑的业务对象')
     const spec = this.requireSpec(objectType)
+    const version = this.seq
     await this.ensureOptionsFor(spec)
+    // 表单的初值来自当前详情；详情换过就不能再沿用这次预读，否则目标、初值会各说各话
+    const current = this.state.selection.detail
+    if (version !== this.seq || current?.objectId !== objectId || current?.objectType !== objectType) {
+      return 'inactive'
+    }
     this.set({ editing: { objectType, mode, objectId }, pendingFill: null, fillNote: null })
+    return 'applied'
   }
 
   closeEditor(): void {
@@ -790,6 +811,12 @@ class WorkbenchStore {
    */
   async applyNavigation(event: TaskChangedEvent): Promise<void> {
     const form = event.form ?? null
+    const commandId = typeof event.commandId === 'string' ? event.commandId : ''
+    // 在接收时就登记：两条重复命令不能同时读两遍，后来者复用第一次执行的结局
+    if (commandId !== '') {
+      if (this.appliedCommands.has(commandId) || this.navigationsInFlight.has(commandId)) return
+      this.navigationsInFlight.add(commandId)
+    }
     try {
       if (event.viewKey === 'application.list') {
         const page = pageOf(event.params?.page)
@@ -810,12 +837,17 @@ class WorkbenchStore {
         return
       }
       if (event.target === 'open-task' && typeof event.taskId === 'number') {
-        await this.select(event.taskId)
-        await this.reportNavigation(event, 'applied')
+        // 选中失败不能回报 applied：回执要说明这次导航实际有没有落到目标上
+        const outcome = await this.select(event.taskId)
+        await this.reportNavigation(event, outcome === 'applied' ? 'applied' : outcome === 'failed' ? 'unavailable' : 'inactive')
         return
       }
       if (event.target === 'new-application') {
-        await this.startCreate(event.objectType ?? this.creatableType())
+        const outcome = await this.startCreate(event.objectType ?? this.creatableType())
+        if (outcome !== 'applied') {
+          await this.reportNavigation(event, 'inactive')
+          return
+        }
         if (form !== null) this.set({ pendingFill: form })
         await this.reportNavigation(event, 'applied')
         return
@@ -823,7 +855,11 @@ class WorkbenchStore {
       if (event.target === 'edit-application') {
         // 指定了 taskId 就先切过去；否则用当前选中的草稿
         if (typeof event.taskId === 'number' && event.taskId !== this.state.selection.taskId) {
-          await this.select(event.taskId)
+          const selected = await this.select(event.taskId)
+          if (selected !== 'applied') {
+            await this.reportNavigation(event, selected === 'failed' ? 'unavailable' : 'inactive')
+            return
+          }
         }
         const current = this.state.selection.detail
         const available: ActionInfo[] = current === undefined ? [] : actionsOf(current.detail)
@@ -833,7 +869,11 @@ class WorkbenchStore {
           await this.reportNavigation(event, 'inactive')
           return
         }
-        await this.startEdit(mode)
+        const opened = await this.startEdit(mode)
+        if (opened !== 'applied') {
+          await this.reportNavigation(event, 'inactive')
+          return
+        }
         if (form !== null) this.set({ pendingFill: form })
         await this.reportNavigation(event, 'applied')
         return
@@ -931,13 +971,57 @@ class WorkbenchStore {
   }
 
   async refreshStatus(): Promise<void> {
+    const previous = this.state.status
     this.set({ status: { ...this.state.status, phase: 'loading' } })
     try {
       const value = await fetchStatus()
       this.set({ status: { phase: 'ready', value } })
+      // 同一页面换账号／换后端：旧范围的会话、引用与表单草稿都不能继续用
+      const before = previous.phase === 'ready' ? previous.value : undefined
+      if (
+        before !== undefined &&
+        (before.serverNamespace !== value.serverNamespace || before.accountId !== value.accountId)
+      ) {
+        this.resetScope()
+      }
     } catch (error) {
       this.set({ status: { phase: 'error', error: messageOf(error) } })
     }
+  }
+
+  /** 当前选择代际：异步动作在 await 后用它确认目标没有被切走。 */
+  selectionVersion(): number {
+    return this.seq
+  }
+
+  /** 身份范围变化：清掉只属于旧范围的本地状态，不替后端判断权限。 */
+  private resetScope(): void {
+    this.seq += 1
+    this.applicationsSeq += 1
+    this.applicationDetailSeq += 1
+    this.appliedCommands.clear()
+    this.navigationsInFlight.clear()
+    this.set({
+      tasks: { phase: 'loading', items: [] },
+      selection: { phase: 'idle', taskId: null },
+      sessionId: null,
+      pageSessionId: null,
+      sessionError: null,
+      refreshedAt: null,
+      confirmation: null,
+      proposal: null,
+      pendingFill: null,
+      filling: null,
+      fillNote: null,
+      editing: null,
+      applicationOptions: null,
+      applications: { ...idleApplications, size: this.state.applications.size },
+      applicationDetail: idleApplicationDetail,
+      references: {},
+      filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
+      match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+    })
+    void this.refreshTasks()
   }
 
   async refreshTasks(): Promise<void> {
@@ -970,7 +1054,7 @@ class WorkbenchStore {
    * 选择任务：一次请求拿到「详情 + 绑定 + 会话」，三者必然属于同一任务（V01）。
    * 不发送任何 prompt，也不在这里创建会话（会话由 host 的 ensure 建）。
    */
-  async select(taskId: number): Promise<void> {
+  async select(taskId: number): Promise<'applied' | 'inactive' | 'failed'> {
     const seq = ++this.seq
     // 切任务就是离开浏览页：迟到的列表/详情响应不再写状态，导航回执按已切走记 inactive
     this.applicationsSeq += 1
@@ -991,7 +1075,7 @@ class WorkbenchStore {
     })
     try {
       const response = await selectTask(taskId)
-      if (seq !== this.seq) return
+      if (seq !== this.seq) return 'inactive'
       this.set({
         selection: {
           phase: 'ready',
@@ -1005,9 +1089,11 @@ class WorkbenchStore {
       })
       if (response.detail.objectType === 'advanceFiling') void this.loadFilingEditor()
       if (response.detail.objectType === 'fundArrangement') void this.loadMatchEditor()
+      return 'applied'
     } catch (error) {
-      if (seq !== this.seq) return
+      if (seq !== this.seq) return 'inactive'
       this.set({ selection: { phase: 'error', taskId, error: messageOf(error) }, sessionId: null })
+      return 'failed'
     }
   }
 

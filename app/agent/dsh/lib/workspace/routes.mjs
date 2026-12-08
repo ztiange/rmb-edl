@@ -39,6 +39,7 @@ import {
 } from './filing.mjs'
 import { arrangementIdOf, requireArrangementType, statementIdsOf } from './matching.mjs'
 import { createAgentClient } from '../api.mjs'
+import { createConfirmationVault } from './confirmations.mjs'
 import { createWriteChannel } from './writes.mjs'
 
 /** 请求体上限：工作台的请求体只有 taskId／sessionId，64 KiB 已经非常宽松。 */
@@ -88,12 +89,16 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
   /** commandId → 导航命令的执行状态（dispatched → applied／inactive／unavailable／conflict）。 */
   const navigationCommands = new Map()
   /**
+   * 确认凭据仓：后端 proposalId 只留 Host 内存，浏览器与模型只见到一次性句柄。
+   */
+  const confirmations = createConfirmationVault()
+  /**
    * 业务写通道：全部走助手通道（app/agent）。
    *
    * 工作台是这个 agent-driven 应用自己的界面，身份就是实例的助手令牌，
    * 不借用页面通道（app/web）的登录态——那是另一个应用。
    */
-  const writes = createWriteChannel({ client: agentClient, requestId: correlationId, logger })
+  const writes = createWriteChannel({ client: agentClient, requestId: correlationId, confirmations, logger })
 
   /**
    * 反查绑定要用的身份范围。
@@ -459,11 +464,12 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
   }
 
   /**
-   * `POST /confirm {taskId, sessionId, action, comment, confirmId?}`：工作台内完成一次落锤。
+   * `POST /confirm {taskId, sessionId, action, comment, confirmationId?}`：工作台内完成一次落锤。
    *
    * 走**助手通道**（app/agent），不碰页面通道——工作台是 agent-driven 这个应用自己的界面，
    * 身份就是实例的助手令牌。落锤按助手通道自己的确认档位：
-   * - 首次调用可能返回 428 + 服务端生成的确认摘要 → 原样交给界面，员工点头后带 confirmId 重试；
+   * - 首次调用可能返回 428 + 服务端生成的确认摘要 → 摘要摘掉 proposalId、换成 Host 句柄
+   *   交给界面，员工点头后带 confirmationId 重试；
    * - 只在 `in-chat`/`direct` 档位下能落地；`page` 档位会被 409 confirm-page-required 拒绝，
    *   那时界面只能给「去页面通道」的出口——这是后端的边界，不是工作台能绕的。
    *
@@ -476,7 +482,8 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
       const taskId = taskIdOf(body.taskId)
       const action = typeof body.action === 'string' ? body.action.trim() : ''
       if (action === '') throw new WorkspaceError(400, 'bad-action', '缺少动作')
-      const confirmId = typeof body.confirmId === 'string' ? body.confirmId.trim() : undefined
+      const confirmationId =
+        typeof body.confirmationId === 'string' ? body.confirmationId.trim() : undefined
       // 人工匹配的流水组形状归 host 管；净额与可用性仍由后端判
       const statementIds = action === 'matchManual' ? statementIdsOf(body.statementIds) : undefined
 
@@ -511,12 +518,13 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
       const done = await writes.confirm({
         action,
         objectId: detail.objectId,
+        sessionId,
         comment: typeof body.comment === 'string' ? body.comment : undefined,
-        confirmId,
+        confirmationId,
         statementIds,
       })
       if (done.ok === false) {
-        // 还没落锤：把服务端摘要交给界面展示，等员工确认后带 confirmId 重试
+        // 还没落锤：把摘掉 proposalId 的摘要交给界面，等员工确认后带 confirmationId 重试
         return { body: { ok: true, needConfirmation: true, confirmation: done.confirmation } }
       }
       publish({

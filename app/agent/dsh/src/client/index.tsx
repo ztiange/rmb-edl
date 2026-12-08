@@ -11,7 +11,7 @@
  * 本文件只依赖平台模块表里的 react；所有 @deepseek-ai/* 都是 `import type`，
  * 编译期擦除，运行时不需要它们出现在模块表里。
  */
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactNode } from 'react'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
@@ -731,6 +731,9 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
     useCallback((message: string) => workbench.sessionFailed(message), []),
   )
   const referenceSessionId = state.sessionId ?? state.pageSessionId
+  // 异步发送完成后要确认还停在同一会话；闭包里的 referenceSessionId 不会跟着切换更新
+  const referenceSessionIdRef = useRef(referenceSessionId)
+  referenceSessionIdRef.current = referenceSessionId
   // 换会话就是换一份待发引用：问题草稿与上一轮提示都不跟过去
   useEffect(() => {
     setRefQuestion('')
@@ -757,16 +760,21 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
     const ctx = clientCtx
     const taskId = selection.taskId
     if (!ctx || taskId === null || busy) return
+    const version = workbench.selectionVersion()
     setBusy(true)
     try {
       const created = await ctx.sessions.create()
       const sessionId = String(created)
       const response = await bindSession(taskId, sessionId)
+      // 绑定照旧记账；但员工已经切走时，不能把这条会话显示到当前任务旁边
       workbench.updateBinding(response.binding)
+      if (workbench.selectionVersion() !== version) return
       workbench.showSession(sessionId)
       setHistoryOpen(false)
     } catch (error) {
-      workbench.sessionFailed(`新建会话失败：${messageOf(error)}`)
+      if (workbench.selectionVersion() === version) {
+        workbench.sessionFailed(`新建会话失败：${messageOf(error)}`)
+      }
     } finally {
       setBusy(false)
     }
@@ -838,6 +846,7 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
    */
   const sendReferenceQuestion = async (): Promise<void> => {
     const sessionId = state.sessionId ?? state.pageSessionId
+    const sessionKey = referenceSessionId
     const sessionRef = session
     const references = workbench.currentReferences()
     const question = refQuestion.trim()
@@ -876,14 +885,17 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
         handle.abandon()
         throw failure
       }
-      workbench.clearReferences(sessionId)
-      setRefQuestion('')
-      setRefNote(
-        `已发出：引用 ${handoff.references.length} 笔申请` +
-          (handoff.dropped.length > 0 ? `；${handoff.dropped.length} 笔不可读，未写入消息` : ''),
-      )
+      // 只结算这一次发出去的引用；等待期间新选的、以及新输入的问题都保留
+      workbench.settleSentReferences(sessionId, references)
+      setRefQuestion((current) => (current.trim() === question ? '' : current))
+      if (referenceSessionIdRef.current === sessionKey) {
+        setRefNote(
+          `已发出：引用 ${handoff.references.length} 笔申请` +
+            (handoff.dropped.length > 0 ? `；${handoff.dropped.length} 笔不可读，未写入消息` : ''),
+        )
+      }
     } catch (error) {
-      setRefError(messageOf(error))
+      if (referenceSessionIdRef.current === sessionKey) setRefError(messageOf(error))
     } finally {
       setRefBusy(false)
     }
@@ -962,9 +974,9 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
   /**
    * 落锤的唯一入口。
    *
-   * 两次调用是刻意的：第一次拿服务端摘要（不执行），第二次带确认凭据才执行。
-   * 摘要是服务端**在那一刻**按对象事实生成的，界面不能改写——它保证「要执行什么被摊开」，
-   * 而不是「按键的是人」（令牌持有者同样看得到凭据，见计划 §4 的诚实说明）。
+   * 两次调用是刻意的：第一次拿服务端摘要（不执行），第二次带 Host 句柄才执行。
+   * 摘要是服务端**在那一刻**按对象事实生成的，界面不能改写——它保证「要执行什么被摊开」；
+   * 后端确认凭据只在 Host 进程里，浏览器只拿一次性句柄，见计划 §4 的诚实说明。
    */
   const confirmFor = async (action: string, commentText: string, statementIds?: number[]): Promise<void> => {
     if (confirmBusy) return
@@ -974,7 +986,7 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
       await workbench.confirm(
         action,
         commentText === '' ? undefined : commentText,
-        state.confirmation?.proposalId,
+        state.confirmation?.confirmationId ?? undefined,
         statementIds,
       )
       // 只拿到待确认摘要时**不能**收起确认框：下一步要把摘要摆出来让人点「确认并执行」

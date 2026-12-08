@@ -22,43 +22,45 @@ import { WorkspaceError } from './contract.mjs'
 
 /** 动作 → 助手通道的调用；参数统一在这里归一，路由层不再判断端点。 */
 const CONFIRM_CALLS = {
-  approve: (client, objectId, comment, confirmId, requestId) => client.approve(objectId, comment, confirmId, requestId),
-  reject: (client, objectId, comment, confirmId, requestId) => client.reject(objectId, comment, confirmId, requestId),
-  approveFiling: (client, objectId, comment, confirmId, requestId) =>
-    client.approveFiling(objectId, comment, confirmId, requestId),
-  rejectFiling: (client, objectId, comment, confirmId, requestId) =>
-    client.rejectFiling(objectId, comment, confirmId, requestId),
-  declare: (client, objectId, _comment, confirmId, requestId) => client.declare(objectId, confirmId, requestId),
-  submit: (client, objectId, _comment, confirmId, requestId) =>
-    client.submitApplication(objectId, confirmId, requestId),
+  approve: (client, objectId, comment, credential, requestId) => client.approve(objectId, comment, credential, requestId),
+  reject: (client, objectId, comment, credential, requestId) => client.reject(objectId, comment, credential, requestId),
+  approveFiling: (client, objectId, comment, credential, requestId) =>
+    client.approveFiling(objectId, comment, credential, requestId),
+  rejectFiling: (client, objectId, comment, credential, requestId) =>
+    client.rejectFiling(objectId, comment, credential, requestId),
+  declare: (client, objectId, _comment, credential, requestId) => client.declare(objectId, credential, requestId),
+  submit: (client, objectId, _comment, credential, requestId) =>
+    client.submitApplication(objectId, credential, requestId),
   // 报销填报的提交：与备用金申请提交同档（服务端生成摘要，员工点头后带凭据重试）
-  submitAdvanceFiling: (client, objectId, _comment, confirmId, requestId) =>
-    client.submitAdvanceFiling(objectId, confirmId, requestId),
+  submitAdvanceFiling: (client, objectId, _comment, credential, requestId) =>
+    client.submitAdvanceFiling(objectId, credential, requestId),
   // 结清/退款（UC-01-03）：发起与声明退款都已办理。objectId 是备用金申请 id（工作台任务详情给的也是它）
-  initiateRefund: (client, objectId, _comment, confirmId, requestId) =>
-    client.initiateRefund(objectId, confirmId, requestId),
-  declareRefund: (client, objectId, _comment, confirmId, requestId) =>
-    client.declareRefund(objectId, confirmId, requestId),
+  initiateRefund: (client, objectId, _comment, credential, requestId) =>
+    client.initiateRefund(objectId, credential, requestId),
+  declareRefund: (client, objectId, _comment, credential, requestId) =>
+    client.declareRefund(objectId, credential, requestId),
   // 流水匹配（UC-13-02）：自动按候选组匹配；人工带选中流水，净额由后端判
-  matchAuto: (client, objectId, _comment, confirmId, requestId) => client.matchAuto(objectId, confirmId, requestId),
-  matchManual: (client, objectId, _comment, confirmId, requestId, extra) =>
-    client.matchManual(objectId, extra?.statementIds ?? [], confirmId, requestId),
+  matchAuto: (client, objectId, _comment, credential, requestId) => client.matchAuto(objectId, credential, requestId),
+  matchManual: (client, objectId, _comment, credential, requestId, extra) =>
+    client.matchManual(objectId, extra?.statementIds ?? [], credential, requestId),
 }
 
 /**
  * 建业务写通道。
- * @param {{ client: () => any, requestId: (prefix: string) => string, logger?: { warn: (message: string) => void } }} options
+ * @param {{ client: () => any, requestId: (prefix: string) => string, confirmations?: ReturnType<typeof import('./confirmations.mjs').createConfirmationVault>, logger?: { warn: (message: string) => void } }} options
  */
-export function createWriteChannel({ client, requestId, logger }) {
+export function createWriteChannel({ client, requestId, confirmations, logger }) {
   /**
    * 执行一次落锤。
    *
+   * `confirmationId` 是 Host 发出的一次性句柄，不是后端 proposalId：
+   * 真正的确认凭据只在 Host 内存里，这里取出后注入助手通道，浏览器看不到。
    * `statementIds` 只对 `matchManual` 有意义（人工匹配的流水组），由路由层按形状校验后传入；
    * 其余动作忽略它。净额与可用性由后端判，这里不预判。
-   * @param {{ action: string, objectId: number, comment?: string, confirmId?: string, statementIds?: number[] }} request
+   * @param {{ action: string, objectId: number, sessionId: string, comment?: string, confirmationId?: string, statementIds?: number[] }} request
    * @returns {Promise<{ ok: true, action: string, objectId: number, data: unknown, needConfirmation?: undefined } | { ok: false, needConfirmation: true, confirmation: unknown, action?: undefined, objectId?: undefined }>}
    */
-  async function confirm({ action, objectId, comment, confirmId, statementIds }) {
+  async function confirm({ action, objectId, sessionId, comment, confirmationId, statementIds }) {
     const call = CONFIRM_CALLS[action]
     if (call === undefined) {
       throw new WorkspaceError(400, 'unsupported-action', `动作「${action}」不在工作台支持的落锤清单里`)
@@ -66,19 +68,63 @@ export function createWriteChannel({ client, requestId, logger }) {
     if (!Number.isSafeInteger(objectId) || objectId <= 0) {
       throw new WorkspaceError(400, 'bad-object-id', '落锤需要一个业务对象 id')
     }
+    const credential = takeCredential(confirmationId, { sessionId, action, objectId })
     const api = client()
     try {
-      const data = await call(api, objectId, comment ?? '', confirmId, requestId('workspace-confirm'), {
+      const data = await call(api, objectId, comment ?? '', credential, requestId('workspace-confirm'), {
         statementIds,
       })
       return { ok: true, action, objectId, data }
     } catch (error) {
-      // 428：需要先把服务端生成的摘要摆给员工看，再带确认凭据重试
+      // 428：需要先把服务端生成的摘要摆给员工看，再带确认句柄重试
       if (error instanceof AgentApiError && error.status === 428) {
-        return { ok: false, needConfirmation: true, confirmation: error.data?.confirmation ?? null }
+        return {
+          ok: false,
+          needConfirmation: true,
+          confirmation: stashConfirmation(error.data?.confirmation, { sessionId, action, objectId }),
+        }
       }
       throw mapError(error)
     }
+  }
+
+  /** 把浏览器带来的句柄换成真正的确认凭据；句柄无效／过期／对不上都拒绝。 */
+  function takeCredential(confirmationId, expect) {
+    if (confirmationId === undefined || confirmationId === '') return undefined
+    if (confirmations === undefined) {
+      throw new WorkspaceError(409, 'confirmation-unavailable', '这个工作台没有启用确认凭据仓，请重新发起确认')
+    }
+    const taken = confirmations.take(confirmationId, expect)
+    if (taken.ok === false) {
+      const reasons = {
+        missing: '没有拿到确认凭据，请重新发起确认',
+        unknown: '确认已失效或已被使用，请重新发起确认',
+        expired: '确认已过期，请重新发起确认',
+        mismatch: '确认凭据与本次动作或对象不一致，请重新发起确认',
+      }
+      throw new WorkspaceError(409, 'confirmation-invalid', reasons[taken.reason] ?? reasons.unknown)
+    }
+    return taken.proposalId
+  }
+
+  /**
+   * 摘要交给浏览器前必须摘掉 proposalId，换成 Host 句柄。
+   * 后端凭据没有句柄可用时也不外泄，只返回安全摘要。
+   */
+  function stashConfirmation(confirmation, { sessionId, action, objectId }) {
+    if (confirmation === null || typeof confirmation !== 'object') return confirmation
+    const { proposalId, ...safe } = confirmation
+    if (typeof proposalId !== 'string' || proposalId === '' || confirmations === undefined) {
+      return { ...safe, confirmationId: null }
+    }
+    const confirmationId = confirmations.stash({
+      sessionId,
+      action,
+      objectId,
+      proposalId,
+      expiresAt: typeof confirmation.expiresAt === 'string' ? confirmation.expiresAt : undefined,
+    })
+    return { ...safe, confirmationId }
   }
 
   /** 建草稿（提议，不需要确认）。 */

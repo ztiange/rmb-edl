@@ -223,7 +223,7 @@ version: 2
 |---|---|---|
 | 401 `AGENT_TOKEN_*` | 令牌缺失、无效、过期或已撤销 | 让员工重新签发令牌 |
 | 403 `AGENT_SCOPE_REQUIRED` | 令牌缺少 read / propose / confirm 能力 | 说明能力不足，不要重试 |
-| 428 `CONFIRM_IN_CHAT_REQUIRED` | 测试环境的会话内确认：动作还没执行 | 把 `confirmation.title` 与 `confirmation.items` **原样**列出，等员工明确同意后，用同样参数加 `confirm=confirmation.proposalId` 重试一次 |
+| 428 `CONFIRM_IN_CHAT_REQUIRED` | 测试环境的会话内确认：动作还没执行 | 把 `confirmation.title` 与 `confirmation.items` **原样**列出，等员工明确同意后，用同样参数加 `confirm=confirmation.confirmationId` 重试一次 |
 | 403 `CONFIRMATION_INVALID` / `CONFIRMATION_EXPIRED` / `CONFIRMATION_MISMATCH` | 确认已用过、过期或与本次动作不符 | 不带 confirm 再调一次拿到新摘要，重新请员工确认；不要猜凭据 |
 | 403 `CONFIRM_CHANNEL_REQUIRED` | `confirmation=page`：确认只能在员工页面完成 | 把要办的事说清楚，请员工到页面确认；**不要**换个说法再试 |
 | 403 `CONFIRM_SCOPE_REQUIRED` | 仅 `confirmation=direct`（开发直连）时出现：令牌缺 `confirm` 能力 | 如实说能力不足；`in-chat` 档不会因此被拒 |
