@@ -83,6 +83,7 @@ export class WorkspaceError extends Error {
  * @property {string} defaultSessionId 本任务默认会话
  * @property {BindingSession[]} sessions 本任务下的全部会话（默认会话在其中）
  * @property {string|null} supersededFingerprint 被替换掉的旧指纹（任务主键复用后重建时留痕）
+ * @property {string} [workspace] 会话所在的工作区根；旧记录没有这个字段，按「工作区未知」处理
  * @property {string} createdAt
  * @property {string} updatedAt
  */
@@ -90,7 +91,7 @@ export class WorkspaceError extends Error {
 /**
  * @typedef {object} BindingSession
  * @property {string} sessionId
- * @property {'ensure'|'new'} origin ensure 是第一会话，new 是用户主动新建
+ * @property {'ensure'|'new'|'workspace'} origin ensure 是第一会话，new 是用户主动新建，workspace 是工作区换了之后补建的默认会话
  * @property {string} createdAt
  */
 

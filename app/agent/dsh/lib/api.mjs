@@ -179,6 +179,14 @@ export function createAgentClient(options = {}) {
       upload('/api/agent/statements/import', file, { requestId, confirmId }),
     statementBatches: (requestId) => call('GET', '/api/agent/statements/batches', { requestId }),
 
+    // 写/读：发票记录批量导入（UC-16-01 V7、REV-EXP-59）
+    // 清单文件原样上传，行由服务端从文件读出；整批原子入库或整批拒绝
+    previewInvoices: (file, requestId) =>
+      upload('/api/agent/invoices/import/preview', file, { requestId }),
+    importInvoices: (file, confirmId, requestId) =>
+      upload('/api/agent/invoices/import', file, { requestId, confirmId }),
+    invoiceBatches: (requestId) => call('GET', '/api/agent/invoices/batches', { requestId }),
+
     // 写：员工侧（建草稿、改稿属于提议；提交属于确认）
     createApplication: (body, requestId) => call('POST', '/api/agent/applications', { body, requestId }),
     updateApplication: (id, body, requestId) =>

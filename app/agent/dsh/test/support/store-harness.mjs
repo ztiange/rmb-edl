@@ -17,6 +17,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '../..')
 const tsc = path.join(root, 'node_modules', 'typescript', 'bin', 'tsc')
 
+/** @type {Map<string, unknown> | undefined} */
 let cached
 
 /**
@@ -47,9 +48,13 @@ function writeReactStub(outDir) {
   )
 }
 
-/** @returns {{ WorkbenchStore: new () => any }} */
-export function loadStoreModule() {
-  if (cached !== undefined) return cached
+/**
+ * 编译一次 client 源码，按入口名加载编译产物（同一进程内同名只加载一次）。
+ * @param {string} name 编译产物文件名，如 `store.js`
+ */
+export function loadClientModule(name) {
+  const hit = cached?.get(name)
+  if (hit !== undefined) return hit
   const outDir = mkdtempSync(path.join(os.tmpdir(), 'rmb-store-'))
   process.on('exit', () => rmSync(outDir, { recursive: true, force: true }))
   try {
@@ -62,8 +67,15 @@ export function loadStoreModule() {
     throw new Error(`client TS 编译失败（store 测试无法加载源码）：\n${stderr || error}`)
   }
   writeReactStub(outDir)
-  const entry = path.join(outDir, 'store.js')
-  if (!existsSync(entry)) throw new Error(`编译产物缺少 ${entry}`)
-  cached = createRequire(entry)(entry)
-  return cached
+  const entry = path.join(outDir, name)
+  if (!existsSync(entry)) throw new Error(`编译产物缺少 ${name}`)
+  const loaded = createRequire(entry)(entry)
+  if (cached === undefined) cached = new Map()
+  cached.set(name, loaded)
+  return loaded
+}
+
+/** @returns {{ WorkbenchStore: new () => any }} */
+export function loadStoreModule() {
+  return loadClientModule('store.js')
 }

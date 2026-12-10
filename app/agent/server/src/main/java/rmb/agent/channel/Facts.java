@@ -156,6 +156,23 @@ public final class Facts {
     public record InvoiceList(String asOf, List<Invoice> items) {
     }
 
+    // ---- 发票记录批量导入（UC-16-01 V7、REV-EXP-59）----
+    // kind 为 newRow / duplicate / error；试算只分类不回写。
+    public record InvoicePreviewRow(Integer rowNo, String invoiceNo, String invoiceCode, String issuedAt,
+            String amount, String kind, String reason) {
+    }
+
+    public record InvoiceBatchPreview(String asOf, String fileName, int headerRowNo, int total, int newCount,
+            int duplicateCount, int errorCount, List<InvoicePreviewRow> items) {
+    }
+
+    public record InvoiceBatch(Long id, String fileName, String operator, String importedAt, String result,
+            int newCount, int duplicateCount, int errorCount, String errorMessage) {
+    }
+
+    public record InvoiceBatchList(String asOf, List<InvoiceBatch> items) {
+    }
+
     // ---- 备用金填报（UC-02-02）----
     // 可关联的备用金申请：已放款且未经济结清，余额供分次报销判断
     public record AdvanceFilingOption(Long id, String purpose, String costCenter, String costCenterName,

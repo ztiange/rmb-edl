@@ -10,6 +10,9 @@ package rmb.domain.reimbursement.integration {
     import rmb.domain.evidence.Invoice
     import rmb.domain.evidence.InvoiceAdmissionService
     import rmb.domain.evidence.InvoiceDAO
+    import rmb.domain.evidence.InvoiceIntakeBatch
+    import rmb.domain.evidence.InvoiceIntakePreviewRow
+    import rmb.domain.evidence.InvoiceIntakeRow
     import rmb.domain.reimbursement.ConsumptionEvidenceRef
     import rmb.domain.reimbursement.port.ClaimOccupationPort
     import rmb.domain.caseplan.port.CaseTaskRefreshPort
@@ -88,6 +91,19 @@ package rmb.domain.reimbursement.integration {
                 buyerName, buyerTaxpayerNo)
             admissionService.check(invoice, requireCompany(), checkedAt)
             invoice
+        }
+
+        // V7：清单文件批量试算，只逐行分类、不落库（REV-EXP-59）。
+        op previewIntake(rows : java.util.List<InvoiceIntakeRow>) : java.util.List<InvoiceIntakePreviewRow> {
+            admissionService.previewRows(requireCompany(), rows)
+        }
+
+        // V7：整批原子导入或整批拒绝；操作人即导入人，票归导入人（REV-EXP-59）。
+        op importIntake(operator : Employee, fileName : String,
+                rows : java.util.List<InvoiceIntakeRow>) : InvoiceIntakeBatch {
+            Assert(operator !== null, '员工档案不能为空')
+            admissionService.importRows(fileName, ref-build ApplicantRef(operator), new Date(),
+                requireCompany(), rows)
         }
 
         // 可绑定票据：本人已准入且未被任一未作废报销单的明细使用。

@@ -13,12 +13,14 @@ import { WorkspaceError } from './contract.mjs'
 
 /** 十进制金额：最多两位小数，不带符号与千分位。 */
 const DECIMAL = /^\d+(\.\d{1,2})?$/
+/** 日期：浏览器 date 控件的值，`yyyy-MM-dd`。 */
+const DATE = /^\d{4}-\d{2}-\d{2}$/
 
 /**
  * @typedef {{
  *   key: string,
  *   label: string,
- *   kind: 'text' | 'decimal' | 'select',
+ *   kind: 'text' | 'decimal' | 'select' | 'date',
  *   required: boolean,
  *   maxLength?: number,
  *   placeholder?: string,
@@ -48,8 +50,49 @@ const EXPENSE_APPLICATION = {
   statics: [{ label: '收款账户', source: 'receivingAccount', note: '来自员工档案，不可改' }],
 }
 
+/**
+ * 收票（UC-16-01）：后端 `InvoiceRequest(invoiceNo, invoiceCode, issuedAt, faceAmount, faceCurrency,
+ * buyerName, buyerTaxpayerNo)` 是它唯一的写契约。收票即验真，被拒后可按票面纠正再验。
+ */
+/** @type {FormSpec} */
+const INVOICE = {
+  objectType: 'invoice',
+  title: '收票',
+  creatable: false,
+  note: '按「验真并收票」才落库；被拒会给出原因，纠正票面后可重验。',
+  fields: [
+    { key: 'invoiceNo', label: '发票号码', kind: 'text', required: true, maxLength: 32, placeholder: '发票右上角的号码' },
+    { key: 'invoiceCode', label: '发票代码', kind: 'text', required: false, maxLength: 32, placeholder: '没有就留空' },
+    { key: 'issuedAt', label: '开票日期', kind: 'date', required: true },
+    { key: 'faceAmount', label: '票面金额', kind: 'decimal', required: true, unit: 'CNY', placeholder: '例如：120.00' },
+    { key: 'buyerName', label: '购买方名称', kind: 'text', required: true, maxLength: 120, placeholder: '发票抬头' },
+    { key: 'buyerTaxpayerNo', label: '购买方税号', kind: 'text', required: true, maxLength: 32 },
+  ],
+  statics: [{ label: '币种', source: 'invoiceCurrency', note: '本期只收人民币' }],
+}
+
+/**
+ * 消费登记（UC-02-01）：后端 `EntryRequest(occurredAt, amount, scene, expenseType, paymentMethod)`；
+ * 单据由任务决定（`filingId` 必填），所以这张表单不出现单据字段。
+ */
+/** @type {FormSpec} */
+const EXPENSE_ENTRY = {
+  objectType: 'expenseEntry',
+  title: '登记消费',
+  creatable: false,
+  note: '按「登记消费」才落库；草稿报销单征召后不可改、不可作废。',
+  fields: [
+    { key: 'occurredAt', label: '发生日期', kind: 'date', required: true },
+    { key: 'amount', label: '消费金额', kind: 'decimal', required: true, unit: 'CNY', placeholder: '例如：88.50' },
+    { key: 'scene', label: '消费场景', kind: 'text', required: true, maxLength: 32, placeholder: '例如：差旅、餐饮' },
+    { key: 'expenseType', label: '费用类型', kind: 'text', required: true, maxLength: 32, placeholder: '例如：travel / meal' },
+    { key: 'paymentMethod', label: '支付方式', kind: 'text', required: true, maxLength: 32, placeholder: '例如：card / cash' },
+  ],
+  statics: [],
+}
+
 /** @type {Record<string, FormSpec>} */
-const SPECS = { expenseApplication: EXPENSE_APPLICATION }
+const SPECS = { expenseApplication: EXPENSE_APPLICATION, invoice: INVOICE, expenseEntry: EXPENSE_ENTRY }
 
 /**
  * 取某个对象类型的表单规格；没登记就是没有可编辑表单。
@@ -110,6 +153,7 @@ export function cleanFields(objectType, raw) {
     const text = value.trim()
     if (text === '') continue
     if (field.kind === 'decimal' && !DECIMAL.test(text)) continue
+    if (field.kind === 'date' && !DATE.test(text)) continue
     clean[field.key] = field.maxLength === undefined ? text : text.slice(0, field.maxLength)
   }
   return clean
@@ -135,6 +179,9 @@ export function cleanMaterial(objectType, raw) {
     }
     if (field.kind === 'decimal' && !DECIMAL.test(text)) {
       throw new WorkspaceError(400, 'bad-material', `${field.label}是十进制数（最多两位小数）`)
+    }
+    if (field.kind === 'date' && !DATE.test(text)) {
+      throw new WorkspaceError(400, 'bad-material', `${field.label}要写成 yyyy-MM-dd`)
     }
     material[field.key] = text
   }

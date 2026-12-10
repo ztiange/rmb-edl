@@ -20,6 +20,7 @@ import {
 import { actionsOf, contextOf, createTaskContextStore, renderTaskSection } from '../lib/workspace/context.mjs'
 
 const NOW = '2026-12-07T05:00:00.000Z'
+const WS = '/srv/rmb-workspace/e1001'
 const TASK = taskOf({
   taskId: 101,
   taskType: 'advanceApproval',
@@ -98,10 +99,10 @@ function fakeSessions() {
   let n = 0
   const created = []
   return {
-    create: async ({ title, taskId }) => {
+    create: async ({ title, taskId, workspace }) => {
       n += 1
       const sessionId = `session-${n}`
-      created.push({ sessionId, title, taskId })
+      created.push({ sessionId, title, taskId, workspace })
       return sessionId
     },
     created,
@@ -118,21 +119,21 @@ function coordinatorOf({ store = fakeStore(), sessions = fakeSessions(), logger 
 
 test('首次 ensure 建一个会话并写入绑定；再 ensure 复用（V01/V04）', async () => {
   const { store, sessions, coordinator } = coordinatorOf()
-  const first = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
+  const first = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
   assert.equal(first.reused, false)
   assert.equal(first.binding.defaultSessionId, 'session-1')
   assert.equal(first.binding.fingerprint, fingerprintOf(TASK))
   assert.equal(store.size, 1)
   assert.equal(sessions.created[0].title, '张伟 · 差旅备用金 3,500')
 
-  const second = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
+  const second = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
   assert.equal(second.reused, true)
   assert.equal(sessions.created.length, 1)
 })
 
 test('任务指纹变化 → 重建会话，旧指纹留痕（V04）', async () => {
   const { sessions, coordinator } = coordinatorOf()
-  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
+  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
   const reuse = taskOf({
     taskId: 101,
     taskType: 'reimbursementApproval',
@@ -141,7 +142,7 @@ test('任务指纹变化 → 重建会话，旧指纹留痕（V04）', async () 
     targetType: 'filingApproval',
     targetId: 7777,
   })
-  const rebuilt = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: reuse })
+  const rebuilt = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: reuse, workspace: WS })
   assert.equal(rebuilt.reused, false)
   assert.equal(rebuilt.binding.defaultSessionId, 'session-2')
   assert.equal(rebuilt.superseded, fingerprintOf(TASK))
@@ -149,12 +150,46 @@ test('任务指纹变化 → 重建会话，旧指纹留痕（V04）', async () 
   assert.equal(sessions.created.length, 2)
 })
 
+test('未配置工作区 → 拒绝 ensure（不静默落到仓库根）', async () => {
+  const { coordinator, sessions } = coordinatorOf()
+  await assert.rejects(
+    () => coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: '' }),
+    (error) => error.code === 'workspace-not-configured' && error.status === 503,
+  )
+  assert.equal(sessions.created.length, 0)
+})
+
+test('工作区切换 → 新建会话顶替默认，旧会话保留（不重建绑定）', async () => {
+  const { coordinator, sessions } = coordinatorOf()
+  const first = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
+  assert.equal(first.binding.workspace, WS)
+  assert.equal(sessions.created[0].workspace, WS)
+
+  const moved = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: '/srv/rmb-workspace/2026' })
+  assert.equal(moved.reused, false)
+  assert.equal(moved.created, true)
+  assert.equal(moved.workspaceChanged, true)
+  assert.equal(moved.binding.defaultSessionId, 'session-2')
+  assert.equal(moved.binding.workspace, '/srv/rmb-workspace/2026')
+  assert.deepEqual(moved.binding.sessions.map((s) => [s.sessionId, s.origin]), [
+    ['session-1', 'ensure'],
+    ['session-2', 'workspace'],
+  ])
+  assert.equal(moved.superseded, null, '工作区切换不算指纹失效')
+  assert.equal(sessions.created.length, 2)
+  assert.equal(sessions.created[1].workspace, '/srv/rmb-workspace/2026')
+
+  const reattached = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: '/srv/rmb-workspace/2026' })
+  assert.equal(reattached.reused, true)
+  assert.equal(sessions.created.length, 2)
+})
+
 test('并发 ensure 同一任务只建一个会话（V06）', async () => {
   const { sessions, coordinator, store } = coordinatorOf()
   const results = await Promise.all([
-    coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK }),
-    coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK }),
-    coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK }),
+    coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS }),
+    coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS }),
+    coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS }),
   ])
   assert.equal(sessions.created.length, 1)
   assert.equal(store.size, 1)
@@ -164,13 +199,13 @@ test('并发 ensure 同一任务只建一个会话（V06）', async () => {
 test('写入失败会重试；彻底失败时报错并带出会话 id', async () => {
   const first = coordinatorOf()
   first.store.failNext(1)
-  const retried = await first.coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
+  const retried = await first.coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
   assert.equal(retried.binding.defaultSessionId, 'session-1')
 
   const second = coordinatorOf()
   second.store.failNext(3)
   await assert.rejects(
-    () => second.coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK }),
+    () => second.coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS }),
     (error) => {
       assert.equal(error.code, 'binding-persist-failed')
       assert.equal(error.data.sessionId, 'session-1')
@@ -181,32 +216,32 @@ test('写入失败会重试；彻底失败时报错并带出会话 id', async ()
 
 test('跨账号、跨后端各自一份绑定（V05 可离线部分）', async () => {
   const { coordinator, store } = coordinatorOf()
-  await coordinator.ensure({ namespace: 'http://127.0.0.1:8341', accountId: 'E1001', task: TASK })
-  await coordinator.ensure({ namespace: 'http://127.0.0.1:8341', accountId: 'E1002', task: TASK })
-  await coordinator.ensure({ namespace: 'http://127.0.0.1:18341', accountId: 'E1001', task: TASK })
+  await coordinator.ensure({ namespace: 'http://127.0.0.1:8341', accountId: 'E1001', task: TASK, workspace: WS })
+  await coordinator.ensure({ namespace: 'http://127.0.0.1:8341', accountId: 'E1002', task: TASK, workspace: WS })
+  await coordinator.ensure({ namespace: 'http://127.0.0.1:18341', accountId: 'E1001', task: TASK, workspace: WS })
   assert.equal(store.size, 3)
   assert.equal(store.get(bindingKeyOf('http://127.0.0.1:8341', 'E1002', 101)).defaultSessionId, 'session-2')
 })
 
 test('新会话挂到本任务、不改默认会话、不能抢别的任务的会话（V07）', async () => {
   const { coordinator } = coordinatorOf()
-  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
-  const attached = await coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: TASK, sessionId: 'session-manual' })
+  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
+  const attached = await coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: TASK, sessionId: 'session-manual', workspace: WS })
   assert.equal(attached.added, true)
   assert.equal(attached.binding.defaultSessionId, 'session-1')
   assert.equal(coordinator.lookupSession('session-manual', { accountId: 'E1001', namespace: 'ns' }).taskId, 101)
 
   const other = taskOf({ taskId: 202, taskType: 'advanceDraft', taskName: '别的任务', since: '2026-12-07T02:00:00Z' })
-  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: other })
+  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: other, workspace: WS })
   await assert.rejects(
-    () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: other, sessionId: 'session-manual' }),
+    () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: other, sessionId: 'session-manual', workspace: WS }),
     (error) => error.code === 'session-bound-elsewhere',
   )
 })
 
 test('反查会话归属必须带身份范围：别的账号／别的后端的绑定拿不到', async () => {
   const { coordinator } = coordinatorOf()
-  const ensured = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
+  const ensured = await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
   const sessionId = ensured.binding.defaultSessionId
   assert.equal(coordinator.lookupSession(sessionId, { accountId: 'E1001', namespace: 'ns' })?.taskId, 101)
   assert.equal(coordinator.lookupSession(sessionId, { accountId: 'E1002', namespace: 'ns' }), undefined)
@@ -216,13 +251,17 @@ test('反查会话归属必须带身份范围：别的账号／别的后端的�
 test('没有绑定或指纹不符时拒绝挂新会话', async () => {
   const { coordinator } = coordinatorOf()
   await assert.rejects(
-    () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: TASK, sessionId: 'session-x' }),
+    () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: TASK, sessionId: 'session-x', workspace: WS }),
     (error) => error.code === 'not-bound',
   )
-  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK })
+  await coordinator.ensure({ namespace: 'ns', accountId: 'E1001', task: TASK, workspace: WS })
   const changed = taskOf({ ...TASK, since: '2026-12-07T03:00:00Z' })
   await assert.rejects(
-    () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: changed, sessionId: 'session-x' }),
+    () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: changed, sessionId: 'session-x', workspace: WS }),
+    (error) => error.code === 'binding-stale',
+  )
+  await assert.rejects(
+    () => coordinator.attach({ namespace: 'ns', accountId: 'E1001', task: TASK, sessionId: 'session-x', workspace: '/elsewhere' }),
     (error) => error.code === 'binding-stale',
   )
 })

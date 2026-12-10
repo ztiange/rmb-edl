@@ -9,6 +9,8 @@
  * 它的 Host/Origin 检查挡 DNS rebinding 与跨站调用，浏览器会话认证挡未登录的调用方。
  * 过了栅栏才轮到业务读——不自己发明一套访问控制。
  */
+import path from 'node:path'
+import { readFileSync } from 'node:fs'
 import {
   PREFIX,
   WorkspaceError,
@@ -27,8 +29,9 @@ import {
 } from './backend.mjs'
 import { openBindingStore } from './binding.mjs'
 import { createBindingCoordinator } from './ensure.mjs'
+import { resolveWorkspaceConfig } from './workspace-config.mjs'
 import { actionsOf, contextOf, createTaskContextStore, renderTaskSection } from './context.mjs'
-import { cleanFields, cleanMaterial, creatableFormSpecs, formSpecs, requireFormSpec } from './forms.mjs'
+import { cleanFields, cleanMaterial, creatableFormSpecs, formSpecOf, formSpecs, requireFormSpec } from './forms.mjs'
 import {
   ADVANCE_FILING,
   cleanFilingLines,
@@ -38,9 +41,11 @@ import {
   requireFilingType,
 } from './filing.mjs'
 import { arrangementIdOf, requireArrangementType, statementIdsOf } from './matching.mjs'
+import { draftShapeOf, surfaceOf } from './surfaces.mjs'
 import { createAgentClient } from '../api.mjs'
 import { createConfirmationVault } from './confirmations.mjs'
 import { createWriteChannel } from './writes.mjs'
+import { resolveWorkspaceFile } from './documents.mjs'
 
 /** 请求体上限：工作台的请求体只有 taskId／sessionId，64 KiB 已经非常宽松。 */
 const MAX_BODY_BYTES = 64 * 1024
@@ -50,6 +55,9 @@ const MAX_PAGE_SIZE = 200
 
 /** `/applications/*` 写的就是这个对象类型；字段白名单在 forms.mjs。 */
 const EXPENSE_APPLICATION = 'expenseApplication'
+
+/** 消费登记能挂的任务对象类型：直报与备用金报销的草稿报销单。 */
+const ENTRY_TASK_TYPES = [ADVANCE_FILING, 'directFiling']
 /** 首版登记的实体引用类型；未登记的类型不接受，避免把别的对象伪装成申请。 */
 const REFERENCE_TYPES = new Set([EXPENSE_APPLICATION])
 /** 一条提问最多引用几笔：再多就不像「这一年里的几笔」了，也让消息失去可核对性。 */
@@ -79,6 +87,18 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
   let coordinator = null
   /** @type {WorkspaceError|null} */
   let startupError = null
+  /** 工作区启动配置：未配置或路径不合法时 configured 为 false，error 说明原因。 */
+  const workspaceConfig = resolveWorkspaceConfig(env)
+  /**
+   * 会话要落在哪：优先注册成 DSH 工作区（会话归属它，@ 候选与文件工具都以它为根），
+   * 组合里没有工作区注册表时退到 cwd（会话仍在同一个目录上，只是不归属任何工作区）。
+   * @type {{ path: string, workspaceId: string | null } | null}
+   */
+  let workspaceTarget = null
+  /** @type {WorkspaceError|null} */
+  let workspaceError = workspaceConfig.configured
+    ? null
+    : new WorkspaceError(503, workspaceConfig.error.code, workspaceConfig.error.message)
   const startedAt = new Date().toISOString()
   /** 会话 → 任务上下文（身份来自绑定，事实来自上次读取）。 */
   const taskContext = createTaskContextStore()
@@ -119,7 +139,7 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
    *
    * `origin: 'workbench'` 表示这次写是员工在工作台里点的：浏览器已经从返回值拿到新事实，
    * 不该再按通知重读一遍（那会冲掉它本地还没保存的草稿）。缺省视为助手／工具写的。
-   * @param {{kind: string, taskId?: number, action?: string, objectType?: string|null, objectId?: number|null, sessionId?: string, proposalId?: string, fields?: Record<string, string>, outcome?: string, target?: string, form?: Record<string, string>|null, viewKey?: string|null, params?: Record<string, number>|null, commandId?: string, origin?: string, at?: string}} event
+   * @param {{kind: string, taskId?: number, action?: string, objectType?: string|null, objectId?: number|null, sessionId?: string, proposalId?: string, surface?: string, fields?: Record<string, string>, label?: string, comment?: string, statementIds?: number[], outcome?: string, target?: string, form?: Record<string, string>|null, viewKey?: string|null, params?: Record<string, number>|null, commandId?: string, origin?: string, at?: string}} event
    */
   function publish(event) {
     const payload = { ...event, at: event.at ?? new Date().toISOString() }
@@ -138,14 +158,32 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
       store = await openBindingStore({ storageDomain: ctx.storageDomain, logger })
       coordinator = createBindingCoordinator({
         store,
-        createSession: (context) => createTaskSession(ctx, context, logger),
+        createSession: (context) => createTaskSession(ctx, { ...context, target: requireWorkspace() }, logger),
         logger,
       })
     } catch (error) {
       startupError = workspaceErrorOf(error)
       logger?.warn?.(`rmb-workspace: 工作台 host 未就绪：${startupError.message}`)
     }
+    if (workspaceError === null) {
+      try {
+        workspaceTarget = await resolveWorkspaceTarget(ctx, workspaceConfig.path, logger)
+      } catch (error) {
+        workspaceError = workspaceErrorOf(error)
+        logger?.warn?.(`rmb-workspace: 工作区不可用：${workspaceError.message}`)
+      }
+    }
   })()
+
+  /**
+   * 取会话落点；工作区没配好就抛错——宁可拒绝建会话，也不让会话悄悄落在仓库根上。
+   * @returns {{ path: string, workspaceId: string | null }}
+   */
+  function requireWorkspace() {
+    if (workspaceError !== null) throw workspaceError
+    if (workspaceTarget === null) throw new WorkspaceError(503, 'workspace-not-ready', '工作区还没解析好，稍后再试')
+    return workspaceTarget
+  }
 
   /**
    * 一次业务请求的共同外壳：栅栏 → 就绪检查 → 处理器 → JSON。
@@ -238,6 +276,48 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
         if (method === 'PUT' && (idPart ?? '') === '') return updateApplicationRoute(req, res, applicationId, 'update')
         if (method === 'POST' && idPart === 'revise') return updateApplicationRoute(req, res, applicationId, 'revise')
         if (method === 'POST' && idPart === 'abandon') return abandonApplicationRoute(req, res, applicationId)
+      }
+    }
+    if (head === 'invoices') {
+      // /invoices（GET 票据板 / POST 收票）| /invoices/<id>/recheck（纠正后重验）
+      const segments = rest.split('/')
+      if (segments.length === 1) {
+        if (method === 'GET') return invoicesRoute(req, res)
+        if (method === 'POST') return receiveInvoiceRoute(req, res)
+        return methodNotAllowed(res, 'GET, POST')
+      }
+      if (segments.length === 2 && segments[1] === 'import') {
+        // /invoices/import?file=…（GET 试算）| /invoices/import（POST 整批入库）
+        if (method === 'GET') return invoiceImportPreviewRoute(req, res)
+        if (method === 'POST') return invoiceImportRoute(req, res)
+        return methodNotAllowed(res, 'GET, POST')
+      }
+      if (segments.length === 3 && /^\d+$/.test(segments[1]) && segments[2] === 'recheck') {
+        if (method !== 'POST') return methodNotAllowed(res, 'POST')
+        return recheckInvoiceRoute(req, res, Number(segments[1]))
+      }
+    }
+    if (head === 'entries') {
+      // /entries（GET 本单消费 / POST 登记消费）：对象由会话绑定任务决定
+      if ((tail ?? '') !== '') {
+        // 不在清单里的路径走下面的统一 404：消费的改与作废还没有工作台面
+      } else if (method === 'GET') {
+        return entriesRoute(req, res)
+      } else if (method === 'POST') {
+        return createEntryRoute(req, res)
+      } else {
+        return methodNotAllowed(res, 'GET, POST')
+      }
+    }
+    if (head === 'statements') {
+      // /statements?file=…（GET 试算）| /statements/import（POST 整批入库，会话内确认）
+      if ((tail ?? '') === '') {
+        if (method !== 'GET') return methodNotAllowed(res, 'GET')
+        return statementsPreviewRoute(req, res)
+      }
+      if (tail === 'import') {
+        if (method !== 'POST') return methodNotAllowed(res, 'POST')
+        return statementsImportRoute(req, res)
       }
     }
     if (head === 'drafts' && (tail ?? '') === 'send') {
@@ -347,6 +427,9 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
       message:
         `未知工作台路径：${url.pathname}` +
         '（支持 status／forms／tasks／tasks/<id>／select／applications（GET 列表/详情、POST 新建）／drafts/send' +
+        '／invoices（GET 票据板、POST 收票）／invoices/<id>/recheck／invoices/import（GET 试算、POST 整批入库）' +
+        '／entries（GET/POST，按绑定任务）' +
+        '／statements（GET 试算）／statements/import（POST 整批入库）' +
         '／references/compose／filings/<id>/…' +
         '／arrangements/<id>/match／proposals／confirm／bind／bindings／events）',
     })
@@ -370,6 +453,12 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
       scopes: [],
       confirmation: null,
       confirmEntry: webBase,
+      workspace: {
+        configured: workspaceConfig.configured && workspaceError === null,
+        path: workspaceConfig.path,
+        workspaceId: workspaceTarget?.workspaceId ?? null,
+        error: workspaceError === null ? null : { code: workspaceError.code, message: workspaceError.message },
+      },
       boundTasks: 0,
       startedAt,
       error: null,
@@ -420,11 +509,13 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
     return guarded(req, res, async ({ identity }) => {
       const body = await readJsonBody(req)
       const taskId = taskIdOf(body.taskId)
+      const target = requireWorkspace()
       const detail = await loadTaskDetail({ taskId, client: agentClient() })
       const ensured = await coordinator.ensure({
         namespace: config.namespace,
         accountId: identity.accountId,
         task: detail.task,
+        workspace: target.path,
       })
       taskContext.remember(String(ensured.binding.defaultSessionId), contextOf(detail))
       return {
@@ -437,6 +528,7 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
           reused: ensured.reused,
           created: ensured.created,
           superseded: ensured.superseded,
+          workspaceChanged: ensured.workspaceChanged,
           requestId: correlationId('workspace-select'),
         },
       }
@@ -452,12 +544,14 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
       const body = await readJsonBody(req)
       const taskId = taskIdOf(body.taskId)
       const sessionId = sessionIdOf(body.sessionId)
+      const target = requireWorkspace()
       const detail = await loadTaskDetail({ taskId, client: agentClient() })
       const attached = await coordinator.attach({
         namespace: config.namespace,
         accountId: identity.accountId,
         task: detail.task,
         sessionId,
+        workspace: target.path,
       })
       return { body: { ok: true, binding: attached.binding, added: attached.added } }
     })
@@ -533,6 +627,9 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
         action: done.action,
         objectType: detail.objectType,
         objectId: done.objectId,
+        // 员工自己点的落锤：浏览器已从返回值拿到新事实；若任务已办结离开清单，
+        // 再按通知读详情只会对着已消失的任务拿 404。
+        origin: 'workbench',
       })
       return { body: { ok: true, action: done.action, objectId: done.objectId } }
     })
@@ -692,7 +789,7 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
       '以下字段是员工在表单里填的本地草稿值，**尚未保存到系统**，不是已生效的业务事实：',
       ...lines,
       '员工只发了上面这几项，其余字段他没有发；不要把没发的字段当成他的意思。',
-      '要改这份草稿就用 rmb_propose_form 提建议或用 rmb_open 打开表单；不要自行保存或提交。',
+      '要改这份草稿就用 rmb_ui_application_edit 打开表单或推填表建议；不要自行保存或提交。',
     ].join('\n')
   }
 
@@ -1094,6 +1191,246 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
   }
 
   /**
+   * `GET /invoices`：票据板（本人票据 + 公司抬头默认值）。
+   *
+   * 票据池读不到（无 fileDirect 权限）时如实报错，不冒充空清单；公司抬头读不到
+   * 只影响默认值，不挡票据板本身。
+   */
+  async function invoicesRoute(req, res) {
+    return guarded(req, res, async () => {
+      const list = await writes.invoices()
+      let company = null
+      try {
+        company = await writes.company()
+      } catch {
+        company = null
+      }
+      return {
+        body: {
+          ok: true,
+          asOf: typeof list?.asOf === 'string' ? list.asOf : null,
+          items: Array.isArray(list?.items) ? list.items : [],
+          company,
+        },
+      }
+    })
+  }
+
+  /** `POST /invoices`：收票（验真并判定准入）；字段按收票表单白名单清洗。 */
+  async function receiveInvoiceRoute(req, res) {
+    return guarded(req, res, async () => {
+      const body = await readJsonBody(req)
+      const invoice = await writes.receiveInvoice(invoiceInputOf(cleanMaterial('invoice', body)))
+      return { body: { ok: true, invoice } }
+    })
+  }
+
+  /** `POST /invoices/<id>/recheck`：纠正票面后重验（只对被拒票据有意义）。 */
+  async function recheckInvoiceRoute(req, res, invoiceId) {
+    return guarded(req, res, async () => {
+      if (!Number.isSafeInteger(invoiceId) || invoiceId <= 0) {
+        throw new WorkspaceError(400, 'bad-invoice-id', '票据 id 必须是正整数')
+      }
+      const body = await readJsonBody(req)
+      const invoice = await writes.recheckInvoice(invoiceId, invoiceInputOf(cleanMaterial('invoice', body)))
+      return { body: { ok: true, invoice } }
+    })
+  }
+
+  /**
+   * `GET /entries?sessionId=…`：本单已登记的消费（只读）。
+   *
+   * 消费必须属于一张报销单；单据由会话绑定任务决定，浏览器给不了 filingId。
+   */
+  async function entriesRoute(req, res) {
+    return guarded(req, res, async ({ identity }) => {
+      const sessionId = sessionIdOf(new URL(String(req.url), 'http://localhost').searchParams.get('sessionId'))
+      const target = await requireEntryTarget(identity, sessionId)
+      const entries = entriesOf(await writes.entries(), target.orderId)
+      return { body: { ok: true, taskId: target.taskId, orderId: target.orderId, entries } }
+    })
+  }
+
+  /** `POST /entries`：在绑定的草稿报销单里登记一笔消费。 */
+  async function createEntryRoute(req, res) {
+    return guarded(req, res, async ({ identity }) => {
+      const body = await readJsonBody(req)
+      const sessionId = sessionIdOf(body.sessionId)
+      const target = await requireEntryTarget(identity, sessionId)
+      const entry = await writes.createEntry(target.orderId, entryInputOf(cleanMaterial('expenseEntry', body)))
+      publish({
+        kind: 'task-changed',
+        taskId: target.taskId,
+        action: 'createEntry',
+        objectType: target.objectType,
+        objectId: target.orderId,
+        origin: 'workbench',
+      })
+      return { body: { ok: true, entry } }
+    })
+  }
+
+  /**
+   * `GET /statements?file=…`：读取工作区里的流水文件，交服务端试算分类（只读、不建批次）。
+   * 解析归服务端：host 只负责按路径取原件，不把行整理成「事实」。
+   */
+  async function statementsPreviewRoute(req, res) {
+    return guarded(req, res, async () => {
+      const input = new URL(String(req.url), 'http://localhost').searchParams.get('file')
+      const file = workspaceFileOf(input)
+      const preview = await writes.previewStatements({ fileName: file.fileName, bytes: file.bytes })
+      return { body: { ok: true, file: { relative: file.relative, size: file.size }, preview } }
+    })
+  }
+
+  /**
+   * `POST /statements/import {sessionId, file, confirmationId?}`：整批导入工作区里的流水文件。
+   *
+   * 首次调用返回服务端的待确认摘要（不执行）；员工确认后带 `confirmationId` 重试。
+   * 文件每次都由 host 从工作区重读——确认凭据绑定文件字节，换了文件后端会作废。
+   */
+  async function statementsImportRoute(req, res) {
+    return guarded(req, res, async () => {
+      const body = await readJsonBody(req)
+      const sessionId = sessionIdOf(body.sessionId)
+      const confirmationId =
+        typeof body.confirmationId === 'string' ? body.confirmationId.trim() : undefined
+      const file = workspaceFileOf(body.file)
+      const done = await writes.importStatements(
+        { fileName: file.fileName, bytes: file.bytes },
+        { sessionId, confirmationId },
+      )
+      if (done.ok === false) {
+        return { body: { ok: true, needConfirmation: true, confirmation: done.confirmation } }
+      }
+      return { body: { ok: true, batch: done.batch } }
+    })
+  }
+
+  /**
+   * `GET /invoices/import?file=…`：读取工作区里的发票记录文件，交服务端试算分类（只读、不建批次）。
+   */
+  async function invoiceImportPreviewRoute(req, res) {
+    return guarded(req, res, async () => {
+      const input = new URL(String(req.url), 'http://localhost').searchParams.get('file')
+      const file = workspaceFileOf(input)
+      const preview = await writes.previewInvoices({ fileName: file.fileName, bytes: file.bytes })
+      return { body: { ok: true, file: { relative: file.relative, size: file.size }, preview } }
+    })
+  }
+
+  /**
+   * `POST /invoices/import {sessionId, file, confirmationId?}`：整批导入工作区里的发票记录文件。
+   *
+   * 首次调用返回服务端的待确认摘要（不执行）；员工确认后带 `confirmationId` 重试。
+   * 文件每次都由 host 从工作区重读——确认凭据绑定文件字节，换了文件后端会作废。
+   */
+  async function invoiceImportRoute(req, res) {
+    return guarded(req, res, async () => {
+      const body = await readJsonBody(req)
+      const sessionId = sessionIdOf(body.sessionId)
+      const confirmationId =
+        typeof body.confirmationId === 'string' ? body.confirmationId.trim() : undefined
+      const file = workspaceFileOf(body.file)
+      const done = await writes.importInvoices(
+        { fileName: file.fileName, bytes: file.bytes },
+        { sessionId, confirmationId },
+      )
+      if (done.ok === false) {
+        return { body: { ok: true, needConfirmation: true, confirmation: done.confirmation } }
+      }
+      return { body: { ok: true, batch: done.batch } }
+    })
+  }
+
+  /** 工作区里的原件：路径边界与大小上限都走文档读取那一套（只读、不猜）。 */
+  function workspaceFileOf(input) {
+    const target = requireWorkspace()
+    const resolved = resolveWorkspaceFile(target.path, input)
+    return {
+      fileName: path.basename(resolved.absolute),
+      relative: resolved.relative,
+      size: resolved.size,
+      bytes: readFileSync(resolved.absolute),
+    }
+  }
+
+  /**
+   * 消费登记的对象归属：会话必须绑定一条报销填报任务（直报或备用金），
+   * 登记落在它的办理对象（报销单）上。
+   * @param {{ accountId: string }} identity
+   * @param {string} sessionId
+   * @returns {Promise<{ taskId: number, orderId: number, objectType: string }>}
+   */
+  async function requireEntryTarget(identity, sessionId) {
+    const scope = scopeOf(identity.accountId)
+    const binding = scope === null ? undefined : coordinator.lookupSession(sessionId, scope)
+    if (binding === undefined) {
+      throw new WorkspaceError(
+        409,
+        'session-not-bound',
+        '这条会话没有绑定任务：先在左侧选中报销填报任务，再登记消费',
+      )
+    }
+    let context = taskContext.of(sessionId)
+    if (context === undefined || context.objectId === null) {
+      const detail = await loadTaskDetail({ taskId: binding.taskId, client: agentClient() })
+      context = contextOf(detail)
+      taskContext.remember(sessionId, context)
+    }
+    if (!ENTRY_TASK_TYPES.includes(context.objectType ?? '') || context.objectId === null) {
+      throw new WorkspaceError(
+        409,
+        'surface-not-applicable',
+        `消费只能登记在报销填报任务上；任务 ${binding.taskId} 办理的是「${context.objectType ?? '(读不到)'}」`,
+      )
+    }
+    return { taskId: binding.taskId, orderId: context.objectId, objectType: context.objectType }
+  }
+
+  /** 收票/重验表单 → 助手通道请求：日期归一成 ISO 瞬间，币种本期固定人民币。 */
+  function invoiceInputOf(material) {
+    return {
+      invoiceNo: material.invoiceNo,
+      invoiceCode: material.invoiceCode ?? null,
+      issuedAt: instantOfDate(material.issuedAt, '开票日期'),
+      faceAmount: material.faceAmount,
+      faceCurrency: 'CNY',
+      buyerName: material.buyerName,
+      buyerTaxpayerNo: material.buyerTaxpayerNo,
+    }
+  }
+
+  /** 消费登记表单 → 助手通道请求。 */
+  function entryInputOf(material) {
+    return {
+      occurredAt: instantOfDate(material.occurredAt, '发生日期'),
+      amount: material.amount,
+      scene: material.scene,
+      expenseType: material.expenseType,
+      paymentMethod: material.paymentMethod,
+    }
+  }
+
+  /**
+   * 表单的 `yyyy-MM-dd` → 助手通道要的 ISO 瞬间，按 UTC 零点理解。
+   *
+   * 业务上这两个字段都是「日期」而不是时刻；取 UTC 零点能让日历日期在 UTC 与
+   * 北京时间两种渲染下都不变。格式不对或日期不存在（如 2026-02-30）就拒绝，
+   * 不顺延也不猜——开票日期错了验真对不上，发生日期错了消费会落到错误的期间。
+   */
+  function instantOfDate(dateText, label) {
+    if (typeof dateText !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
+      throw new WorkspaceError(400, 'bad-material', `${label}要写成 yyyy-MM-dd`)
+    }
+    const instant = new Date(`${dateText}T00:00:00Z`)
+    if (Number.isNaN(instant.getTime()) || instant.toISOString().slice(0, 10) !== dateText) {
+      throw new WorkspaceError(400, 'bad-material', `${label}不是有效日期`)
+    }
+    return instant.toISOString().replace(/\.\d{3}Z$/, '.000+00:00')
+  }
+
+  /**
    * `POST /proposals/settle {sessionId, proposalId, outcome}`：人采用或丢弃了提案。
    *
    * 采用**不写业务**：只是把卡片收起来，填表由浏览器本地完成。
@@ -1142,6 +1479,12 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
     // 只读浏览：打开本人申请列表的一页，或直接打开一笔申请详情。
     'applications',
     'application',
+    // 收票表单：票据板上的收票页（不依赖任务）。
+    'invoice-intake',
+    // 发票导入：工作区发票记录文件试算与整批入库（不依赖任务）。
+    'invoice-import',
+    // 流水导入：工作区文件试算与整批入库（不依赖任务）。
+    'statement-import',
   ])
 
   /**
@@ -1152,34 +1495,6 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
     const creatable = creatableFormSpecs()
     if (creatable.length === 0) throw new WorkspaceError(409, 'no-editable-form', '工作台现在没有可新建的表单')
     return creatable[0].objectType
-  }
-
-  /**
-   * 这条会话该用哪张表单：绑了任务就按那条任务的对象类型，否则按可新建的类型。
-   *
-   * 目标类型由 host 定，模型只能给字段值——提案与预填都不能替某个类型发明字段。
-   * @param {string} sessionId
-   * @returns {Promise<string>} 对象类型
-   */
-  async function formTypeOfSession(sessionId) {
-    const scope = scopeOf()
-    const binding = scope === null || coordinator === null ? undefined : coordinator.lookupSession(sessionId, scope)
-    if (binding !== undefined) return objectTypeOfTask(binding.taskId, sessionId)
-    return creatableType()
-  }
-
-  /**
-   * 某条任务的对象类型；事实快照不在内存里时按 taskId 补读一次（进程重启后仍成立）。
-   * @param {number} taskId
-   * @param {string} sessionId 读到的事实顺手记回这条会话的上下文
-   * @returns {Promise<string>}
-   */
-  async function objectTypeOfTask(taskId, sessionId) {
-    const context = taskContext.of(sessionId)
-    if (context !== undefined && context.objectType !== null) return requireFormSpec(context.objectType).objectType
-    const detail = await loadTaskDetail({ taskId, client: agentClient() })
-    taskContext.remember(sessionId, contextOf(detail))
-    return requireFormSpec(detail.objectType).objectType
   }
 
   /**
@@ -1202,7 +1517,7 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
         '这条会话没有绑定任务：先让员工在左侧选中要改的草稿任务，再打开修改表单',
       )
     }
-    return objectTypeOfTask(binding.taskId, sessionId)
+    return requireFormSpec(await objectTypeOfTaskId(binding.taskId, sessionId)).objectType
   }
 
   /**
@@ -1211,8 +1526,10 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
    * 表单去处要先把目标对象类型定下来（`new-application` 用可新建的类型，`edit-application`
    * 用指定或绑定任务的对象类型），预填字段再按那张表单的白名单清洗；没有可编辑表单就拒绝。
    * 只读浏览去处只带登记过的 viewKey 与校验后的参数：页面在重新读取后自行回报 applied。
+   *
+   * `surface` 只是登记表的标记（`openSurface` 带上它），浏览器按 `target` 切页，不依赖它。
    * @param {string} sessionId 发起导航的会话
-   * @param {{ target?: string, taskId?: number, form?: Record<string, string>, page?: number, size?: number, applicationId?: number }} request
+   * @param {{ target?: string, taskId?: number, form?: Record<string, string>, page?: number, size?: number, applicationId?: number, surface?: string }} request
    * @returns {Promise<{ target: string, taskId: number|null, objectType: string|null, form: Record<string, string>|null, viewKey: string|null, params: Record<string, number>|null, commandId: string }>}
    */
   async function navigate(sessionId, request = {}) {
@@ -1222,6 +1539,7 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
     if (!NAVIGATION_TARGETS.has(target)) {
       throw new WorkspaceError(400, 'bad-target', `不认识的工作台去处：${target || '(空)'}`)
     }
+    const surface = typeof request.surface === 'string' && request.surface !== '' ? request.surface : undefined
     const commandId = correlationId('nav')
     rememberNavigation(commandId, id)
     const taskIdRaw = Number(request.taskId)
@@ -1231,7 +1549,7 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
     }
     if (target === 'open-task') {
       const params = null
-      publish({ kind: 'navigate', sessionId: id, target, taskId, objectType: null, form: null, viewKey: null, params, commandId })
+      publish({ kind: 'navigate', sessionId: id, surface, target, taskId, objectType: null, form: null, viewKey: null, params, commandId })
       return { target, taskId, objectType: null, form: null, viewKey: null, params, commandId }
     }
     if (target === 'applications' || target === 'application') {
@@ -1250,13 +1568,37 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
         viewKey = 'application.detail'
         params = { applicationId }
       }
-      publish({ kind: 'navigate', sessionId: id, target, taskId: null, objectType: null, form: null, viewKey, params, commandId })
+      publish({ kind: 'navigate', sessionId: id, surface, target, taskId: null, objectType: null, form: null, viewKey, params, commandId })
       return { target, taskId: null, objectType: null, form: null, viewKey, params, commandId }
+    }
+    if (target === 'invoice-intake') {
+      // 收票不依赖任务：对象类型固定是 invoice，预填同样过表单白名单
+      const objectType = requireFormSpec('invoice').objectType
+      const fields = cleanFields(objectType, request.form)
+      const form = Object.keys(fields).length === 0 ? null : fields
+      const params = null
+      publish({ kind: 'navigate', sessionId: id, surface, target, taskId: null, objectType, form, viewKey: null, params, commandId })
+      return { target, taskId: null, objectType, form, viewKey: null, params, commandId }
+    }
+    if (target === 'invoice-import' || target === 'statement-import') {
+      // 导入页不依赖任务：页面只收一个工作区文件路径作预填，解析与校验在试算路由
+      const raw = request.form?.file
+      if (raw !== undefined && typeof raw !== 'string') {
+        throw new WorkspaceError(400, 'bad-file', '导入文件路径必须是字符串')
+      }
+      const file = typeof raw === 'string' ? raw.trim() : ''
+      if (file.length > 512 || file.includes('\0')) {
+        throw new WorkspaceError(400, 'bad-file', '导入文件路径不合法')
+      }
+      const form = file === '' ? null : { file }
+      const params = null
+      publish({ kind: 'navigate', sessionId: id, surface, target, taskId: null, objectType: null, form, viewKey: null, params, commandId })
+      return { target, taskId: null, objectType: null, form, viewKey: null, params, commandId }
     }
     const objectType = target === 'new-application' ? creatableType() : await editableTypeOf(id, taskId)
     const fields = cleanFields(objectType, request.form)
     const form = Object.keys(fields).length === 0 ? null : fields
-    publish({ kind: 'navigate', sessionId: id, target, taskId, objectType, form, viewKey: null, params: null, commandId })
+    publish({ kind: 'navigate', sessionId: id, surface, target, taskId, objectType, form, viewKey: null, params: null, commandId })
     return { target, taskId, objectType, form, viewKey: null, params: null, commandId }
   }
 
@@ -1345,28 +1687,303 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
   }
 
   /**
-   * 助手提一份「填表建议」（P4.3 草稿提案）。
-   *
-   * 只收**目标表单白名单**里的字段，其余一律丢弃——提案不能改别的表单状态。
-   * 提案只推给浏览器展示，**不写业务、不提交**；采用与否由人点，采用后也只改本地表单。
-   * @param {string} sessionId 提案所属会话（来自 agent.session.id）
-   * @param {Record<string, string>} fields
-   * @returns {Promise<{ proposalId: string, objectType: string, fields: Record<string, string> }>}
+   * 这个面只适用于登记的对象类型；`objectTypes` 为空表示不限。
+   * 有 `taskTypes` 时按任务对象类型核对（消费登记的表单对象是 `expenseEntry`，
+   * 但只能挂在报销填报任务上）。
+   * @param {import('./surfaces.mjs').Surface} surface
+   * @param {string|null} objectType
+   * @returns {string|null}
    */
-  async function proposeDraft(sessionId, fields) {
+  function requireSurfaceType(surface, objectType) {
+    const types = surface.taskTypes ?? surface.objectTypes
+    if (types.length === 0) return objectType
+    if (objectType === null || !types.includes(objectType)) {
+      throw new WorkspaceError(
+        409,
+        'surface-not-applicable',
+        `「${surface.title}」只适用于 ${types.join(' / ')}；` +
+          `当前这条任务办理的是「${objectType ?? '(读不到)'}」`,
+      )
+    }
+    return objectType
+  }
+
+  /**
+   * 打开某个界面要用的 taskId：给了就按给的（非法值直接拒，不静默回落到绑定任务），否则按会话绑定。
+   * @param {string} sessionId
+   * @param {{ taskId?: number }} params
+   * @returns {number}
+   */
+  function taskIdForSurface(sessionId, params) {
+    const raw = params.taskId
+    if (raw !== undefined && raw !== null) {
+      const taskId = Number(raw)
+      if (!Number.isSafeInteger(taskId) || taskId <= 0) {
+        throw new WorkspaceError(400, 'bad-task-id', `taskId 必须是正整数：${String(raw)}`)
+      }
+      return taskId
+    }
+    const scope = scopeOf()
+    const binding = scope === null || coordinator === null ? undefined : coordinator.lookupSession(sessionId, scope)
+    if (binding === undefined) {
+      throw new WorkspaceError(
+        409,
+        'session-not-bound',
+        '这条会话没有绑定任务：先让员工在左侧选中任务，或给出 taskId',
+      )
+    }
+    return binding.taskId
+  }
+
+  /**
+   * 某条任务的对象类型；**只有会话绑定的那条才顺手记回上下文**。
+   *
+   * 记错上下文会让 `targetAllowed` 拿别的任务的对象当成本会话的办理对象，所以按 taskId
+   * 打开别的任务时只读一次、不写回。
+   * @param {number} taskId
+   * @param {string} sessionId
+   * @returns {Promise<string|null>}
+   */
+  async function objectTypeOfTaskId(taskId, sessionId) {
+    const scope = scopeOf()
+    const binding = scope === null || coordinator === null ? undefined : coordinator.lookupSession(sessionId, scope)
+    const bound = binding !== undefined && binding.taskId === taskId
+    if (bound) {
+      const context = taskContext.of(sessionId)
+      if (context !== undefined && context.objectType !== null) return context.objectType
+    }
+    const detail = await loadTaskDetail({ taskId, client: agentClient() })
+    if (bound) taskContext.remember(sessionId, contextOf(detail))
+    return detail.objectType
+  }
+
+  /**
+   * 界面参数：模型给的是 JSON，这里只取登记里出现过的几个键；形状与取值由各处自己校验。
+   * @param {{ params?: Record<string, unknown> }} request
+   * @returns {{ taskId?: number, page?: number, size?: number, applicationId?: number, file?: unknown }}
+   */
+  function surfaceParamsOf(request) {
+    const raw = request.params !== null && typeof request.params === 'object' ? request.params : {}
+    return /** @type {{ taskId?: number, page?: number, size?: number, applicationId?: number, file?: unknown }} */ ({ ...raw })
+  }
+
+  /**
+   * 助手把任务转给 UI：按登记的界面打开工作台的那一面。
+   *
+   * 只做导航：**不带草稿、不发业务写**。可达条件按登记核对（这个面适用的对象类型、
+   * 任务 id 的形状）；表单去处仍由 `navigate` 决定目标类型与字段白名单。
+   * @param {string} sessionId 发起会话
+   * @param {{ surface?: string, params?: Record<string, unknown> }} [request]
+   * @returns {Promise<{ surface: string, target: string, taskId: number|null, objectType: string|null, form: Record<string, string>|null, viewKey: string|null, params: Record<string, number>|null, commandId: string }>}
+   */
+  async function openSurface(sessionId, request = {}) {
     const id = String(sessionId ?? '')
-    if (id === '') throw new WorkspaceError(400, 'no-session', '提案必须属于一条会话')
-    const objectType = await formTypeOfSession(id)
-    const clean = cleanFields(objectType, fields)
+    if (id === '') throw new WorkspaceError(400, 'no-session', '打开界面必须来自一条会话')
+    const surface = surfaceOf(request.surface)
+    const params = surfaceParamsOf(request)
+    if (surface.target === 'open-task') {
+      const taskId = taskIdForSurface(id, params)
+      if (surface.objectTypes.length > 0) requireSurfaceType(surface, await objectTypeOfTaskId(taskId, id))
+      return { surface: surface.id, ...(await navigate(id, { target: 'open-task', taskId, surface: surface.id })) }
+    }
+    if (surface.target === 'applications') {
+      return {
+        surface: surface.id,
+        ...(await navigate(id, { target: 'applications', page: params.page, size: params.size, surface: surface.id })),
+      }
+    }
+    if (surface.target === 'application') {
+      return {
+        surface: surface.id,
+        ...(await navigate(id, { target: 'application', applicationId: params.applicationId, surface: surface.id })),
+      }
+    }
+    if (surface.target === 'invoice-intake') {
+      requireSurfaceType(surface, requireFormSpec('invoice').objectType)
+      return { surface: surface.id, ...(await navigate(id, { target: 'invoice-intake', surface: surface.id })) }
+    }
+    if (surface.target === 'invoice-import' || surface.target === 'statement-import') {
+      // 导入页不依赖任务：文件路径只是页面预填，真正的路径校验在试算路由里
+      const file = typeof params.file === 'string' ? params.file.trim() : ''
+      return {
+        surface: surface.id,
+        ...(await navigate(id, {
+          target: surface.target,
+          surface: surface.id,
+          form: file === '' ? undefined : { file },
+        })),
+      }
+    }
+    if (surface.target === 'new-application') {
+      requireSurfaceType(surface, creatableType())
+      return { surface: surface.id, ...(await navigate(id, { target: 'new-application', surface: surface.id })) }
+    }
+    const taskId = params.taskId === undefined || params.taskId === null ? null : taskIdForSurface(id, params)
+    requireSurfaceType(surface, await editableTypeOf(id, taskId))
+    return { surface: surface.id, ...(await navigate(id, { target: 'edit-application', taskId: taskId ?? undefined, surface: surface.id })) }
+  }
+
+  /**
+   * 助手把已知内容作为草稿推给界面（P4.3 草稿提案 / 办理建议）。
+   *
+   * 形状由登记派生：表单面只收白名单里的字段，办理面只收登记过的动作（以及该动作要的
+   * 意见 / 流水）。**零业务写**：草稿只推给浏览器展示，采用与否由人点；落锤永远由人按。
+   * @param {string} sessionId 提案所属会话（来自 agent.session.id）
+   * @param {{ surface?: string, params?: Record<string, unknown>, draft?: unknown }} [request]
+   * @returns {Promise<{ proposalId: string, surface: string, objectType?: string, fields?: Record<string, string>, taskId?: number, action?: string, label?: string, comment?: string, statementIds?: number[]|null }>}
+   */
+  async function proposeSurface(sessionId, request = {}) {
+    const id = String(sessionId ?? '')
+    if (id === '') throw new WorkspaceError(400, 'no-session', '草稿必须属于一条会话')
+    const surface = surfaceOf(request.surface)
+    const shape = draftShapeOf(surface)
+    if (shape.fields === null && shape.actions.length === 0) {
+      throw new WorkspaceError(400, 'no-draft', `「${surface.title}」不收草稿：只能打开`)
+    }
+    const draft = request.draft
+    if (draft === null || typeof draft !== 'object' || Array.isArray(draft)) {
+      throw new WorkspaceError(400, 'bad-draft', '草稿必须是一个对象')
+    }
+    return shape.fields === null
+      ? proposeAction(id, surface, shape.actions, /** @type {Record<string, unknown>} */ (draft), surfaceParamsOf(request))
+      : proposeFields(id, surface, /** @type {Record<string, unknown>} */ (draft))
+  }
+
+  /**
+   * 表单面的填表建议：只收目标表单白名单里的字段，其余一律丢弃。
+   * @param {string} id 会话
+   * @param {import('./surfaces.mjs').Surface} surface
+   * @param {Record<string, unknown>} draft
+   * @returns {Promise<{ proposalId: string, surface: string, objectType: string, fields: Record<string, string> }>}
+   */
+  async function proposeFields(id, surface, draft) {
+    const declared = surface.objectTypes.find((type) => formSpecOf(type) !== null) ?? null
+    let objectType
+    if (surface.target === 'invoice-intake') {
+      // 收票不挂在任务上：目标类型就是登记的表单对象
+      objectType = requireSurfaceType(surface, declared)
+    } else if (surface.target === 'open-task') {
+      // 挂在任务上的表单面（消费登记）：会话必须先绑定一条这类任务
+      const bound = await objectTypeOfBoundTask(id)
+      if (bound === null) {
+        throw new WorkspaceError(
+          409,
+          'session-not-bound',
+          '这条会话没有绑定任务：先让员工在左侧选中报销填报任务，再推草稿',
+        )
+      }
+      requireSurfaceType(surface, bound)
+      objectType = declared
+    } else {
+      objectType = requireSurfaceType(surface, (await objectTypeOfBoundTask(id)) ?? creatableType())
+    }
+    const clean = cleanFields(objectType ?? '', draft)
     if (Object.keys(clean).length === 0) {
       const labels = requireFormSpec(objectType).fields.map((field) => field.label).join('、')
       throw new WorkspaceError(400, 'empty-proposal', `提案至少要给出${labels}中的一项`)
     }
     const proposalId = correlationId('proposal')
     proposals.set(id, { proposalId, objectType, fields: clean, at: new Date().toISOString() })
-    publish({ kind: 'draft-proposal', sessionId: id, proposalId, objectType, fields: clean })
-    return { proposalId, objectType, fields: clean }
+    publish({ kind: 'draft-proposal', sessionId: id, surface: surface.id, proposalId, objectType, fields: clean })
+    return { proposalId, surface: surface.id, objectType, fields: clean }
   }
+
+  /**
+   * 会话绑定任务的对象类型；没绑任务返回 null（不读后端）。
+   * @param {string} sessionId
+   * @returns {Promise<string|null>}
+   */
+  async function objectTypeOfBoundTask(sessionId) {
+    const scope = scopeOf()
+    const binding = scope === null || coordinator === null ? undefined : coordinator.lookupSession(sessionId, scope)
+    if (binding === undefined) return null
+    return objectTypeOfTaskId(binding.taskId, sessionId)
+  }
+
+  /**
+   * 办理面的建议：要办哪个动作、意见写什么、人工匹配建议勾哪几笔。
+   *
+   * 与填表建议同档：只推给浏览器展示，**零业务写**——员工点「展开办理」后界面才把意见
+   * 填进办理框，服务端摘要与落锤仍由他自己按。动作必须是服务端**此刻**给这条任务的，
+   * 会话必须绑着这条任务：模型给不了任务 id，也推不到别的任务上。
+   * @param {string} id 会话
+   * @param {import('./surfaces.mjs').Surface} surface
+   * @param {import('./surfaces.mjs').SurfaceAction[]} declarations 这个面登记过的动作
+   * @param {Record<string, unknown>} draft
+   * @param {{ taskId?: number }} params
+   * @returns {Promise<{ proposalId: string, surface: string, taskId: number, action: string, label: string, comment: string, statementIds: number[]|null }>}
+   */
+  async function proposeAction(id, surface, declarations, draft, params) {
+    const action = typeof draft.action === 'string' ? draft.action.trim() : ''
+    const declared = declarations.find((item) => item.action === action)
+    if (declared === undefined) {
+      throw new WorkspaceError(
+        400,
+        'unsupported-action',
+        `「${surface.title}」不收「${action || '(空)'}」这个动作：${declarations.map((item) => item.action).join('、')}`,
+      )
+    }
+    const text = typeof draft.text === 'string' ? draft.text.trim() : ''
+    if (declared.text !== undefined && text === '') {
+      throw new WorkspaceError(400, 'no-text', `「${action}」要给出${declared.text}原文`)
+    }
+    if (declared.text === undefined && text !== '') {
+      throw new WorkspaceError(
+        400,
+        'unexpected-text',
+        `「${action}」不收文字：这段文字不会进业务记录，别给`,
+      )
+    }
+    const statementIds = declared.statementIds === true ? statementIdsOf(draft.statementIds) : null
+    if (statementIds === null && draft.statementIds !== undefined && draft.statementIds !== null) {
+      throw new WorkspaceError(400, 'unexpected-statements', `「${action}」不带流水：只有人工匹配才选流水`)
+    }
+
+    await ready
+    const scope = scopeOf()
+    const binding = scope === null || coordinator === null ? undefined : coordinator.lookupSession(id, scope)
+    if (binding === undefined) {
+      throw new WorkspaceError(
+        409,
+        'session-not-bound',
+        '这条会话没有绑定任务：先让员工在左侧选中任务，再给办理建议',
+      )
+    }
+    const asked = params.taskId
+    if (asked !== undefined && asked !== null && Number(asked) !== binding.taskId) {
+      throw new WorkspaceError(
+        409,
+        'proposal-task-mismatch',
+        `建议只能推给会话绑定的任务 ${binding.taskId}，推不到任务 ${String(asked)}`,
+      )
+    }
+    const detail = await loadTaskDetail({ taskId: binding.taskId, client: agentClient() })
+    if (detail.blockedReason) throw new WorkspaceError(409, 'task-blocked', detail.blockedReason)
+    requireSurfaceType(surface, detail.objectType)
+    const offered = actionsOf(detail.detail).find((item) => item.action === action)
+    if (offered === undefined) {
+      throw new WorkspaceError(
+        409,
+        'action-not-offered',
+        `服务端此刻没有给这条任务「${action}」这个动作：可能已被办理或状态已变`,
+      )
+    }
+    const label = typeof offered.label === 'string' && offered.label !== '' ? offered.label : action
+    const proposalId = correlationId('action')
+    publish({
+      kind: 'action-proposal',
+      sessionId: id,
+      surface: surface.id,
+      proposalId,
+      taskId: binding.taskId,
+      action,
+      label,
+      comment: text,
+      ...(statementIds === null ? {} : { statementIds }),
+    })
+    return { proposalId, surface: surface.id, taskId: binding.taskId, action, label, comment: text, statementIds }
+  }
+
 
   /**
    * 人采用/丢弃提案：采用只是一次确认，不写业务。
@@ -1487,8 +2104,9 @@ export function createWorkspaceHost({ ctx, env = process.env, logger }) {
     taskSectionOf,
     targetAllowed,
     publishWrite,
-    proposeDraft,
+    proposeSurface,
     settleProposal,
+    openSurface,
     navigate,
     contextSize: () => taskContext.size,
     dispose: async () => {
@@ -1520,13 +2138,54 @@ function rejectUntrusted(ctx, req, res) {
 }
 
 /**
+ * 把配置的工作区目录落成会话落点。
+ *
+ * 有工作区注册表时按 canonical 路径复用或新建一个 DSH 工作区，会话用 `workspaceId` 创建
+ * （会话归属该工作区）；没有注册表（组合里没装 dsh-workspace）时退到 `cwd`——目录相同，
+ * 只是不归属任何工作区。两种情况会话的 cwd 都是这个目录，@ 候选与文件工具因此一致。
+ * @param {Record<string, any>} ctx
+ * @param {string} workspacePath 已 canonical 的工作区目录
+ * @param {{ warn: (message: string) => void, info?: (message: string) => void }|undefined} logger
+ * @returns {Promise<{ path: string, workspaceId: string | null }>}
+ */
+async function resolveWorkspaceTarget(ctx, workspacePath, logger) {
+  const registry = optionalService(ctx, 'workspaceRegistry')
+  if (registry === undefined || typeof registry.resolveByPath !== 'function' || typeof registry.create !== 'function') {
+    logger?.info?.(`rmb-workspace: 组合里没有工作区注册表，会话按 cwd 落在 ${workspacePath}`)
+    return { path: workspacePath, workspaceId: null }
+  }
+  let entity = await registry.resolveByPath(workspacePath)
+  if (entity === undefined) {
+    entity = await registry.create(workspacePath, path.basename(workspacePath))
+    logger?.info?.(`rmb-workspace: 已登记工作区 ${entity.path}（${entity.id}）`)
+  }
+  return { path: entity.path ?? workspacePath, workspaceId: entity.id ?? null }
+}
+
+/**
+ * 取一个可能没有声明的服务。
+ *
+ * cordis 的 ctx 是代理：访问未 inject 的服务属性会直接抛
+ * `cannot get property "x" without inject`，所以不能对可选服务用 `ctx.x`／`Reflect.get`；
+ * `ctx.get(name)` 在服务缺席时返回 undefined（严格模式只过滤未激活的提供者）。
+ * 测试里的 ctx 是普通对象，没有 `get`，退到属性访问。
+ * @param {Record<string, any>} ctx
+ * @param {string} name
+ * @returns {any}
+ */
+function optionalService(ctx, name) {
+  if (typeof ctx?.get === 'function') return ctx.get(name)
+  return ctx?.[name]
+}
+
+/**
  * 建一个任务会话，并用任务名命名。
  *
  * 会话由 host 创建（`sessionController.create`）而不是浏览器：ensure 才能在一次
  * 串行临界区里完成「查绑定 → 建会话 → 写绑定」，并发选择同一任务只建一个会话。
  * 命名失败不回滚会话——名字是给人认的，绑定才是事实。
  * @param {Record<string, any>} ctx
- * @param {{ title: string, taskId: number }} context
+ * @param {{ title: string, taskId: number, target: { path: string, workspaceId: string | null } }} context
  * @param {{ warn: (message: string) => void }|undefined} logger
  * @returns {Promise<string>}
  */
@@ -1535,9 +2194,13 @@ async function createTaskSession(ctx, context, logger) {
   if (controller === undefined || typeof controller.create !== 'function') {
     throw new WorkspaceError(503, 'no-session-controller', '没有 sessionController 服务：无法创建任务会话')
   }
+  // workspaceId 与 cwd 互斥（session.create 拒绝同时给）：有工作区归属就用它，否则只给目录
+  const request = context.target.workspaceId === null
+    ? { cwd: context.target.path }
+    : { workspaceId: context.target.workspaceId }
   let created
   try {
-    created = await controller.create({})
+    created = await controller.create(request)
   } catch (error) {
     throw new WorkspaceError(502, 'session-create-failed', `创建会话失败：${String(error?.message ?? error)}`)
   }

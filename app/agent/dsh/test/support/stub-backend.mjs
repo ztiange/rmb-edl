@@ -371,6 +371,24 @@ export async function startStubBackend({
   let fund = initialFund()
   /** 人工匹配收到的请求体：测试据此确认 statementIds 原样到了后端。 */
   const manualBodies = []
+  /** 收票/重验与消费登记收到的请求体：测试据此确认日期已归一成 ISO 瞬间。 */
+  const invoiceBodies = []
+  const entryBodies = []
+  /** 测试期间新收的票与登记的消费；reset() 清空。 */
+  const createdInvoices = []
+  const createdEntries = []
+  /** 流水试算/导入收到的文件（文件名与字节数）；reset() 清空。 */
+  const statementPreviewBodies = []
+  const statementImportBodies = []
+  /** 已导入批次；reset() 清空。 */
+  const statementBatches = []
+  /** 发票记录试算/导入收到的文件（文件名与字节数）；reset() 清空。 */
+  const invoicePreviewBodies = []
+  const invoiceImportBodies = []
+  /** 已导入的发票批次；reset() 清空。 */
+  const invoiceBatches = []
+  /** 重验后的票面覆盖（不改夹具常量）；reset() 清空。 */
+  const invoiceOverrides = new Map()
   /** 模拟令牌过期／被撤销：置 false 后所有端点回 401。 */
   let tokenValid = true
 
@@ -615,26 +633,32 @@ export async function startStubBackend({
 
   /** Facts.EntryList.items：used = 已被某一行用掉。 */
   function entryFacts() {
-    return ENTRIES.map((entry) => ({
+    return [...ENTRIES, ...createdEntries].map((entry) => ({
       ...entry,
       used: filing.lines.some((line) => line.entryId === entry.id),
     }))
   }
 
+  /** Facts.Invoice 的形状；重验后的票面以覆盖层为准。 */
+  function factOfInvoice(invoice) {
+    const merged = { ...invoice, ...(invoiceOverrides.get(invoice.id) ?? {}) }
+    return {
+      id: merged.id,
+      invoiceNo: merged.invoiceNo,
+      invoiceCode: merged.invoiceCode,
+      issuedAt: merged.issuedAt,
+      faceAmount: merged.faceAmount,
+      faceCurrency: merged.faceCurrency,
+      status: merged.status,
+      occupied: merged.takenByOther === true || filing.selected.includes(merged.id),
+      rejectionReason: merged.rejectionReason,
+      actions: merged.actions,
+    }
+  }
+
   /** Facts.InvoiceList.items：occupied 含本单自己选中的（后端口径）。 */
   function invoiceFacts() {
-    return INVOICES.map((invoice) => ({
-      id: invoice.id,
-      invoiceNo: invoice.invoiceNo,
-      invoiceCode: invoice.invoiceCode,
-      issuedAt: invoice.issuedAt,
-      faceAmount: invoice.faceAmount,
-      faceCurrency: invoice.faceCurrency,
-      status: invoice.status,
-      occupied: invoice.takenByOther || filing.selected.includes(invoice.id),
-      rejectionReason: invoice.rejectionReason,
-      actions: invoice.actions,
-    }))
+    return [...INVOICES, ...createdInvoices].map(factOfInvoice)
   }
 
   async function bodyOf(req) {
@@ -646,6 +670,103 @@ export async function startStubBackend({
       return JSON.parse(text)
     } catch {
       return {}
+    }
+  }
+
+  /** 原样读上传体：流水接口是 multipart，stub 只从中取文件名。 */
+  async function rawBody(req) {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    return Buffer.concat(chunks)
+  }
+
+  function fileNameOf(raw) {
+    const match = /filename="([^"]*)"/.exec(raw.toString('latin1'))
+    return match === null ? '' : match[1]
+  }
+
+  /** Facts.StatementPreview 的形状；文件名以 -bad 结尾的用来验证整批拒绝。 */
+  function statementPreviewOf(fileName) {
+    return {
+      asOf: now(),
+      fileName,
+      accountNo: '98990078801700003226',
+      accountName: '示例公司',
+      headerRowNo: 3,
+      total: 2,
+      newCount: 2,
+      duplicateCount: 0,
+      errorCount: 0,
+      items: [
+        {
+          rowNo: 4,
+          bankRef: 'BK-9101',
+          occurredAt: '2026-11-05T09:00:00Z',
+          amount: '4000.00',
+          currency: 'CNY',
+          fundDirection: 'payment',
+          kind: 'normal',
+          reason: null,
+        },
+        {
+          rowNo: 5,
+          bankRef: 'BK-9102',
+          occurredAt: '2026-11-08T10:00:00Z',
+          amount: '800.00',
+          currency: 'CNY',
+          fundDirection: 'refund',
+          kind: 'normal',
+          reason: null,
+        },
+      ],
+    }
+  }
+
+  /** Facts.InvoiceBatchPreview 的形状；文件名带 -mixed 时用来验证「有异常行会被整批拒绝」。 */
+  function invoicePreviewOf(fileName) {
+    const mixed = fileName.includes('-mixed')
+    return {
+      asOf: now(),
+      fileName,
+      headerRowNo: 2,
+      total: mixed ? 2 : 3,
+      newCount: mixed ? 1 : 3,
+      duplicateCount: 0,
+      errorCount: mixed ? 1 : 0,
+      items: [
+        {
+          rowNo: 3,
+          invoiceNo: 'DEV-INV-0001',
+          invoiceCode: '310021123456',
+          issuedAt: '2026-11-05T00:00:00Z',
+          amount: '134.50',
+          kind: 'newRow',
+          reason: null,
+        },
+        {
+          rowNo: 4,
+          invoiceNo: 'DEV-INV-0101',
+          invoiceCode: '310021123457',
+          issuedAt: '2026-11-08T00:00:00Z',
+          amount: '488.00',
+          kind: mixed ? 'error' : 'newRow',
+          reason: mixed ? '第4行：价税合计不可读' : null,
+        },
+      ].concat(
+        mixed
+          ? []
+          : [
+              {
+                rowNo: 5,
+                invoiceNo: 'DEV-INV-0102',
+                invoiceCode: '310021123458',
+                issuedAt: '2026-11-09T00:00:00Z',
+                amount: '199.90',
+                kind: 'newRow',
+                reason: null,
+              },
+            ],
+      ),
     }
   }
 
@@ -806,6 +927,184 @@ export async function startStubBackend({
     if (url.pathname === '/api/agent/invoices' && method === 'GET') {
       if (pools === 'forbidden') return json(403, { code: 'FORBIDDEN', message: '没有直报填报权限' })
       return json(200, { asOf: now(), items: invoiceFacts() })
+    }
+    // 公司登记：收票表单的默认购买方
+    if (url.pathname === '/api/agent/company' && method === 'GET') {
+      return json(200, {
+        asOf: now(),
+        configured: true,
+        fullName: '示例科技有限公司',
+        taxpayerNo: '91310000TEST',
+      })
+    }
+    // 收票：验真通过即准入；发票号以 -BAD 结尾的票用来验证「被拒」分支
+    if (url.pathname === '/api/agent/invoices' && method === 'POST') {
+      const body = await bodyOf(req)
+      invoiceBodies.push(body)
+      if (typeof body?.invoiceNo !== 'string' || body.invoiceNo === '') {
+        return json(400, { code: 'INVOICE_NO_REQUIRED', message: '发票号码必填' })
+      }
+      const rejected = body.invoiceNo.endsWith('-BAD')
+      const invoice = {
+        id: 7100 + createdInvoices.length,
+        invoiceNo: body.invoiceNo,
+        invoiceCode: body.invoiceCode ?? null,
+        issuedAt: body.issuedAt ?? null,
+        faceAmount: body.faceAmount ?? null,
+        faceCurrency: body.faceCurrency ?? 'CNY',
+        status: rejected ? 'rejected' : 'admitted',
+        rejectionReason: rejected ? '抬头不符' : null,
+        takenByOther: false,
+        actions: [],
+      }
+      createdInvoices.push(invoice)
+      return json(200, factOfInvoice(invoice))
+    }
+    const recheckMatch = url.pathname.match(/^\/api\/agent\/invoices\/(\d+)\/recheck$/)
+    if (recheckMatch !== null && method === 'POST') {
+      const id = Number(recheckMatch[1])
+      const body = await bodyOf(req)
+      invoiceBodies.push({ id, ...body })
+      const base = [...INVOICES, ...createdInvoices].find((item) => item.id === id)
+      if (base === undefined) return json(404, { code: 'INVOICE_NOT_FOUND', message: '票据不存在' })
+      invoiceOverrides.set(id, {
+        invoiceNo: body.invoiceNo ?? base.invoiceNo,
+        invoiceCode: body.invoiceCode ?? base.invoiceCode,
+        issuedAt: body.issuedAt ?? base.issuedAt,
+        faceAmount: body.faceAmount ?? base.faceAmount,
+        status: 'admitted',
+        rejectionReason: null,
+      })
+      return json(200, factOfInvoice(base))
+    }
+    // 消费登记：登记在指定的草稿报销单里
+    if (url.pathname === '/api/agent/entries' && method === 'POST') {
+      const body = await bodyOf(req)
+      entryBodies.push(body)
+      const filingId = Number(body?.filingId)
+      if (!Number.isSafeInteger(filingId) || filingId <= 0) {
+        return json(400, { code: 'FILING_REQUIRED', message: '消费登记须指定所属报销单（filingId）' })
+      }
+      const entry = {
+        id: 8100 + createdEntries.length,
+        filingId,
+        occurredAt: body.occurredAt ?? null,
+        amount: body.amount ?? null,
+        currency: 'CNY',
+        scene: body.scene ?? null,
+        expenseType: body.expenseType ?? null,
+        paymentMethod: body.paymentMethod ?? null,
+        used: false,
+        actions: [],
+      }
+      createdEntries.push(entry)
+      return json(200, entry)
+    }
+
+    // 流水导入（UC-13-01）：试算只读；导入是整批落锤，走会话内确认。
+    // 文件名以 -bad 结尾模拟「抬头未登记」的整批拒绝。
+    if (url.pathname === '/api/agent/statements/preview' && method === 'POST') {
+      const raw = await rawBody(req)
+      const fileName = fileNameOf(raw)
+      statementPreviewBodies.push({ fileName, size: raw.length })
+      if (fileName.endsWith('-bad.xlsx')) {
+        return json(400, {
+          code: 'UNREGISTERED_COMPANY_ACCOUNT',
+          message: '流水抬头账号不是已登记的公司账户，不予导入',
+        })
+      }
+      return json(200, statementPreviewOf(fileName))
+    }
+    if (url.pathname === '/api/agent/statements/import' && method === 'POST') {
+      const raw = await rawBody(req)
+      const fileName = fileNameOf(raw)
+      statementImportBodies.push({ fileName, size: raw.length })
+      if (fileName === '') return json(400, { code: 'FILE_REQUIRED', message: '导入须带流水文件' })
+      return requireConfirm(
+        {
+          action: 'importStatements',
+          objectType: 'statementBatch',
+          objectId: 0,
+          title: '导入银行流水',
+          items: [
+            { label: '文件', value: fileName },
+            { label: '明细', value: '2 笔（新增 2 / 重复 0 / 错误 0）' },
+            { label: '抬头账号', value: '98990078801700003226（示例公司）' },
+          ],
+        },
+        () => {
+          const batch = {
+            id: 3001 + statementBatches.length,
+            fileName,
+            accountNo: '98990078801700003226',
+            importedBy: '李四',
+            importedAt: now(),
+            result: 'imported',
+            newCount: 2,
+            duplicateCount: 0,
+            errorCount: 0,
+            errorMessage: null,
+            statementCount: 2,
+          }
+          statementBatches.push(batch)
+          return json(200, batch)
+        },
+      )
+    }
+    if (url.pathname === '/api/agent/statements/batches' && method === 'GET') {
+      return json(200, { asOf: now(), items: statementBatches })
+    }
+
+    // 发票记录批量导入（UC-16-01 V7）：试算只逐行分类；导入整批原子，走会话内确认。
+    // 文件名带 -mixed 模拟「有异常行」，由前端展示为整批会被拒。
+    if (url.pathname === '/api/agent/invoices/import/preview' && method === 'POST') {
+      const raw = await rawBody(req)
+      const fileName = fileNameOf(raw)
+      invoicePreviewBodies.push({ fileName, size: raw.length })
+      if (fileName.endsWith('-bad.xlsx')) {
+        return json(400, {
+          code: 'INVOICE_FILE_UNREADABLE',
+          message: '发票记录无法读取：缺少表头（发票号码 / 开票日期 / 价税合计 / 购买方名称）',
+        })
+      }
+      return json(200, invoicePreviewOf(fileName))
+    }
+    if (url.pathname === '/api/agent/invoices/import' && method === 'POST') {
+      const raw = await rawBody(req)
+      const fileName = fileNameOf(raw)
+      invoiceImportBodies.push({ fileName, size: raw.length })
+      if (fileName === '') return json(400, { code: 'INVOICE_FILE_REQUIRED', message: '导入须带发票记录文件' })
+      return requireConfirm(
+        {
+          action: 'importInvoices',
+          objectType: 'invoiceBatch',
+          objectId: 0,
+          title: '导入发票记录',
+          items: [
+            { label: '来源文件', value: fileName },
+            { label: '票据', value: '3 张，价税合计 822.40 CNY' },
+            { label: '导入后', value: '整批入库或整批拒绝；异常行会挡下整批，重复行只跳过' },
+          ],
+        },
+        () => {
+          const batch = {
+            id: 4001 + invoiceBatches.length,
+            fileName,
+            operator: '李四',
+            importedAt: now(),
+            result: 'stored',
+            newCount: 3,
+            duplicateCount: 0,
+            errorCount: 0,
+            errorMessage: null,
+          }
+          invoiceBatches.push(batch)
+          return json(200, batch)
+        },
+      )
+    }
+    if (url.pathname === '/api/agent/invoices/batches' && method === 'GET') {
+      return json(200, { asOf: now(), items: invoiceBatches })
     }
 
     // 报销填报（advanceFiling）
@@ -1202,6 +1501,17 @@ export async function startStubBackend({
       filing = initialFiling()
       fund = initialFund()
       manualBodies.length = 0
+      invoiceBodies.length = 0
+      entryBodies.length = 0
+      createdInvoices.length = 0
+      createdEntries.length = 0
+      statementPreviewBodies.length = 0
+      statementImportBodies.length = 0
+      statementBatches.length = 0
+      invoicePreviewBodies.length = 0
+      invoiceImportBodies.length = 0
+      invoiceBatches.length = 0
+      invoiceOverrides.clear()
       proposals.clear()
       tokenValid = true
     },
@@ -1211,6 +1521,20 @@ export async function startStubBackend({
     },
     /** 人工匹配收到的请求体（一次 428 + 一次重试各记一条）。 */
     manualBodies,
+    /** 收票/重验收到的请求体（重验额外带票据 id）。 */
+    invoiceBodies,
+    /** 消费登记收到的请求体。 */
+    entryBodies,
+    /** 流水试算/导入收到的文件（文件名与字节数）。 */
+    statementPreviewBodies,
+    statementImportBodies,
+    /** 已导入批次。 */
+    statementBatches,
+    /** 发票记录试算/导入收到的文件（文件名与字节数）。 */
+    invoicePreviewBodies,
+    invoiceImportBodies,
+    /** 已导入的发票批次。 */
+    invoiceBatches,
     close: () => new Promise((resolve) => server.close(() => resolve())),
   }
 }

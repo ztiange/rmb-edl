@@ -75,6 +75,24 @@ package rmb.domain.fundexecution {
             assertEquals(0, returned.amount.amount.compareTo(new BigDecimal('200')))
         }
 
+        // 人员主数据账号带空格、银行文件账号无空格 → 候选可取、核对成立，导入与主数据原值都不改写（UC-13-02 §7，2026-12-09）。
+        test-op confirmsWhenCounterpartyAccountDiffersOnlyInSpaces() : void {
+            // 1. 准备对方账号带空格的已办理安排
+            val arrangement := newDeclaredArrangementWithAccount('6222 0202 0000 1234')
+
+            // 2. 导入同账号无空格的流水 → 候选列表可取到该流水，即使没有任何精确字符串匹配
+            val statement := importStatementWithAccount('UC1302-SPACE', '-1000', '6222020200001234')
+            val candidates := confirmationService.candidatesFor(arrangement)
+            assertEquals(1, candidates.size)
+            assertEquals(statement, candidates.get(0))
+
+            // 3. 确认成立 → 匹配组有效，双方账号原值保持导入/主数据时的样子
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '验收出纳', new Date())
+            assertTrue(matchedGroup.isActive)
+            assertEquals('6222020200001234', statement.counterpartyAccount)
+            assertEquals('6222 0202 0000 1234', arrangement.counterpartyAccount)
+        }
+
         // 有权限的有效匹配可解除并重新匹配；付款匹配不因登记放款而禁止解除（UC-13-02 V7、§7.3、REV-EXP-54）。
         test-op releasesPaymentMatchBeforeAndAfterRegistration() : void {
             // 1. 建立有效匹配，并为办理账号配置解除资金匹配动作
@@ -119,13 +137,17 @@ package rmb.domain.fundexecution {
         }
 
         private op newDeclaredArrangement() : FundArrangement {
+            newDeclaredArrangementWithAccount('6222-UC1302')
+        }
+
+        private op newDeclaredArrangementWithAccount(account : String) : FundArrangement {
             // 备用金提交前必须已有财务审批人（UC-11-05），本用例只关心放款后的资金确认
             ensureFinanceApprover()
             ensureCashier()
             val employee := employeeDAO.^create('UC1302-' + java.util.UUID.randomUUID.toString, '验收申请人')
             val costCenter := 'CC-' + employee.employeeId
             val amount := money('1000')
-            employeeDAO.updateReceivingAccount(employee.employeeId, '6222-UC1302', employee.name)
+            employeeDAO.updateReceivingAccount(employee.employeeId, account, employee.name)
             assignmentDAO.grant(employee.employeeId, costCenter)
             quotaDAO.^create(employee.employeeId, 'CNY', money('1000'), 3, money('1000'))
             budgetDAO.^create(costCenter, 'CNY', money('1000'))
@@ -154,9 +176,13 @@ package rmb.domain.fundexecution {
 
 
         private op importStatement(bankRef : String, signedAmount : String) : BankStatement {
+            importStatementWithAccount(bankRef, signedAmount, '6222-UC1302')
+        }
+
+        private op importStatementWithAccount(bankRef : String, signedAmount : String, counterpartyAccount : String) : BankStatement {
             val row := new BankStatementRow
             row.bankRef := bankRef
-            row.counterpartyAccount := '6222-UC1302'
+            row.counterpartyAccount := counterpartyAccount
             row.counterpartyName := '验收申请人'
             // 测试简写：负数代表付款、正数代表收款；模型按「正数金额 + 方向」存储（REV-EXP-43）。
             val value := new BigDecimal(signedAmount)

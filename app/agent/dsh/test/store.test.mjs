@@ -141,6 +141,157 @@ test('打开修改表单期间详情换了对象：迟到的前置事实不再�
   assert.equal(store.getState().editing, null)
 })
 
+test('落锤后任务已离开清单：先刷新清单，不再补读已办结任务的详情', async (t) => {
+  const store = new WorkbenchStore()
+  store.set({ selection: { phase: 'ready', taskId: 3, detail: detailOf(12) }, sessionId: 's3' })
+  const calls = []
+  useFetch(t, async (url, init) => {
+    calls.push(`${init.method ?? 'GET'} ${url}`)
+    if (url.endsWith('/rmb/workspace/confirm')) return jsonResponse({ ok: true, needConfirmation: false })
+    if (url.endsWith('/rmb/workspace/tasks')) {
+      return jsonResponse({ ok: true, asOf: '2026-12-08T00:00:00Z', items: [] })
+    }
+    throw new Error(`未预期的请求：${url}`)
+  })
+
+  // 落锤成功即办结任务；清单返回空表示这条任务已经离开
+  await store.confirm('declare')
+
+  assert.equal(calls.some((call) => /\/rmb\/workspace\/tasks\/\d+$/.test(call)), false)
+  assert.equal(store.getState().selection.taskId, null)
+})
+
+test('会话里落锤让任务离开清单：先刷新清单，不再补读已办结任务的详情', async (t) => {
+  const sources = []
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url
+      sources.push(this)
+    }
+    close() {}
+  }
+  globalThis.EventSource = FakeEventSource
+  t.after(() => {
+    delete globalThis.EventSource
+  })
+
+  const store = new WorkbenchStore()
+  store.watchServerChanges()
+  store.set({ selection: { phase: 'ready', taskId: 3, detail: detailOf(12) }, sessionId: 's3' })
+  const calls = []
+  useFetch(t, async (url, init) => {
+    calls.push(`${init.method ?? 'GET'} ${url}`)
+    if (url.endsWith('/rmb/workspace/tasks')) {
+      return jsonResponse({ ok: true, asOf: '2026-12-08T00:00:00Z', items: [] })
+    }
+    throw new Error(`未预期的请求：${url}`)
+  })
+
+  // 落锤发生在会话里（不是页面点的）：host 的写通知命中当前任务，而这条任务已经办结离开清单
+  sources.at(-1).onmessage({
+    data: JSON.stringify({ kind: 'task-changed', taskId: 3, at: '2026-12-08T00:00:00Z' }),
+  })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+
+  assert.equal(calls.some((call) => /\/rmb\/workspace\/tasks\/\d+$/.test(call)), false)
+  assert.equal(store.getState().selection.taskId, null)
+})
+
+test('办理建议：只收当前会话、当前任务的建议，收下时不发任何请求', async (t) => {
+  const sources = []
+  class FakeEventSource {
+    constructor(url) {
+      this.url = url
+      sources.push(this)
+    }
+    close() {}
+  }
+  globalThis.EventSource = FakeEventSource
+  t.after(() => {
+    delete globalThis.EventSource
+  })
+
+  const store = new WorkbenchStore()
+  store.watchServerChanges()
+  store.set({ selection: { phase: 'ready', taskId: 3, detail: detailOf(12) }, sessionId: 's3' })
+  const calls = []
+  useFetch(t, async (url, init) => {
+    calls.push(`${init.method ?? 'GET'} ${url}`)
+    throw new Error(`办理建议不该发请求：${url}`)
+  })
+
+  const source = sources.at(-1)
+  // 别的会话、别的任务的建议不收：不能把建议展开到当前这条任务的办理框里
+  source.onmessage({
+    data: JSON.stringify({
+      kind: 'action-proposal',
+      sessionId: 'other',
+      proposalId: 'action-1',
+      taskId: 3,
+      action: 'reject',
+      label: '驳回',
+      comment: '事由需要详细一些',
+      at: '2026-12-08T00:00:00Z',
+    }),
+  })
+  source.onmessage({
+    data: JSON.stringify({
+      kind: 'action-proposal',
+      sessionId: 's3',
+      proposalId: 'action-2',
+      taskId: 9,
+      action: 'reject',
+      label: '驳回',
+      comment: '事由需要详细一些',
+      at: '2026-12-08T00:00:00Z',
+    }),
+  })
+  assert.equal(store.getState().actionProposal, null)
+
+  source.onmessage({
+    data: JSON.stringify({
+      kind: 'action-proposal',
+      sessionId: 's3',
+      proposalId: 'action-3',
+      taskId: 3,
+      action: 'reject',
+      label: '驳回',
+      comment: '事由需要详细一些',
+      at: '2026-12-08T00:00:00Z',
+    }),
+  })
+  assert.deepEqual(store.getState().actionProposal, {
+    sessionId: 's3',
+    proposalId: 'action-3',
+    taskId: 3,
+    action: 'reject',
+    label: '驳回',
+    comment: '事由需要详细一些',
+    statementIds: [],
+  })
+  assert.deepEqual(calls, [], '收建议本身不是落锤')
+
+  // 匹配建议带一组流水：只预选进匹配编辑器，仍不发任何请求
+  source.onmessage({
+    data: JSON.stringify({
+      kind: 'action-proposal',
+      sessionId: 's3',
+      proposalId: 'action-4',
+      taskId: 3,
+      action: 'matchManual',
+      label: '人工匹配流水',
+      comment: '',
+      statementIds: [7001, 7002],
+      at: '2026-12-08T00:00:00Z',
+    }),
+  })
+  assert.deepEqual(store.getState().actionProposal?.statementIds, [7001, 7002])
+  assert.deepEqual(calls, [], '匹配建议同样不是落锤')
+
+  store.dismissActionProposal()
+  assert.equal(store.getState().actionProposal, null)
+})
+
 test('同一条导航指令并发投递只执行一次、只回执一次，重放不再执行', async (t) => {
   const store = new WorkbenchStore()
   const apps = pending()

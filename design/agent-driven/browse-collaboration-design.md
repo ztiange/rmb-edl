@@ -25,7 +25,7 @@
 | 位置 | 当前能力 | 本设计需要补齐 |
 | --- | --- | --- |
 | [助手服务申请查询](../../app/agent/server/src/main/java/rmb/agent/authorder/AdvanceApplicationController.java) | 列表按本人员工身份、ID 倒序分页；详情复核本人所有权；两者均受读能力和业务权限保护 | 直接复用两条 GET 查询。首版登记参数限于现有能力 |
-| [DSH 工具](../../app/agent/dsh/index.js) | rmb_applications、rmb_application 读取列表／详情；rmb_open 已支持新建、编辑、打开任务 | 关联查询结果与可打开的视图，为明确要求打开的请求派发浏览命令 |
+| [DSH 工具](../../app/agent/dsh/index.js) | rmb_applications、rmb_application 读取列表／详情；由 [surfaces.mjs](../../app/agent/dsh/lib/workspace/surfaces.mjs) 登记生成的 `rmb_ui_application_list` / `rmb_ui_application_detail` / `rmb_ui_application_new` / `rmb_ui_application_edit` 已能导航到列表、详情、新建与修改 | 关联查询结果与可打开的视图，为明确要求打开的请求派发浏览命令 |
 | [Host 路由](../../app/agent/dsh/lib/workspace/routes.mjs)与[任务绑定](../../app/agent/dsh/lib/workspace/binding.mjs) | 现有工作台路由、导航通知和任务范围校验 | 登记只读视图与引用解析器，校验普通页面会话归属，接收 UI 加载回应 |
 | [工作台页面](../../app/agent/dsh/src/client/index.tsx)与[状态管理](../../app/agent/dsh/src/client/store.ts) | 备用金菜单为占位页；工作台已有导航、区分页面／任务会话和显式发送表单草稿的入口 | 接入真实列表与详情、引用选择、待发问题和查询入口。草稿交接发送字段值，实体提问发送对象引用 |
 

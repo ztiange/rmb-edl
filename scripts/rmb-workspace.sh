@@ -16,7 +16,11 @@
 # 约定：
 #   - 端口与数据库名来自 scripts/rmb-slot.sh（worktree 隔离），不写死；
 #   - 助手令牌按账号签发，缓存在 $RMB_WS_STATE/tokens/，过期（默认 24h）后自动重签；
-#   - DSH 实例的入口 URL 带一次性 token，每次重启都会变，脚本把最新地址写进 state/urls.txt。
+#   - DSH 实例的入口 URL 带一次性 token，每次重启都会变，脚本把最新地址写进 state/urls.txt；
+#   - 工作区目录是启动配置：RMB_WORKSPACE_DIR（绝对路径）给两个实例共用的工作区，
+#     RMB_WORKSPACE_DIR_E1001 / RMB_WORKSPACE_DIR_E1002 按账号覆盖。未配置时实例照常起，
+#     但工作台会明说「未配置工作区」并不新建会话（不静默落到仓库根）。
+#   - 实例以只读沙箱启动（DSH_PERMISSION_MODE=read-only）；bash 每条命令仍要员工在会话里批准。
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -33,6 +37,8 @@ AGENT_PORT="${RMB_AGENT_PORT:-8082}"
 API_BASE="http://127.0.0.1:$AGENT_PORT"
 WEB_BASE="http://127.0.0.1:$WEB_PORT"
 PROFILE="${RMB_WS_PROFILE:-rmb-workspace}"
+# 工作区启动配置（见文件头「约定」）
+WORKSPACE_DIR="${RMB_WORKSPACE_DIR:-}"
 # 两个工作台实例：一个申请人、一个审批人/出纳（本机单用户模型下每人一个实例）
 INSTANCES=("E1001:5810:张三:E1001dev1" "E1002:5801:李四:E1002dev2")
 
@@ -191,10 +197,19 @@ start_instance() {
   # 模型凭据：软链到用户自己的 DSH 凭据，不复制密钥
   [ -e "$home/.credentials.yaml" ] || ln -sf "$HOME/.dsh/.credentials.yaml" "$home/.credentials.yaml" 2>/dev/null || true
 
+  # 工作区：账号级覆盖优先，否则用共用配置；空值等于「未配置」（工作台会明说）
+  local workspace_var="RMB_WORKSPACE_DIR_$account"
+  local workspace="${!workspace_var:-$WORKSPACE_DIR}"
+  # 记下本次启动解析到的工作区：status 往往在另一个 shell 里跑，不能指望它带着同样的 env
+  mkdir -p "$STATE/workdirs"
+  printf '%s' "$workspace" > "$STATE/workdirs/$account"
+
   info "${account}：启动工作台（端口 ${port}）"
   (
     cd "$ROOT"
     DSH_HOME="$home" \
+    DSH_PERMISSION_MODE=read-only \
+    RMB_WORKSPACE_DIR="$workspace" \
     RMB_AGENT_BASE="$API_BASE" \
     RMB_AGENT_TOKEN="$token" \
     RMB_AGENT_ACCOUNT="$account" \
@@ -249,6 +264,16 @@ cmd_status() {
     local account="${spec%%:*}"; local rest="${spec#*:}"; local port="${rest%%:*}"
     if listening "$port"; then printf '%-14s %-6s ✅ 在听\n' "$account 工作台" "$port"
     else printf '%-14s %-6s ❌ 没起\n' "$account 工作台" "$port"; ok=1; fi
+  done
+  echo
+  echo "工作区（启动配置）："
+  for spec in "${INSTANCES[@]}"; do
+    local account="${spec%%:*}"
+    local account_var="RMB_WORKSPACE_DIR_$account"
+    local dir="${!account_var:-$WORKSPACE_DIR}"
+    if [ -z "$dir" ] && [ -f "$STATE/workdirs/$account" ]; then dir="$(cat "$STATE/workdirs/$account")"; fi
+    if [ -n "$dir" ]; then printf '  %-6s %s\n' "$account" "$dir"
+    else printf '  %-6s 未配置（不新建会话；设置 RMB_WORKSPACE_DIR）\n' "$account"; fi
   done
   echo
   echo "入口地址（已逐个验证）："

@@ -367,6 +367,82 @@ class AgentStaffApiTest {
                 .andExpect(jsonPath("$.items[0].statementCount").value(1));
     }
 
+    // 发票记录批量导入（UC-16-01 V7、REV-EXP-59）：上传文件 → 服务端解析并试算 → 确认后整批入库 → 批次可查；
+    // 不可读文件受理前拒绝，不产生批次。
+    @Test
+    void previewsAndImportsInvoiceRecordsFromUploadedFile() throws Exception {
+        newEmployee("S3002", "赵六", false);
+        String token = token("S3002");
+        taxVerifyDAO.create("DEV-INV-0001", true);
+        taxVerifyDAO.create("DEV-INV-0101", true);
+
+        String[][] rows = {
+                {"DEV-INV-0001", "310021123456", "2026-11-02", "134.5", "示例公司", "91310000TEST"},
+                {"DEV-INV-0101", "310021123457", "2026-11-02", "488", "示例公司", "91310000TEST"}};
+
+        // 1. 字节不可读 → 受理前拒绝（REV-EXP-59），尚无批次
+        mockMvc.perform(multipart("/api/agent/invoices/import/preview")
+                        .file(new MockMultipartFile("file", "损坏的发票记录.xlsx", "application/octet-stream",
+                                new byte[] {1, 2, 3}))
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVOICE_FILE_UNREADABLE"));
+
+        // 2. 试算：服务端解析出两行可入库票据，回显来源文件与统计，不落库
+        mockMvc.perform(multipart("/api/agent/invoices/import/preview")
+                        .file(invoiceRecordFile("发票记录-正常.xlsx", rows))
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.fileName").value("发票记录-正常.xlsx"))
+                .andExpect(jsonPath("$.headerRowNo").value(1))
+                .andExpect(jsonPath("$.total").value(2))
+                .andExpect(jsonPath("$.newCount").value(2))
+                .andExpect(jsonPath("$.duplicateCount").value(0))
+                .andExpect(jsonPath("$.errorCount").value(0))
+                .andExpect(jsonPath("$.items[0].kind").value("newRow"));
+        mockMvc.perform(get("/api/agent/invoices/batches").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+
+        // 3. 确认后导入 → 整批入库
+        mockMvc.perform(multipart("/api/agent/invoices/import")
+                        .file(invoiceRecordFile("发票记录-正常.xlsx", rows))
+                        .header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.result").value("stored"))
+                .andExpect(jsonPath("$.newCount").value(2))
+                .andExpect(jsonPath("$.duplicateCount").value(0));
+
+        // 4. 批次可查：来源文件名、导入人与结果
+        mockMvc.perform(get("/api/agent/invoices/batches").header(BEARER, "Bearer " + token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items[0].fileName").value("发票记录-正常.xlsx"))
+                .andExpect(jsonPath("$.items[0].operator").value("赵六"))
+                .andExpect(jsonPath("$.items[0].result").value("stored"))
+                .andExpect(jsonPath("$.items[0].newCount").value(2));
+    }
+
+    // 发票记录清单：发票号码 / 发票代码 / 开票日期 / 价税合计 / 购买方名称 / 购买方税号（REV-EXP-59）。
+    private MockMultipartFile invoiceRecordFile(String fileName, String[][] rows) throws IOException {
+        try (XSSFWorkbook workbook = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = workbook.createSheet("发票记录");
+            Row titleRow = sheet.createRow(0);
+            String[] columns = {"发票号码", "发票代码", "开票日期", "价税合计", "购买方名称", "购买方税号"};
+            for (int index = 0; index < columns.length; index++) {
+                titleRow.createCell(index).setCellValue(columns[index]);
+            }
+            for (int rowIndex = 0; rowIndex < rows.length; rowIndex++) {
+                Row row = sheet.createRow(rowIndex + 1);
+                for (int column = 0; column < rows[rowIndex].length; column++) {
+                    row.createCell(column).setCellValue(rows[rowIndex][column]);
+                }
+            }
+            workbook.write(out);
+            return new MockMultipartFile("file", fileName,
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", out.toByteArray());
+        }
+    }
+
     // 按 UC-13-01 §7.1 的样例形态构造单 sheet xlsx：抬头账号/账户名称 + 明细表头 + 数据行。
     // 用 xlsx（不是 xls）是因为员工从网银导出的就是 xlsx，解析器两种都要吃得下。
     private MockMultipartFile statementFile(String fileName, String accountNo, String[][] rows) throws IOException {

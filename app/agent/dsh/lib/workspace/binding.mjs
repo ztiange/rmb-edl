@@ -15,7 +15,13 @@ import { bindingKeyOf, WorkspaceError } from './contract.mjs'
 /** 领域名（`UNIT_NAME_RE`：小写字母开头，只含小写字母／数字／下划线）。 */
 export const DOMAIN_NAME = 'rmb_task_binding'
 
-/** 领域版本：记录 schema 变化时递增，并声明 compatibleVersions。 */
+/**
+ * 领域版本：记录 schema 变化时递增，并声明 compatibleVersions。
+ *
+ * 新增字段（workspace）与新的 origin 取值都是**向后兼容**的：旧记录照旧能通过校验，
+ * 所以版本保持 1 不动——单文档布局按版本严格相等打开（`stored version != expected`），
+ * 盲目递增会让已存的绑定打不开。
+ */
 export const DOMAIN_VERSION = 1
 
 /**
@@ -63,7 +69,7 @@ async function bindingSpec() {
   ])
   const sessionSchema = z.object({
     sessionId: z.string().min(1).max(128),
-    origin: z.enum(['ensure', 'new']),
+    origin: z.enum(['ensure', 'new', 'workspace']),
     createdAt: z.string().min(1),
   })
   const bindingSchema = z.object({
@@ -75,6 +81,8 @@ async function bindingSpec() {
     defaultSessionId: z.string().min(1).max(128),
     sessions: z.array(sessionSchema).min(1),
     supersededFingerprint: z.string().nullable(),
+    // 工作区根：旧记录没有这个字段，所以必须可选；缺了按「工作区未知」处理（下次选择任务时补建会话）
+    workspace: z.string().min(1).optional(),
     createdAt: z.string().min(1),
     updatedAt: z.string().min(1),
   })

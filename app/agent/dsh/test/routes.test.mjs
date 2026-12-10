@@ -8,7 +8,12 @@
 import { test, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createWorkspaceHost } from '../lib/workspace/routes.mjs'
+import { uiToolSpecs } from '../lib/workspace/surfaces.mjs'
 import {
   STUB_APPLICATIONS,
   STUB_BALANCE_ID,
@@ -26,6 +31,11 @@ after(() => backend.close())
 process.env.RMB_AGENT_BASE = backend.url
 process.env.RMB_AGENT_TOKEN = TOKEN
 process.env.RMB_AGENT_ACCOUNT = 'E1002'
+
+/** 工作区必须是真实存在的目录（host 启动时 realpath + stat）；测试结束后删掉。 */
+const WORKSPACE_DIR = realpathSync(mkdtempSync(path.join(tmpdir(), 'rmb-ws-test-')))
+process.env.RMB_WORKSPACE_DIR = WORKSPACE_DIR
+after(() => rmSync(WORKSPACE_DIR, { recursive: true, force: true }))
 
 /** 假存储领域；传入 rows 就多个 host 共用同一份绑定（模拟「进程重启、存储还在」）。 */
 function fakeStorageDomain(rows = new Map()) {
@@ -55,23 +65,37 @@ function fakeStorageDomain(rows = new Map()) {
   }
 }
 
-function hostOf({ rejection, env = process.env, storageDomain = fakeStorageDomain() } = {}) {
+function hostOf({ rejection, env = process.env, storageDomain = fakeStorageDomain(), cordisProxy = false } = {}) {
   const created = []
   let n = 0
-  const ctx = {
+  const services = {
     storageDomain,
     connection: { requestRejection: () => rejection },
     sessionController: {
-      create: async () => {
+      create: async (spec) => {
         n += 1
         const sessionId = `session-${n}`
-        created.push(sessionId)
+        created.push({ sessionId, ...spec })
         return { sessionId }
       },
       rename: async ({ sessionId, title }) => ({ title, seq: 0, sessionId }),
       inspect: async () => undefined,
     },
   }
+  // 模拟 cordis 的 ctx 代理：未 inject 的服务属性访问会直接抛错；只有 get(name) 能安全探测
+  const ctx = cordisProxy
+    ? new Proxy(
+      {},
+      {
+        get(target, prop) {
+          if (prop === 'get') return (name) => services[name]
+          if (typeof prop === 'symbol') return undefined
+          if (prop in services) return services[prop]
+          throw new Error(`cannot get property "${String(prop)}" without inject`)
+        },
+      },
+    )
+    : services
   const host = createWorkspaceHost({ ctx, env, logger: { warn() {}, info() {} } })
   return { host, created }
 }
@@ -130,6 +154,10 @@ test('GET /status 报告身份与令牌，不发令牌本身', async () => {
   assert.equal(res.body.accountId, 'E1002')
   assert.equal(res.headers['cache-control'], 'no-store')
   assert.ok(!JSON.stringify(res.body).includes(TOKEN), '状态响应里不能出现令牌')
+  assert.equal(res.body.workspace.configured, true)
+  assert.equal(res.body.workspace.path, WORKSPACE_DIR)
+  assert.equal(res.body.workspace.workspaceId, null, '测试组合没有工作区注册表 → 只按 cwd 落会话')
+  assert.equal(res.body.workspace.error, null)
 })
 
 test('GET /tasks 返回归一化的任务壳', async () => {
@@ -140,6 +168,34 @@ test('GET /tasks 返回归一化的任务壳', async () => {
   assert.equal(res.body.items[0].taskType, 'advanceApproval')
 })
 
+test('cordis 代理 ctx：未 inject 的 workspaceRegistry 不能让 host 挂掉，退回 cwd 落会话', async () => {
+  const { host, created } = hostOf({ cordisProxy: true })
+  await host.ready
+  const status = await call(host, 'GET', '/rmb/workspace/status')
+  assert.equal(status.status, 200)
+  assert.equal(status.body.workspace.configured, true, '工作区已配置；可选服务缺席不影响就绪')
+  assert.equal(status.body.workspace.workspaceId, null)
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
+  assert.equal(selected.status, 200)
+  assert.equal(created[0].cwd, WORKSPACE_DIR)
+})
+
+test('未配置工作区 → 状态如实报告，选择任务 503，且不建会话', async () => {
+  const env = { ...process.env }
+  delete env.RMB_WORKSPACE_DIR
+  const { host, created } = hostOf({ env })
+  await host.ready
+  const status = await call(host, 'GET', '/rmb/workspace/status')
+  assert.equal(status.status, 200)
+  assert.equal(status.body.workspace.configured, false)
+  assert.equal(status.body.workspace.error.code, 'workspace-not-configured')
+
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
+  assert.equal(selected.status, 503)
+  assert.equal(selected.body.code, 'workspace-not-configured')
+  assert.equal(created.length, 0)
+})
+
 test('POST /select 一次拿到详情 + 绑定 + 会话，且不自动发 prompt', async () => {
   const { host, created } = hostOf()
   const res = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
@@ -148,6 +204,10 @@ test('POST /select 一次拿到详情 + 绑定 + 会话，且不自动发 prompt
   assert.equal(res.body.binding.defaultSessionId, 'session-1')
   assert.equal(res.body.reused, false)
   assert.equal(created.length, 1)
+  // 会话落在启动配置的工作区目录上，而不是进程 cwd（仓库根）
+  assert.equal(created[0].cwd, WORKSPACE_DIR)
+  assert.equal(created[0].workspaceId, undefined, 'workspaceId 与 cwd 互斥')
+  assert.equal(res.body.binding.workspace, WORKSPACE_DIR)
   // 有 requiresConfirmation 的动作 → 给人类确认入口（页面通道）
   assert.equal(typeof res.body.confirm.url, 'string')
 })
@@ -368,6 +428,152 @@ test('写成功后推结构化变化通知（SSE + taskId）', async () => {
   assert.equal(chunks.length, 0)
 })
 
+test('办理建议：按登记的界面推，零业务写；动作、意见与流水都过 host 核对', async () => {
+  const { host } = hostOf()
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
+  const sessionId = selected.body.binding.defaultSessionId
+
+  const chunks = []
+  const req = Object.assign(new EventEmitter(), { method: 'GET', url: '/rmb/workspace/events', headers: {} })
+  const res = responseSink()
+  res.write = (chunk) => {
+    chunks.push(String(chunk))
+  }
+  await host.handler(req, res)
+
+  const before = backend.log.length
+  const proposal = await host.proposeSurface(sessionId, {
+    surface: 'task.detail',
+    draft: { action: 'reject', text: '  事由需要详细一些  ' },
+  })
+  assert.equal(proposal.taskId, 101)
+  assert.equal(proposal.action, 'reject')
+  assert.equal(proposal.label, '驳回')
+  assert.equal(proposal.comment, '事由需要详细一些')
+  assert.equal(proposal.statementIds, null)
+  assert.match(proposal.proposalId, /^action-/)
+
+  const event = JSON.parse(chunks.join('').split('\n').find((row) => row.startsWith('data: ')).slice(6))
+  assert.equal(event.kind, 'action-proposal')
+  assert.equal(event.surface, 'task.detail')
+  assert.equal(event.sessionId, sessionId)
+  assert.equal(event.taskId, 101)
+  assert.equal(event.action, 'reject')
+  assert.equal(event.comment, '事由需要详细一些')
+
+  // 建议不是落锤：整段日志里只允许出现读
+  const writes = backend.log.slice(before).filter((line) => !line.startsWith('GET '))
+  assert.deepEqual(writes, [])
+
+  // 没绑任务的会话、这个面不收的动作、该给的意见没给、不收文字的动作给了文字：都在 host 拦住
+  await assert.rejects(
+    () => host.proposeSurface('session-page', { surface: 'task.detail', draft: { action: 'reject', text: 'x' } }),
+    /没有绑定任务/,
+  )
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, { surface: 'task.detail', draft: { action: 'matchAuto' } }),
+    /不收「matchAuto」这个动作/,
+  )
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, { surface: 'task.detail', draft: { action: 'reject', text: '   ' } }),
+    /要给出审批意见原文/,
+  )
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, { surface: 'task.detail', draft: { action: 'submit', text: '顺便' } }),
+    /不收文字/,
+  )
+  await assert.rejects(
+    () => host.proposeSurface('', { surface: 'task.detail', draft: { action: 'reject', text: 'x' } }),
+    /必须属于一条会话/,
+  )
+  // 只读界面不收草稿
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, { surface: 'application.list', draft: { page: 0 } }),
+    /不收草稿/,
+  )
+  // 建议只能推给会话绑定的任务
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, {
+      surface: 'task.detail',
+      params: { taskId: 102 },
+      draft: { action: 'reject', text: 'x' },
+    }),
+    /只能推给会话绑定的任务/,
+  )
+  req.emit('close')
+})
+
+test('办理建议：没有意见可填的动作也能推（提交 / 声明 / 退款），仍零业务写', async () => {
+  const { host } = hostOf()
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 102 })
+  const sessionId = selected.body.binding.defaultSessionId
+
+  const before = backend.log.length
+  const proposal = await host.proposeSurface(sessionId, { surface: 'task.detail', draft: { action: 'submit' } })
+  assert.equal(proposal.action, 'submit')
+  assert.equal(proposal.label, '提交审批')
+  assert.equal(proposal.comment, '')
+
+  assert.deepEqual(backend.log.slice(before).filter((line) => !line.startsWith('GET ')), [])
+})
+
+test('办理建议：服务端此刻没给的动作不推（不替模型发明可办动作）', async () => {
+  const { host } = hostOf()
+  // 草稿任务给的是 update / submit / abandon，没有 approve
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 102 })
+  await assert.rejects(
+    () => host.proposeSurface(selected.body.binding.defaultSessionId, {
+      surface: 'task.detail',
+      draft: { action: 'approve', text: '同意' },
+    }),
+    /没有给这条任务「approve」这个动作/,
+  )
+})
+
+test('办理建议：人工匹配要带一组流水，且只推给资金安排任务', async () => {
+  const { host } = hostOf()
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 108 })
+  const sessionId = selected.body.binding.defaultSessionId
+
+  const before = backend.log.length
+  const proposal = await host.proposeSurface(sessionId, {
+    surface: 'match.editor',
+    draft: { action: 'matchManual', statementIds: [7001, 7001, 7002] },
+  })
+  assert.equal(proposal.taskId, 108)
+  assert.equal(proposal.action, 'matchManual')
+  // 去重后按选择顺序保留：形状归 host，净额与可用性仍由后端判
+  assert.deepEqual(proposal.statementIds, [7001, 7002])
+  assert.deepEqual(backend.log.slice(before).filter((line) => !line.startsWith('GET ')), [])
+
+  // 人工匹配不能不带流水；自动匹配不能带流水
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, { surface: 'match.editor', draft: { action: 'matchManual' } }),
+    /人工匹配要传选中的流水 id 数组/,
+  )
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, {
+      surface: 'match.editor',
+      draft: { action: 'matchAuto', statementIds: [7001] },
+    }),
+    /不带流水/,
+  )
+  // 匹配建议只能走匹配编辑器这个面；任务详情面不收匹配动作
+  await assert.rejects(
+    () => host.proposeSurface(sessionId, { surface: 'task.detail', draft: { action: 'matchManual', statementIds: [7001] } }),
+    /不收「matchManual」这个动作/,
+  )
+  // 别的对象类型的任务不能用匹配编辑器
+  const approval = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
+  await assert.rejects(
+    () => host.proposeSurface(approval.body.binding.defaultSessionId, {
+      surface: 'match.editor',
+      draft: { action: 'matchAuto' },
+    }),
+    /只适用于 fundArrangement/,
+  )
+})
+
 test('提案：只收目标表单白名单里的字段，推给本会话；采用只收卡片', async () => {
   const { host } = hostOf()
   const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 102 })
@@ -381,12 +587,16 @@ test('提案：只收目标表单白名单里的字段，推给本会话；采�
   }
   await host.handler(req, res)
 
-  const proposal = await host.proposeDraft(sessionId, { purpose: '北京出差', amount: '3500.00', evil: 'x' })
+  const proposal = await host.proposeSurface(sessionId, {
+    surface: 'application.edit',
+    draft: { purpose: '北京出差', amount: '3500.00', evil: 'x' },
+  })
   assert.deepEqual(proposal.fields, { purpose: '北京出差', amount: '3500.00' })
   // 目标表单由 host 按会话绑定任务的对象类型定，模型给不了类型
   assert.equal(proposal.objectType, 'expenseApplication')
   const event = JSON.parse(chunks.join('').split('\n').find((row) => row.startsWith('data: ')).slice(6))
   assert.equal(event.kind, 'draft-proposal')
+  assert.equal(event.surface, 'application.edit')
   assert.equal(event.sessionId, sessionId)
   assert.equal(event.objectType, 'expenseApplication')
   assert.equal(event.fields.amount, '3500.00')
@@ -398,19 +608,95 @@ test('提案：只收目标表单白名单里的字段，推给本会话；采�
   req.emit('close')
 })
 
-test('提案：没绑任务的会话按可新建的类型；绑定的类型没有表单就拒绝', async () => {
+test('提案：没绑任务的会话按可新建的类型；绑定的类型不是这个面的对象就拒绝', async () => {
   const { host } = hostOf()
   // 页面会话（没绑任务）→ 按可新建的类型
-  const unbound = await host.proposeDraft('session-page', { amount: '3500.00' })
+  const unbound = await host.proposeSurface('session-page', {
+    surface: 'application.new',
+    draft: { amount: '3500.00' },
+  })
   assert.equal(unbound.objectType, 'expenseApplication')
-  // 绑到审批任务（advanceApproval 没有可编辑表单）→ 拒绝，不替它发明字段
+  // 绑到审批任务（advanceApproval）→ 这个面只适用于备用金申请，拒绝，不替它发明字段
   const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
   await assert.rejects(
-    () => host.proposeDraft(selected.body.binding.defaultSessionId, { amount: '3500.00' }),
-    /没有可编辑表单/,
+    () => host.proposeSurface(selected.body.binding.defaultSessionId, {
+      surface: 'application.new',
+      draft: { amount: '3500.00' },
+    }),
+    /只适用于 expenseApplication/,
   )
   // 一个合法字段都没有（金额不是十进制）也拒
-  await assert.rejects(() => host.proposeDraft('session-page', { amount: '三千五' }), /至少要给出/)
+  await assert.rejects(
+    () => host.proposeSurface('session-page', { surface: 'application.new', draft: { amount: '三千五' } }),
+    /至少要给出/,
+  )
+  // 没登记的界面不能凭空发明
+  await assert.rejects(
+    () => host.proposeSurface('session-page', { surface: 'invoice.receive', draft: {} }),
+    /没有登记「invoice.receive」这个界面/,
+  )
+})
+
+test('打开界面：可达条件按登记核对，只导航、零业务写', async () => {
+  const { host } = hostOf()
+  const selected = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
+  const sessionId = selected.body.binding.defaultSessionId
+
+  const chunks = []
+  const req = Object.assign(new EventEmitter(), { method: 'GET', url: '/rmb/workspace/events', headers: {} })
+  const res = responseSink()
+  res.write = (chunk) => {
+    chunks.push(String(chunk))
+  }
+  await host.handler(req, res)
+
+  const before = backend.log.length
+  const opened = await host.openSurface(sessionId, { surface: 'task.detail' })
+  assert.equal(opened.surface, 'task.detail')
+  assert.equal(opened.target, 'open-task')
+  assert.equal(opened.taskId, 101)
+  assert.match(opened.commandId, /^nav-/)
+  const event = JSON.parse(chunks.join('').split('\n').find((row) => row.startsWith('data: ')).slice(6))
+  assert.equal(event.kind, 'navigate')
+  assert.equal(event.surface, 'task.detail')
+  assert.equal(event.target, 'open-task')
+  assert.equal(event.taskId, 101)
+  assert.deepEqual(backend.log.slice(before).filter((line) => !line.startsWith('GET ')), [])
+
+  // 打开别的任务：按 taskId 走，不要求会话绑定它
+  const filing = await host.openSurface('session-page', { surface: 'filing.editor', params: { taskId: 104 } })
+  assert.equal(filing.target, 'open-task')
+  assert.equal(filing.taskId, 104)
+  // 编辑器面只适用于自己的对象类型
+  await assert.rejects(
+    () => host.openSurface(sessionId, { surface: 'filing.editor' }),
+    /只适用于 advanceFiling/,
+  )
+  await assert.rejects(
+    () => host.openSurface('session-page', { surface: 'match.editor', params: { taskId: 104 } }),
+    /只适用于 fundArrangement/,
+  )
+  // 没绑任务又不给 taskId：拒绝，不猜
+  await assert.rejects(() => host.openSurface('session-page', { surface: 'task.detail' }), /没有绑定任务/)
+  // 给了非法 taskId 直接拒，不静默回落到绑定任务
+  await assert.rejects(
+    () => host.openSurface(sessionId, { surface: 'task.detail', params: { taskId: 'abc' } }),
+    /taskId 必须是正整数/,
+  )
+  // 表单面与只读面
+  const created = await host.openSurface('session-page', { surface: 'application.new' })
+  assert.equal(created.target, 'new-application')
+  assert.equal(created.objectType, 'expenseApplication')
+  assert.equal(created.form, null)
+  const list = await host.openSurface('session-page', { surface: 'application.list', params: { page: 1, size: 10 } })
+  assert.equal(list.viewKey, 'application.list')
+  assert.deepEqual(list.params, { page: 1, size: 10 })
+  await assert.rejects(
+    () => host.openSurface('session-page', { surface: 'application.detail' }),
+    /需要正整数 applicationId/,
+  )
+  await assert.rejects(() => host.openSurface('', { surface: 'task.detail' }), /必须来自一条会话/)
+  req.emit('close')
 })
 
 test('导航：白名单去处 + 预填字段按目标表单清洗', async () => {
@@ -480,12 +766,19 @@ test('GET /forms 给出按对象类型的表单规格：字段白名单只在 ho
   const { host } = hostOf()
   const res = await call(host, 'GET', '/rmb/workspace/forms')
   assert.equal(res.status, 200)
-  assert.equal(res.body.forms.length, 1)
-  const spec = res.body.forms[0]
-  assert.equal(spec.objectType, 'expenseApplication')
+  assert.deepEqual(
+    res.body.forms.map((item) => item.objectType).sort(),
+    ['expenseApplication', 'expenseEntry', 'invoice'],
+  )
+  const spec = res.body.forms.find((item) => item.objectType === 'expenseApplication')
   assert.equal(spec.creatable, true)
   assert.deepEqual(spec.fields.map((field) => field.key), ['purpose', 'costCenter', 'amount'])
   assert.equal(spec.fields.find((field) => field.key === 'amount').kind, 'decimal')
+  // 收票与消费登记只从各自入口打开，不参与「+新建」；日期字段是 yyyy-MM-dd
+  const invoice = res.body.forms.find((item) => item.objectType === 'invoice')
+  assert.equal(invoice.creatable, false)
+  assert.equal(invoice.fields.find((field) => field.key === 'issuedAt').kind, 'date')
+  assert.equal(res.body.forms.find((item) => item.objectType === 'expenseEntry').creatable, false)
   assert.ok(!JSON.stringify(res.body).includes(TOKEN), '表单规格里不能出现令牌')
   // 没登记的类型就是没有：客户端据此如实说明，不猜字段
   assert.equal(res.body.forms.some((item) => item.objectType === 'advanceApproval'), false)
@@ -1190,6 +1483,12 @@ test('自动匹配：先给服务端摘要，带确认凭据重试才落锤', as
   assert.equal(first.body.confirmation.action, 'matchAuto')
   assert.match(first.body.confirmation.title, /自动匹配银行流水/)
 
+  const chunks = []
+  const eventsReq = Object.assign(new EventEmitter(), { method: 'GET', url: '/rmb/workspace/events', headers: {} })
+  const eventsRes = responseSink()
+  eventsRes.write = (chunk) => chunks.push(String(chunk))
+  await host.handler(eventsReq, eventsRes)
+
   const second = await call(host, 'POST', '/rmb/workspace/confirm', {
     taskId: 108,
     sessionId,
@@ -1199,6 +1498,16 @@ test('自动匹配：先给服务端摘要，带确认凭据重试才落锤', as
   assert.equal(second.status, 200)
   assert.equal(second.body.action, 'matchAuto')
 
+  // 员工自己点的落锤要标记 workbench：浏览器已从返回值拿到新事实，
+  // 不再按通知重读（任务可能已办结离开清单，重读只会 404）
+  const settled = chunks
+    .join('')
+    .split('\n')
+    .filter((row) => row.startsWith('data: '))
+    .map((row) => JSON.parse(row.slice(6)))
+    .find((event) => event.kind === 'task-changed')
+  assert.equal(settled?.origin, 'workbench')
+  eventsReq.emit('close')
   // 落锤后再读：安排转已匹配，匹配动作不再出现
   const after = await call(host, 'POST', '/rmb/workspace/select', { taskId: 108 })
   assert.equal(after.body.detail.detail.status, 'matched')
@@ -1395,4 +1704,385 @@ test('提交报销走确认通道；作废要写原因', async () => {
   assert.equal(abandoned.status, 200)
   assert.equal(abandoned.body.filing.status, 'abandoned')
   assert.equal(abandoned.body.filing.abandonReason, '改用直报重填')
+})
+
+/* ---- 收票：票据板 + 验真收票 / 纠正重验 ---- */
+
+test('收票板：本人票据 + 公司抬头默认值，占用按后端口径', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  const res = await call(host, 'GET', '/rmb/workspace/invoices')
+  assert.equal(res.status, 200)
+  assert.equal(res.body.ok, true)
+  assert.deepEqual(
+    res.body.items.map((item) => item.id),
+    [7001, 7002, 7003, 7004],
+  )
+  assert.equal(res.body.company.fullName, '示例科技有限公司')
+  assert.equal(res.body.company.taxpayerNo, '91310000TEST')
+  // 7002 被别的单占用、7004 本单自己选入也算占用；7001 可用
+  assert.equal(res.body.items.find((item) => item.id === 7001).occupied, false)
+  assert.equal(res.body.items.find((item) => item.id === 7002).occupied, true)
+  assert.equal(res.body.items.find((item) => item.id === 7004).occupied, true)
+  const rejected = res.body.items.find((item) => item.id === 7003)
+  assert.equal(rejected.status, 'rejected')
+  assert.equal(rejected.rejectionReason, '抬头不符')
+  assert.ok(!JSON.stringify(res.body).includes(TOKEN))
+})
+
+test('收票：日期归一成 ISO 瞬间、币种固定人民币；被拒票给出原因', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  const material = {
+    invoiceNo: 'INV-NEW-1',
+    invoiceCode: 'C9',
+    issuedAt: '2026-11-20',
+    faceAmount: '120.00',
+    buyerName: '示例科技有限公司',
+    buyerTaxpayerNo: '91310000TEST',
+  }
+
+  const admitted = await call(host, 'POST', '/rmb/workspace/invoices', material)
+  assert.equal(admitted.status, 200)
+  assert.equal(admitted.body.invoice.status, 'admitted')
+  const sent = backend.invoiceBodies.at(-1)
+  assert.equal(sent.issuedAt, '2026-11-20T00:00:00.000+00:00')
+  assert.equal(sent.faceCurrency, 'CNY')
+  assert.equal(sent.buyerTaxpayerNo, '91310000TEST')
+
+  // 验真不过：票据仍收下，但状态是被拒，原因如实带回
+  const rejected = await call(host, 'POST', '/rmb/workspace/invoices', { ...material, invoiceNo: 'INV-NEW-2-BAD' })
+  assert.equal(rejected.status, 200)
+  assert.equal(rejected.body.invoice.status, 'rejected')
+  assert.equal(rejected.body.invoice.rejectionReason, '抬头不符')
+
+  // 日期不存在（2026-02-30）与金额格式不合法都在 host 拦，不打后端
+  const before = backend.invoiceBodies.length
+  const badDate = await call(host, 'POST', '/rmb/workspace/invoices', { ...material, issuedAt: '2026-02-30' })
+  assert.equal(badDate.status, 400)
+  assert.equal(badDate.body.code, 'bad-material')
+  assert.match(badDate.body.message, /不是有效日期/)
+  const badAmount = await call(host, 'POST', '/rmb/workspace/invoices', { ...material, faceAmount: '12.345' })
+  assert.equal(badAmount.status, 400)
+  assert.equal(badAmount.body.code, 'bad-material')
+  assert.equal(backend.invoiceBodies.length, before)
+})
+
+test('收票：被拒票按纠正后的票面重验，票据板跟着变', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  const corrected = {
+    invoiceNo: 'INV-7003',
+    issuedAt: '2026-12-01',
+    faceAmount: '100.00',
+    buyerName: '示例科技有限公司',
+    buyerTaxpayerNo: '91310000TEST',
+  }
+  const res = await call(host, 'POST', '/rmb/workspace/invoices/7003/recheck', corrected)
+  assert.equal(res.status, 200)
+  assert.equal(res.body.invoice.status, 'admitted')
+  assert.equal(res.body.invoice.rejectionReason, null)
+  assert.equal(backend.invoiceBodies.at(-1).id, 7003)
+  assert.equal(backend.invoiceBodies.at(-1).issuedAt, '2026-12-01T00:00:00.000+00:00')
+
+  const board = await call(host, 'GET', '/rmb/workspace/invoices')
+  assert.equal(board.body.items.find((item) => item.id === 7003).status, 'admitted')
+
+  const badId = await call(host, 'POST', '/rmb/workspace/invoices/0/recheck', corrected)
+  assert.equal(badId.status, 400)
+  assert.equal(badId.body.code, 'bad-invoice-id')
+})
+
+/* ---- 消费登记：单据由会话绑定的报销填报任务决定 ---- */
+
+test('消费登记：没绑任务 / 绑的不是报销填报 → 409，浏览器给不了 filingId', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  const material = {
+    occurredAt: '2026-12-05',
+    amount: '120.00',
+    scene: '差旅',
+    expenseType: 'travel',
+    paymentMethod: 'card',
+  }
+
+  const unbound = await call(host, 'POST', '/rmb/workspace/entries', { sessionId: 'session-not-bound', ...material })
+  assert.equal(unbound.status, 409)
+  assert.equal(unbound.body.code, 'session-not-bound')
+
+  const approval = await call(host, 'POST', '/rmb/workspace/select', { taskId: 101 })
+  const notFiling = await call(host, 'POST', '/rmb/workspace/entries', {
+    sessionId: approval.body.binding.defaultSessionId,
+    ...material,
+  })
+  assert.equal(notFiling.status, 409)
+  assert.equal(notFiling.body.code, 'surface-not-applicable')
+  assert.equal(backend.entryBodies.length, 0, '被拒的登记不该打到后端')
+})
+
+test('消费登记：落在绑定任务的报销单上，发生日期归一，列表只看本单', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  const sessionId = await filingSession(host)
+
+  const created = await call(host, 'POST', '/rmb/workspace/entries', {
+    sessionId,
+    // 前端塞的 filingId 不属于表单字段，会被白名单丢掉；单据始终按绑定任务锚定
+    filingId: 9999,
+    occurredAt: '2026-12-05',
+    amount: '120.00',
+    scene: '差旅',
+    expenseType: 'travel',
+    paymentMethod: 'card',
+  })
+  assert.equal(created.status, 200)
+  assert.equal(created.body.entry.filingId, STUB_FILING_ID)
+  const sent = backend.entryBodies.at(-1)
+  assert.equal(sent.filingId, STUB_FILING_ID)
+  assert.equal(sent.occurredAt, '2026-12-05T00:00:00.000+00:00')
+  assert.equal(sent.amount, '120.00')
+  assert.equal(sent.filingId === 9999, false)
+
+  // 8003 属于别的报销单（9999），本单列表只应给出 8001/8002 与新登记的一笔
+  const board = await call(host, 'GET', `/rmb/workspace/entries?sessionId=${sessionId}`)
+  assert.equal(board.status, 200)
+  assert.equal(board.body.taskId, 104)
+  assert.equal(board.body.orderId, STUB_FILING_ID)
+  assert.deepEqual(
+    board.body.entries.items.map((entry) => entry.id),
+    [8001, 8002, 8100],
+  )
+  assert.equal(board.body.entries.items.find((entry) => entry.id === 8100).used, false)
+
+  // 没绑任务的会话读不到本单消费
+  const unbound = await call(host, 'GET', '/rmb/workspace/entries?sessionId=session-not-bound')
+  assert.equal(unbound.status, 409)
+  assert.equal(unbound.body.code, 'session-not-bound')
+
+  // 日期不存在同样在 host 拦
+  const badDate = await call(host, 'POST', '/rmb/workspace/entries', { sessionId, occurredAt: '2026-02-30' })
+  assert.equal(badDate.status, 400)
+  assert.equal(badDate.body.code, 'bad-material')
+})
+
+/* ---- 导航：收票页（不依赖任务） ---- */
+
+test('导航：收票页不依赖任务，预填只留白名单内的合法字段', async () => {
+  const { host } = hostOf()
+  const nav = await host.navigate('session-page', {
+    target: 'invoice-intake',
+    form: { invoiceNo: 'INV-1', issuedAt: '2026-13-01', faceAmount: '12.345', evil: 'x' },
+  })
+  assert.equal(nav.target, 'invoice-intake')
+  assert.equal(nav.taskId, null)
+  assert.equal(nav.objectType, 'invoice')
+  // 预填只按格式粗筛（日历上不存在的日期留给保存时把关），金额不是十进制就丢掉
+  assert.deepEqual(nav.form, { invoiceNo: 'INV-1', issuedAt: '2026-13-01' })
+  assert.match(nav.commandId, /^nav-/)
+})
+
+/* ---- 流水导入（页面级，不依赖任务） ---- */
+
+test('界面登记：流水导入工具只收字符串文件路径，没有落锤参数', () => {
+  const spec = uiToolSpecs().find((item) => item.surface.id === 'statements.import')
+  assert.ok(spec !== undefined, 'statements.import 应已登记')
+  assert.equal(spec.name, 'rmb_ui_statements_import')
+  assert.deepEqual(spec.parameters.required, [])
+  assert.equal(spec.parameters.properties.file.type, 'string')
+  assert.equal(spec.parameters.properties.draft, undefined)
+})
+
+test('流水导入：试算只读、读工作区原件；导入先给摘要，确认后整批入库', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  writeFileSync(path.join(WORKSPACE_DIR, 'bank-2026-11.xlsx'), Buffer.from('fake-xlsx-bytes'))
+
+  // 1. 从会话打开界面：文件路径只是页面预填，不建任务
+  const opened = await host.openSurface('session-page', {
+    surface: 'statements.import',
+    params: { file: 'bank-2026-11.xlsx' },
+  })
+  assert.equal(opened.surface, 'statements.import')
+  assert.equal(opened.target, 'statement-import')
+  assert.equal(opened.taskId, null)
+  assert.equal(opened.objectType, null)
+  assert.deepEqual(opened.form, { file: 'bank-2026-11.xlsx' })
+
+  // 2. 试算：host 读工作区字节、服务端解析；不落库
+  const preview = await call(host, 'GET', '/rmb/workspace/statements?file=bank-2026-11.xlsx')
+  assert.equal(preview.status, 200)
+  assert.equal(preview.body.file.relative, 'bank-2026-11.xlsx')
+  assert.equal(preview.body.preview.newCount, 2)
+  assert.equal(preview.body.preview.items.length, 2)
+  assert.equal(backend.statementPreviewBodies.at(-1).fileName, 'bank-2026-11.xlsx')
+  assert.equal(backend.statementBatches.length, 0, '试算不建批次')
+
+  // 3. 工作区外的路径与不存在的文件都不读
+  const outsideFile = fileURLToPath(new URL('./support/stub-backend.mjs', import.meta.url))
+  const outside = await call(host, 'GET', `/rmb/workspace/statements?file=${encodeURIComponent(outsideFile)}`)
+  assert.equal(outside.status, 403)
+  assert.equal(outside.body.code, 'file-outside-workspace')
+  const missing = await call(host, 'GET', '/rmb/workspace/statements?file=nope.xlsx')
+  assert.equal(missing.status, 404)
+  assert.equal(missing.body.code, 'file-not-found')
+
+  // 4. 导入第一次只拿服务端摘要：后端 proposalId 不出现，浏览器只拿句柄
+  const first = await call(host, 'POST', '/rmb/workspace/statements/import', {
+    sessionId: 'session-page',
+    file: 'bank-2026-11.xlsx',
+  })
+  assert.equal(first.status, 200)
+  assert.equal(first.body.needConfirmation, true)
+  assert.equal(typeof first.body.confirmation.confirmationId, 'string')
+  assert.equal(first.body.confirmation.proposalId, undefined)
+  assert.equal(first.body.confirmation.items.length, 3)
+  assert.equal(backend.statementBatches.length, 0, '未确认前不落库')
+
+  // 5. 带句柄重试才整批入库（同一文件、同一会话）
+  const second = await call(host, 'POST', '/rmb/workspace/statements/import', {
+    sessionId: 'session-page',
+    file: 'bank-2026-11.xlsx',
+    confirmationId: first.body.confirmation.confirmationId,
+  })
+  assert.equal(second.status, 200)
+  assert.equal(second.body.ok, true)
+  assert.equal(second.body.batch.newCount, 2)
+  assert.equal(backend.statementBatches.length, 1)
+
+  // 6. 同一个句柄不能再用
+  const replay = await call(host, 'POST', '/rmb/workspace/statements/import', {
+    sessionId: 'session-page',
+    file: 'bank-2026-11.xlsx',
+    confirmationId: first.body.confirmation.confirmationId,
+  })
+  assert.equal(replay.status, 409)
+  assert.equal(replay.body.code, 'confirmation-invalid')
+
+  // 7. 换了会话的句柄对不上（确认绑定发起它的会话）
+  const other = await call(host, 'POST', '/rmb/workspace/statements/import', {
+    sessionId: 'session-page',
+    file: 'bank-2026-11.xlsx',
+  })
+  const crossed = await call(host, 'POST', '/rmb/workspace/statements/import', {
+    sessionId: 'session-other',
+    file: 'bank-2026-11.xlsx',
+    confirmationId: other.body.confirmation.confirmationId,
+  })
+  assert.equal(crossed.status, 409)
+  assert.equal(crossed.body.code, 'confirmation-invalid')
+})
+
+/* ---- 发票记录批量导入（页面级，不依赖任务） ---- */
+
+test('界面登记：发票导入工具只收字符串文件路径，没有落锤参数', () => {
+  const spec = uiToolSpecs().find((item) => item.surface.id === 'invoices.import')
+  assert.ok(spec !== undefined, 'invoices.import 应已登记')
+  assert.equal(spec.name, 'rmb_ui_invoices_import')
+  assert.deepEqual(spec.parameters.required, [])
+  assert.equal(spec.parameters.properties.file.type, 'string')
+  assert.equal(spec.parameters.properties.draft, undefined)
+})
+
+test('发票导入：试算只分类不落库；导入先给摘要，确认后整批入库', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  writeFileSync(path.join(WORKSPACE_DIR, 'invoices-2026-11.xlsx'), Buffer.from('fake-xlsx-bytes'))
+
+  // 1. 从会话打开界面：文件路径只是页面预填，不建任务
+  const opened = await host.openSurface('session-page', {
+    surface: 'invoices.import',
+    params: { file: 'invoices-2026-11.xlsx' },
+  })
+  assert.equal(opened.surface, 'invoices.import')
+  assert.equal(opened.target, 'invoice-import')
+  assert.equal(opened.taskId, null)
+  assert.equal(opened.objectType, null)
+  assert.deepEqual(opened.form, { file: 'invoices-2026-11.xlsx' })
+
+  // 2. 试算：host 读工作区字节、服务端解析并逐行分类；不建批次
+  const preview = await call(host, 'GET', '/rmb/workspace/invoices/import?file=invoices-2026-11.xlsx')
+  assert.equal(preview.status, 200)
+  assert.equal(preview.body.file.relative, 'invoices-2026-11.xlsx')
+  assert.equal(preview.body.preview.newCount, 3)
+  assert.equal(preview.body.preview.items.length, 3)
+  assert.equal(backend.invoicePreviewBodies.at(-1).fileName, 'invoices-2026-11.xlsx')
+  assert.equal(backend.invoiceBatches.length, 0, '试算不建批次')
+
+  // 3. 工作区外的路径与不存在的文件都不读
+  const outsideFile = fileURLToPath(new URL('./support/stub-backend.mjs', import.meta.url))
+  const outside = await call(host, 'GET', `/rmb/workspace/invoices/import?file=${encodeURIComponent(outsideFile)}`)
+  assert.equal(outside.status, 403)
+  assert.equal(outside.body.code, 'file-outside-workspace')
+  const missing = await call(host, 'GET', '/rmb/workspace/invoices/import?file=nope.xlsx')
+  assert.equal(missing.status, 404)
+  assert.equal(missing.body.code, 'file-not-found')
+
+  // 4. 导入第一次只拿服务端摘要：后端 proposalId 不出现，浏览器只拿句柄
+  const first = await call(host, 'POST', '/rmb/workspace/invoices/import', {
+    sessionId: 'session-page',
+    file: 'invoices-2026-11.xlsx',
+  })
+  assert.equal(first.status, 200)
+  assert.equal(first.body.needConfirmation, true)
+  assert.equal(typeof first.body.confirmation.confirmationId, 'string')
+  assert.equal(first.body.confirmation.proposalId, undefined)
+  assert.equal(first.body.confirmation.items.length, 3)
+  assert.equal(backend.invoiceBatches.length, 0, '未确认前不落库')
+
+  // 5. 带句柄重试才整批入库（同一文件、同一会话）
+  const second = await call(host, 'POST', '/rmb/workspace/invoices/import', {
+    sessionId: 'session-page',
+    file: 'invoices-2026-11.xlsx',
+    confirmationId: first.body.confirmation.confirmationId,
+  })
+  assert.equal(second.status, 200)
+  assert.equal(second.body.ok, true)
+  assert.equal(second.body.batch.newCount, 3)
+  assert.equal(second.body.batch.result, 'stored')
+  assert.equal(backend.invoiceBatches.length, 1)
+
+  // 6. 同一个句柄不能再用
+  const replay = await call(host, 'POST', '/rmb/workspace/invoices/import', {
+    sessionId: 'session-page',
+    file: 'invoices-2026-11.xlsx',
+    confirmationId: first.body.confirmation.confirmationId,
+  })
+  assert.equal(replay.status, 409)
+  assert.equal(replay.body.code, 'confirmation-invalid')
+
+  // 7. 换了会话的句柄对不上（确认绑定发起它的会话）
+  const other = await call(host, 'POST', '/rmb/workspace/invoices/import', {
+    sessionId: 'session-page',
+    file: 'invoices-2026-11.xlsx',
+  })
+  const crossed = await call(host, 'POST', '/rmb/workspace/invoices/import', {
+    sessionId: 'session-other',
+    file: 'invoices-2026-11.xlsx',
+    confirmationId: other.body.confirmation.confirmationId,
+  })
+  assert.equal(crossed.status, 409)
+  assert.equal(crossed.body.code, 'confirmation-invalid')
+})
+
+test('发票导入：有异常行的试算如实回显，整批不被页面放行', async () => {
+  backend.reset()
+  const { host } = hostOf()
+  writeFileSync(path.join(WORKSPACE_DIR, 'invoices-2026-11-mixed.xlsx'), Buffer.from('fake-xlsx-bytes'))
+
+  const preview = await call(host, 'GET', '/rmb/workspace/invoices/import?file=invoices-2026-11-mixed.xlsx')
+  assert.equal(preview.status, 200)
+  assert.equal(preview.body.preview.errorCount, 1)
+  assert.equal(preview.body.preview.newCount, 1)
+  const bad = preview.body.preview.items.find((row) => row.kind === 'error')
+  assert.ok(bad !== undefined, '异常行要带分类与原因')
+  assert.match(bad.reason, /第4行/)
+  assert.equal(backend.invoiceBatches.length, 0)
+
+  // 解析失败（缺表头）：试算直接拒绝，不建批次（后端 400 保留为业务拒绝）
+  writeFileSync(path.join(WORKSPACE_DIR, 'invoices-bad.xlsx'), Buffer.from('fake-xlsx-bytes'))
+  const rejected = await call(host, 'GET', '/rmb/workspace/invoices/import?file=invoices-bad.xlsx')
+  assert.equal(rejected.status, 400)
+  assert.equal(rejected.body.code, 'business-rejected')
+  assert.match(rejected.body.message, /无法读取/)
+  assert.equal(backend.invoiceBatches.length, 0)
 })

@@ -1,6 +1,7 @@
 package rmb.app.core.authorder;
 
 import java.math.BigDecimal;
+import java.util.Collection;
 import java.util.Date;
 import java.util.Objects;
 
@@ -12,7 +13,9 @@ import rmb.domain.Money;
 import rmb.domain.authorder.AdvanceApplication;
 import rmb.domain.authorder.AdvanceApplicationDAO;
 import rmb.domain.authorder.integration.ExpenseApplicationService;
+import rmb.domain.organization.CostCenter;
 import rmb.domain.organization.Employee;
+import rmb.domain.organization.ICostCenterCatalog;
 
 /**
  * 备用金申请的命令编排：页面通道与助手通道共用同一条路径。
@@ -35,10 +38,13 @@ public class AdvanceApplicationCommands {
     @Autowired
     private ExpenseApplicationService applicationService;
 
+    @Autowired
+    private ICostCenterCatalog costCenterCatalog;
+
     // 新建草稿：步骤 1–2，事由、费用归属与金额必填，收款账户由员工档案快照取得（V7）
     public AdvanceApplication create(Employee employee, String purpose, String costCenter, BigDecimal amount) {
         String materialPurpose = trim(purpose);
-        String materialCostCenter = trim(costCenter);
+        String materialCostCenter = costCenterCodeOf(employee, trim(costCenter));
         requireMaterial(materialPurpose, materialCostCenter, amount);
         return applicationService.createAdvanceApplication(employee, materialPurpose, materialCostCenter,
                 money(amount));
@@ -49,7 +55,7 @@ public class AdvanceApplicationCommands {
             BigDecimal amount) {
         AdvanceApplication application = requireOwn(id, employee);
         String materialPurpose = trim(purpose);
-        String materialCostCenter = trim(costCenter);
+        String materialCostCenter = costCenterCodeOf(employee, trim(costCenter));
         requireMaterial(materialPurpose, materialCostCenter, amount);
         application.editDraft(materialPurpose, materialCostCenter, money(amount));
         return application;
@@ -67,7 +73,7 @@ public class AdvanceApplicationCommands {
             BigDecimal amount) {
         AdvanceApplication application = requireOwn(id, employee);
         String materialPurpose = trim(purpose);
-        String materialCostCenter = trim(costCenter);
+        String materialCostCenter = costCenterCodeOf(employee, trim(costCenter));
         requireMaterial(materialPurpose, materialCostCenter, amount);
         application.revise(materialPurpose, materialCostCenter, money(amount));
         return application;
@@ -89,6 +95,38 @@ public class AdvanceApplicationCommands {
             throw ApiRejection.notFound("APPLICATION_NOT_FOUND", "费用申请不存在");
         }
         return application;
+    }
+
+    /**
+     * 费用归属归一：员工与助手都可能说名称（「研发中心-平台组」），而领域只认编码。
+     *
+     * 编码原样命中就原样用；否则按名称精确命中且唯一时换成该编码。名称对应多个编码时不猜，
+     * 直接让对方给编码。空值留给 {@code requireMaterial} 报「请选择费用归属」。
+     */
+    private String costCenterCodeOf(Employee employee, String raw) {
+        if (raw.isEmpty()) {
+            return raw;
+        }
+        Collection<CostCenter> candidates = costCenterCatalog.costCentersOf(employee.getEmployeeId());
+        if (candidates == null) {
+            return raw;
+        }
+        for (CostCenter candidate : candidates) {
+            if (raw.equals(candidate.getCode())) {
+                return raw;
+            }
+        }
+        CostCenter byName = null;
+        for (CostCenter candidate : candidates) {
+            if (!raw.equals(candidate.getName())) {
+                continue;
+            }
+            if (byName != null) {
+                throw ApiRejection.badRequest("COST_CENTER_AMBIGUOUS", "费用归属名称对应多个编码，请改用编码");
+            }
+            byName = candidate;
+        }
+        return byName == null ? raw : byName.getCode();
     }
 
     private void requireMaterial(String purpose, String costCenter, BigDecimal amount) {

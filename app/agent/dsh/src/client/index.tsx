@@ -25,11 +25,13 @@ import { bindSession, composeReferenceQuestion, sendDraftHandoff } from './api'
 import { FilingEditor } from './filing-editor'
 import { MatchEditor } from './match-editor'
 import { ObjectForm } from './object-form'
+import { StatementImport } from './statement-import'
+import { InvoiceImport } from './invoice-import'
 import { ApplicationDetailToolView, ApplicationListToolView } from './toolviews'
-import type { ApplicationFacts, DraftProposal, FormSpec, WireTaskDetail } from './api'
+import type { ActionProposal, ApplicationFacts, CompanyFacts, DraftProposal, FormSpec, InvoiceFacts, WireTaskDetail } from './api'
 import { APPLICATION_STATUS, DetailCard, actionsOf, blockedReasonOf, type ActionInfo } from './renderers'
 import { useSessionReference, type SessionRef } from './session'
-import { isSupportedTask, taskTypeLabel, workbench, type MenuId, type PendingReference } from './store'
+import { isSupportedTask, taskTypeLabel, workbench, type MenuId, type PendingReference, type StatusState } from './store'
 
 export const name = 'rmb-workspace'
 export const inject = ['slots', 'layout', 'sessions']
@@ -213,6 +215,9 @@ const MENUS: Array<{ id: MenuId; label: string }> = [
   { id: 'overview', label: '工作概览' },
   { id: 'reports', label: '报销单据' },
   { id: 'advances', label: '备用金申请' },
+  { id: 'invoices', label: '收票' },
+  { id: 'invoices-import', label: '发票导入' },
+  { id: 'statements', label: '流水导入' },
 ]
 
 /** 订阅工作台状态（左栏与面板共用同一份）。 */
@@ -259,6 +264,21 @@ function timeOf(iso: string): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error && error.message !== '' ? error.message : String(error)
+}
+
+/**
+ * 浏览器自建会话（页面会话、「新建会话」）要落在哪。
+ *
+ * 工作区由 host 在启动时配置好：能归属 DSH 工作区就用 `workspaceId`，否则退到同一个目录的 `cwd`。
+ * 没配置就返回 null——这时不建会话，因为会话的 cwd 会悄悄落到进程目录（仓库根），
+ * @ 候选与文件工具也就跟着指错地方。
+ */
+function sessionTargetOf(status: StatusState): { workspaceId: string } | { cwd: string } | null {
+  if (status.phase !== 'ready') return null
+  const workspace = status.value?.workspace
+  if (workspace === undefined || !workspace.configured) return null
+  if (workspace.workspaceId !== null) return { workspaceId: workspace.workspaceId }
+  return workspace.path === null ? null : { cwd: workspace.path }
 }
 
 function Sidebar(props: {
@@ -373,6 +393,9 @@ function Sidebar(props: {
         {status.phase === 'ready' && status.value?.ok
           ? `DSH PROFILE · rmb-workspace · ${status.value.employeeName ?? status.value.accountId ?? '未知账号'}`
           : 'DSH PROFILE · rmb-workspace'}
+        {status.phase === 'ready' && status.value?.workspace.configured && status.value.workspace.path
+          ? ` · 工作区 ${status.value.workspace.path.split('/').pop()}`
+          : ''}
       </div>
       {props.renderSlot ? props.renderSlot('sidebar.settings', { wide: true }) : null}
       <div className="rmb-user">
@@ -411,6 +434,19 @@ function StatusBanners(): ReactNode {
     )
   }
   const value = status.value
+  // 工作区是启动配置：没配好就没有会话、@ 没有候选、助手读不了文件——先说清这一条
+  if (value !== undefined && value.workspace !== undefined && !value.workspace.configured) {
+    return (
+      <div className="rmb-banner" data-tone="error">
+        <strong>未配置工作区目录</strong>
+        <p>
+          {value.workspace.error?.message
+            ?? '启动实例时设置 RMB_WORKSPACE_DIR（绝对路径，指向一个已存在的目录）。'}
+        </p>
+        <p>未配置时不会新建会话（否则会静默落在仓库根上），@ 没有文件候选，助手也读不了文件。配置后重启实例即可。</p>
+      </div>
+    )
+  }
   if (value === undefined || value.ok) {
     if (value !== undefined && value.ok && value.token.expired === true) {
       return (
@@ -459,6 +495,10 @@ function ProposalCard(props: {
   proposal: DraftProposal
   spec: FormSpec | null
   canOpenEditor: boolean
+  /** 当前页面没有能接住这些字段的表单，卡片自己也打不开。 */
+  blocked: boolean
+  /** 采用失败的说明（如票据板没读出来、任务已切换）。 */
+  note: string | null
   onApply: () => void
   onDismiss: () => void
 }): ReactNode {
@@ -466,9 +506,11 @@ function ProposalCard(props: {
   return (
     <section className="rmb-proposal" role="group" aria-label="助手的填表建议">
       <p className="rmb-proposal-title">
-        {props.canOpenEditor
-          ? `助手建议修改${props.spec === null ? '这张单据' : `这张${props.spec.title}`}（还没打开表单）`
-          : '助手的填表建议（还没填进表单）'}
+        {props.blocked
+          ? '助手的填表建议（当前没有可填的表单）'
+          : props.canOpenEditor
+            ? `助手建议填写这张${props.spec === null ? '单据' : `「${props.spec.title}」`}（还没打开表单）`
+            : '助手的填表建议（还没填进表单）'}
       </p>
       <ul className="rmb-proposal-fields">
         {Object.entries(fields).map(([key, value]) => (
@@ -477,15 +519,71 @@ function ProposalCard(props: {
           </li>
         ))}
       </ul>
+      {props.blocked ? (
+        <p className="rmb-muted">这些字段不属于当前显示的表单；先打开对应表单（如本单的「+ 登记消费」）再采用。</p>
+      ) : null}
+      {props.note === null ? null : <p className="rmb-error">{props.note}</p>}
       <div className="rmb-action-row">
-        <button type="button" className="rmb-btn rmb-btn-primary" onClick={props.onApply}>
-          {props.canOpenEditor ? '打开修改并填入' : '采用并填入'}
+        <button
+          type="button"
+          className="rmb-btn rmb-btn-primary"
+          disabled={props.blocked}
+          title={props.blocked ? '先在对应界面打开表单，再采用建议' : undefined}
+          onClick={props.onApply}
+        >
+          {props.canOpenEditor ? '打开并填入' : '采用并填入'}
         </button>
         <button type="button" className="rmb-btn" onClick={props.onDismiss}>
           忽略
         </button>
         <span className="rmb-muted">采用只改本地表单；提交审批仍要你自己按。</span>
       </div>
+    </section>
+  )
+}
+
+/**
+ * 助手的办理建议卡片。
+ *
+ * 与填表建议同档：卡片只说明「助手建议办什么、意见写什么、建议勾哪几笔流水」。
+ * 点「展开办理」只是把建议填进办理框／就地原因框／匹配编辑器的勾选——不发任何业务请求，
+ * 摘要与落锤仍由员工自己按。服务端此刻没给这个动作时按钮不给点：建议是按建议那一刻的
+ * actions 给的，可能已过期。
+ */
+function ActionProposalCard(props: {
+  proposal: ActionProposal
+  offered: ActionInfo | undefined
+  onOpen: () => void
+  onDismiss: () => void
+}): ReactNode {
+  const { proposal } = props
+  return (
+    <section className="rmb-proposal" role="group" aria-label="助手的办理建议">
+      <p className="rmb-proposal-title">助手建议「{proposal.label}」（还没执行）</p>
+      <ul className="rmb-proposal-fields">
+        {proposal.comment === '' ? null : <li>{proposal.comment}</li>}
+        {proposal.statementIds.length === 0 ? null : (
+          <li>建议勾选流水：{proposal.statementIds.map((id) => `#${id}`).join('、')}</li>
+        )}
+      </ul>
+      <div className="rmb-action-row">
+        <button
+          type="button"
+          className="rmb-btn rmb-btn-primary"
+          disabled={props.offered === undefined}
+          title={props.offered === undefined ? '服务端此刻没有给这个动作：先刷新这条任务' : undefined}
+          onClick={props.onOpen}
+        >
+          展开办理
+        </button>
+        <button type="button" className="rmb-btn" onClick={props.onDismiss}>
+          忽略
+        </button>
+        <span className="rmb-muted">展开只把建议填进办理框；提交仍要你自己按。</span>
+      </div>
+      {props.offered === undefined ? (
+        <p className="rmb-muted">服务端此刻没有给这个动作：可能已被办理或状态已变，刷新后再看。</p>
+      ) : null}
     </section>
   )
 }
@@ -692,6 +790,245 @@ function ApplicationBrowse(): ReactNode {
   )
 }
 
+const INVOICE_STATUS: Record<string, string> = {
+  admitted: '已准入',
+  rejected: '被拒',
+  received: '待验',
+}
+
+function datePartOf(value: string | null): string {
+  if (value === null || value === '') return '日期未知'
+  return value.slice(0, 10)
+}
+
+function moneyOf(amount: string | number | null, currency: string | null): string {
+  if (amount === null || amount === '') return '金额未知'
+  return `${String(amount)} ${currency ?? ''}`.trim()
+}
+
+function buyerPrefill(company: CompanyFacts | null): Record<string, string> {
+  if (company === null || !company.configured) return {}
+  const fill: Record<string, string> = {}
+  if (company.fullName !== null) fill.buyerName = company.fullName
+  if (company.taxpayerNo !== null) fill.buyerTaxpayerNo = company.taxpayerNo
+  return fill
+}
+
+/** 重验初值：票面字段取票据事实，购买方回到公司登记（票据事实里没有购买方）。 */
+function initialOfInvoice(item: InvoiceFacts | null, company: CompanyFacts | null): Record<string, string> {
+  const initial = buyerPrefill(company)
+  if (item === null) return initial
+  return {
+    ...initial,
+    invoiceNo: item.invoiceNo ?? '',
+    invoiceCode: item.invoiceCode ?? '',
+    issuedAt: item.issuedAt === null ? '' : item.issuedAt.slice(0, 10),
+    faceAmount: item.faceAmount === null ? '' : String(item.faceAmount),
+  }
+}
+
+/**
+ * 收票（UC-16-01）：本人票据板 + 收票/重验表单。
+ *
+ * 验真与准入判定都在服务端；这里只摆事实、收票面。新票按「验真并收票」落库，
+ * 被拒票可纠正票面后「纠正后重验」。抬头与税号默认取公司登记，未配置时如实提示。
+ */
+function InvoiceBoard(): ReactNode {
+  const state = useWorkbench()
+  const board = state.invoiceBoard
+  const editing = state.invoiceEditing
+  const spec = (state.formSpecs ?? []).find((item) => item.objectType === 'invoice') ?? null
+  const editingItem = editing === null || editing.id === null
+    ? null
+    : (board.items.find((item) => item.id === editing.id) ?? null)
+  const company = board.company
+  return (
+    <>
+      <div className="rmb-browse-head">
+        <h3>收票</h3>
+        <span className="rmb-muted">验真与准入由服务端判定；票面纠正后可重验</span>
+        <button
+          type="button"
+          className="rmb-btn"
+          disabled={board.phase === 'loading'}
+          onClick={() => void workbench.openInvoices()}
+        >
+          刷新
+        </button>
+        <button
+          type="button"
+          className="rmb-btn rmb-btn-primary"
+          disabled={editing !== null}
+          onClick={() => workbench.startInvoiceIntake()}
+        >
+          + 收票
+        </button>
+      </div>
+      {company !== null && !company.configured ? (
+        <div className="rmb-banner">
+          <strong>公司登记未配置</strong>
+          <p>开票抬头与税号还没登记：收票与提交都会被拒；请先到页面通道补全公司登记。</p>
+        </div>
+      ) : null}
+      {state.invoiceNote === null ? null : <p className="rmb-muted">{state.invoiceNote}</p>}
+      {editing === null ? null : spec === null ? (
+        <p className="rmb-muted">对象类型「invoice」没有可编辑表单。</p>
+      ) : (
+        <ObjectForm
+          key={`invoice:${editing.id ?? 'new'}`}
+          spec={spec}
+          options={null}
+          initial={editing.id === null ? buyerPrefill(company) : initialOfInvoice(editingItem, company)}
+          pendingFill={state.pendingFill}
+          onFillResult={(result) => void workbench.reportFill(result)}
+          saveLabel={editing.id === null ? '验真并收票' : '纠正后重验'}
+          onSave={(material) => workbench.saveInvoice(material)}
+          onCancel={() => workbench.closeInvoiceEditor()}
+        />
+      )}
+      {state.fillNote === null ? null : <p className="rmb-muted">{state.fillNote}</p>}
+      {board.phase === 'error' ? (
+        <div className="rmb-banner" data-tone="error">
+          <strong>票据板读取失败</strong>
+          <p>{board.error}</p>
+          <div className="rmb-action-row">
+            <button type="button" className="rmb-btn" onClick={() => void workbench.openInvoices()}>
+              重试
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {board.phase === 'loading' && board.items.length === 0 ? <p className="rmb-loading">正在读取票据板…</p> : null}
+      {board.phase !== 'error' && board.items.length > 0 ? (
+        <div className="rmb-list" aria-label="本人票据">
+          {board.items.map((item) => (
+            <div key={item.id} className="rmb-list-row">
+              <div className="rmb-list-open">
+                <span className="rmb-list-main">
+                  <span className="rmb-list-purpose">{item.invoiceNo ?? `票据 #${item.id}`}</span>
+                  <span className="rmb-list-amount">{moneyOf(item.faceAmount, item.faceCurrency)}</span>
+                </span>
+                <span className="rmb-list-sub">
+                  <span>{item.status === null ? '状态未知' : (INVOICE_STATUS[item.status] ?? item.status)}</span>
+                  <span>{datePartOf(item.issuedAt)}</span>
+                  {item.invoiceCode ? <span>代码 {item.invoiceCode}</span> : null}
+                  {item.occupied ? <span>已被报销单占用</span> : null}
+                </span>
+                {item.status === 'rejected' && item.rejectionReason ? (
+                  <span className="rmb-list-sub">被拒原因：{item.rejectionReason}</span>
+                ) : null}
+              </div>
+              {item.status === 'rejected' ? (
+                <button
+                  type="button"
+                  className="rmb-btn rmb-ref-toggle"
+                  disabled={editing !== null}
+                  onClick={() => {
+                    try {
+                      workbench.startInvoiceRecheck(item.id)
+                    } catch (error) {
+                      workbench.sessionFailed(messageOf(error))
+                    }
+                  }}
+                >
+                  纠正后重验
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {board.phase === 'ready' && board.items.length === 0 ? <p className="rmb-muted">本人名下暂无票据。</p> : null}
+      {board.asOf === undefined ? null : <p className="rmb-muted">票据读取于 {clockOf(board.asOf)}</p>}
+    </>
+  )
+}
+
+/**
+ * 消费登记（UC-02-01）：登记在会话绑定的草稿报销单上。
+ *
+ * 消费必须属于一张报销单，`filingId` 由 host 按任务锚定，界面给不了；
+ * 登记后它成为本单明细候选，一旦被征召成行就不能改、不能作废。
+ */
+function EntryIntakeCard(): ReactNode {
+  const state = useWorkbench()
+  const board = state.entryBoard
+  const spec = (state.formSpecs ?? []).find((item) => item.objectType === 'expenseEntry') ?? null
+  const pool = board.entries
+  return (
+    <section className="rmb-card">
+      <h3>消费登记（登记到本单）</h3>
+      <p className="rmb-muted">
+        消费必须登记在本单：登记后它成为这张报销单的明细候选；一旦被征召成明细行，就不能改、不能作废。
+      </p>
+      {board.phase === 'error' ? (
+        <div className="rmb-banner" data-tone="error">
+          <strong>本单消费读取失败</strong>
+          <p>{board.error}</p>
+          <div className="rmb-action-row">
+            <button type="button" className="rmb-btn" onClick={() => void workbench.loadEntryBoard()}>
+              重试
+            </button>
+          </div>
+        </div>
+      ) : null}
+      {board.phase === 'loading' && pool === undefined ? <p className="rmb-loading">正在读取本单消费…</p> : null}
+      {pool !== undefined && pool.ok === false ? (
+        <p className="rmb-muted">本单消费读不到：{pool.message}</p>
+      ) : null}
+      {pool !== undefined && pool.ok && pool.items.length > 0 ? (
+        <ul className="rmb-filing-list" aria-label="本单已登记的消费">
+          {pool.items.map((entry) => (
+            <li key={entry.id}>
+              <span>
+                {datePartOf(entry.occurredAt)} · {moneyOf(entry.amount, entry.currency)} · {entry.scene ?? '场景未填'} /{' '}
+                {entry.expenseType ?? '类型未填'} / {entry.paymentMethod ?? '支付方式未填'}
+              </span>
+              <span className="rmb-muted">{entry.used ? '已成明细行' : '可作明细'}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {pool !== undefined && pool.ok && pool.items.length === 0 ? (
+        <p className="rmb-muted">本单还没有登记消费。</p>
+      ) : null}
+      {state.entryFormOpen ? (
+        spec === null ? (
+          <p className="rmb-muted">对象类型「expenseEntry」没有可编辑表单。</p>
+        ) : (
+          <ObjectForm
+            key="expenseEntry:new"
+            spec={spec}
+            options={null}
+            initial={{}}
+            pendingFill={state.pendingFill}
+            onFillResult={(result) => void workbench.reportFill(result)}
+            saveLabel="登记消费"
+            onSave={(material) => workbench.saveEntry(material)}
+            onCancel={() => workbench.closeEntryIntake()}
+          />
+        )
+      ) : (
+        <div className="rmb-action-row">
+          <button
+            type="button"
+            className="rmb-btn"
+            onClick={() => {
+              try {
+                workbench.startEntryIntake()
+              } catch (error) {
+                workbench.sessionFailed(messageOf(error))
+              }
+            }}
+          >
+            + 登记消费
+          </button>
+        </div>
+      )}
+    </section>
+  )
+}
+
 function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
   const state = useWorkbench()
   const { selection, tasks, status } = state
@@ -706,6 +1043,17 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
   const [confirmError, setConfirmError] = useState<string | null>(null)
   const [pendingAbandon, setPendingAbandon] = useState(false)
   const [abandonReason, setAbandonReason] = useState('')
+  /**
+   * 助手建议勾选的流水：只交给匹配编辑器预选，不发任何业务请求。
+   * `seq` 每次加一，同一条建议重复展开也能重新套用。
+   */
+  const [matchSelection, setMatchSelection] = useState<{ seq: number; statementIds: number[] } | null>(null)
+  /** 采用填表建议失败时的说明；换一条提案就清掉。 */
+  const [proposalNote, setProposalNote] = useState<string | null>(null)
+  const proposalId = state.proposal?.proposalId ?? null
+  useEffect(() => {
+    setProposalNote(null)
+  }, [proposalId])
   const [refQuestion, setRefQuestion] = useState('')
   const [refBusy, setRefBusy] = useState(false)
   const [refError, setRefError] = useState<string | null>(null)
@@ -718,6 +1066,7 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
     setConfirmError(null)
     setPendingAbandon(false)
     setAbandonReason('')
+    setMatchSelection(null)
   }, [selection.taskId])
   const Provider = props.SessionProvider
   const renderFactory = props.renderFactorySlot
@@ -743,27 +1092,35 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
 
   // 开表单或打开浏览页时如果还没有会话，就建一条「页面会话」：
   // 可以边聊边看/边填，不绑定任何任务（助手通过它做导航与提问）。
+  // 工作区没配置时不建：会话的 cwd 会悄悄落到进程目录（仓库根），那正是要避免的静默错答案。
   useEffect(() => {
     const ctx = clientCtx
     if (ctx === null) return
-    if (state.editing === null && state.menu !== 'advances') return
+    if (state.editing === null && state.menu !== 'advances' && state.menu !== 'invoices' && state.menu !== 'invoices-import' && state.menu !== 'statements') return
     if (state.sessionId !== null || state.pageSessionId !== null) return
+    const target = sessionTargetOf(state.status)
+    if (target === null) return
     void ctx.sessions
-      .create()
+      .create(target)
       .then((created) => workbench.setPageSession(String(created)))
       .catch(() => {
         // 建不出来就只是没有会话可用，不影响浏览或填表
       })
-  }, [state.editing, state.menu, state.sessionId, state.pageSessionId])
+  }, [state.editing, state.menu, state.sessionId, state.pageSessionId, state.status])
 
   const startNewSession = useCallback(async (): Promise<void> => {
     const ctx = clientCtx
     const taskId = selection.taskId
     if (!ctx || taskId === null || busy) return
+    const target = sessionTargetOf(state.status)
+    if (target === null) {
+      workbench.sessionFailed('未配置工作区目录：不能新建会话（启动实例时设置 RMB_WORKSPACE_DIR）')
+      return
+    }
     const version = workbench.selectionVersion()
     setBusy(true)
     try {
-      const created = await ctx.sessions.create()
+      const created = await ctx.sessions.create(target)
       const sessionId = String(created)
       const response = await bindSession(taskId, sessionId)
       // 绑定照旧记账；但员工已经切走时，不能把这条会话显示到当前任务旁边
@@ -778,7 +1135,7 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
     } finally {
       setBusy(false)
     }
-  }, [busy, selection.taskId])
+  }, [busy, selection.taskId, state.status])
 
   const actions = detail === undefined ? [] : actionsOf(detail.detail)
   const specs = state.formSpecs ?? []
@@ -791,6 +1148,33 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
   /** 正在编辑的表单规格；类型没登记就如实说明。 */
   const editingSpec =
     state.editing === null ? null : (specs.find((spec) => spec.objectType === state.editing?.objectType) ?? null)
+
+  /**
+   * 提案的落点：采用后要填的是提案自己的对象类型，不是当前这条任务的申请表单。
+   *
+   * 之前只看「这条任务能不能改申请」，于是消费登记/收票建议在报销填报页点「采用并填入」
+   * 只会设一个没人消费的 pendingFill——静默无反应。这里先判断提案对应的表单开着没有，
+   * 关着再由卡片按目标把表单打开。
+   */
+  const proposalObjectType = state.proposal?.objectType ?? null
+  const proposalFormOpen =
+    proposalObjectType === null
+      ? false
+      : proposalObjectType === 'expenseEntry'
+        ? state.entryFormOpen
+        : proposalObjectType === 'invoice'
+          ? state.invoiceEditing !== null
+          : state.editing !== null && state.editing.objectType === proposalObjectType
+  const filingTask = detail?.objectType === 'advanceFiling' || detail?.objectType === 'directFiling'
+  const proposalCanOpen =
+    proposalObjectType === null
+      ? false
+      : proposalObjectType === 'expenseEntry'
+        ? filingTask && state.sessionId !== null
+        : proposalObjectType === 'invoice'
+          ? true
+          : editable && state.editing === null
+  const proposalBlocked = !proposalFormOpen && !proposalCanOpen
 
   /**
    * 「草稿交给助手」（§3.4）：只发员工勾选的字段，正文与校验都在 host。
@@ -1036,7 +1420,13 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                   ? `任务 ${detail.task.taskId}${detail.task.status ? ` · ${statusLabel(detail.task.status)}` : ''}`
                   : state.menu === 'advances'
                     ? '只读浏览 · 不改变申请状态'
-                    : '从左侧选择一个任务'}
+                    : state.menu === 'invoices'
+                      ? '收票验真 · 提交由你按'
+                      : state.menu === 'invoices-import'
+                        ? '整批导入 · 确认由你按'
+                        : state.menu === 'statements'
+                          ? '整批导入 · 确认由你按'
+                          : '从左侧选择一个任务'}
           </div>
         </div>
         <button
@@ -1060,23 +1450,109 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
           ) : null}
           {selection.phase === 'selecting' ? <p className="rmb-loading">正在读取任务详情…</p> : null}
           {selection.phase === 'idle' && state.menu === 'advances' ? <ApplicationBrowse /> : null}
+          {selection.phase === 'idle' && state.menu === 'invoices' ? <InvoiceBoard /> : null}
+          {selection.phase === 'idle' && state.menu === 'invoices-import' ? <InvoiceImport /> : null}
+          {selection.phase === 'idle' && state.menu === 'statements' ? <StatementImport /> : null}
           {state.proposal === null ? null : (
             <ProposalCard
               proposal={state.proposal}
               spec={specs.find((spec) => spec.objectType === state.proposal?.objectType) ?? null}
-              canOpenEditor={editable && state.editing === null}
+              canOpenEditor={!proposalFormOpen && proposalCanOpen}
+              blocked={proposalBlocked}
+              note={proposalNote}
               onApply={() => {
-                if (!editable || state.editing !== null) {
+                const proposal = state.proposal
+                if (proposal === null) return
+                setProposalNote(null)
+                // 消费登记：卡片自己把本单的登记表单打开，再交字段
+                if (proposal.objectType === 'expenseEntry') {
+                  if (!state.entryFormOpen) {
+                    try {
+                      workbench.startEntryIntake()
+                    } catch (error) {
+                      setProposalNote(messageOf(error))
+                      return
+                    }
+                  }
                   void workbench.acceptProposal()
+                  return
+                }
+                // 收票：票据板可能在另一个页面，切过去会连同提案卡片一起清掉
+                if (proposal.objectType === 'invoice') {
+                  if (state.invoiceEditing !== null) {
+                    void workbench.acceptProposal()
+                    return
+                  }
+                  void workbench.openInvoices().then((outcome) => {
+                    if (outcome !== 'applied') {
+                      setProposalNote(outcome === 'failed' ? '票据板读取失败，建议没有填入' : '页面已切走，建议没有填入')
+                      return
+                    }
+                    workbench.startInvoiceIntake()
+                    void workbench.applyProposalFields(proposal)
+                  })
+                  return
+                }
+                if (state.editing !== null) {
+                  void workbench.acceptProposal()
+                  return
+                }
+                if (!editable) {
+                  setProposalNote('这条建议没有对应的可填表单：先打开对应任务或页面再采用')
                   return
                 }
                 // 先开表单（不带初值）再交提案：填哪些由表单按「没动过的才填」决定
                 void workbench
                   .startEdit(draftMode)
-                  .then(() => workbench.acceptProposal())
-                  .catch((error) => setConfirmError(String(error)))
+                  .then((outcome) => {
+                    if (outcome === 'inactive') {
+                      setProposalNote('任务已切换，建议没有填入')
+                      return
+                    }
+                    void workbench.acceptProposal()
+                  })
+                  .catch((error) => setProposalNote(messageOf(error)))
               }}
               onDismiss={() => void workbench.dismissProposal()}
+            />
+          )}
+          {state.actionProposal === null ? null : (
+            <ActionProposalCard
+              proposal={state.actionProposal}
+              offered={actions.find((item) => item.action === state.actionProposal?.action)}
+              onOpen={() => {
+                const proposal = state.actionProposal
+                if (proposal === null) return
+                const offered = actions.find((item) => item.action === proposal.action)
+                if (offered === undefined) return
+                setConfirmError(null)
+                workbench.closeConfirmation()
+                workbench.dismissActionProposal()
+                // 作废：只展开就地的原因框并预填原因；落锤由员工按「确认作废」
+                if (INLINE_ACTIONS.includes(proposal.action)) {
+                  setPendingAction(null)
+                  setPendingStatementIds(null)
+                  setPendingAbandon(true)
+                  setAbandonReason(proposal.comment)
+                  return
+                }
+                // 人工匹配：只把建议的流水预选进匹配编辑器；发起与落锤仍由员工按
+                if (proposal.action === 'matchManual') {
+                  setPendingAction(null)
+                  setPendingStatementIds(null)
+                  setMatchSelection((current) => ({
+                    seq: (current?.seq ?? 0) + 1,
+                    statementIds: proposal.statementIds,
+                  }))
+                  return
+                }
+                // 其余动作：只展开办理框并预填意见；摘要与落锤等员工自己按（这里不发请求）
+                setPendingAction(offered)
+                setPendingStatementIds(null)
+                setComment(proposal.comment)
+                setPendingAbandon(false)
+              }}
+              onDismiss={() => workbench.dismissActionProposal()}
             />
           )}
           {state.editing === null ? null : editingSpec === null ? (
@@ -1163,10 +1639,14 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
                   <MatchEditor
                     editor={matchEditor}
                     resetSeq={state.match.resetSeq}
+                    pendingSelection={matchSelection}
                     onMatch={startMatch}
                     onReload={() => workbench.loadMatchEditor()}
                   />
                 )
+              ) : null}
+              {detail.objectType === 'advanceFiling' || detail.objectType === 'directFiling' ? (
+                <EntryIntakeCard />
               ) : null}
               <section className="rmb-card">
                 <h3>办理</h3>
@@ -1354,7 +1834,7 @@ function WorkbenchPanel(props: PanelSessionSeat): ReactNode {
               </section>
             </>
           ) : null}
-          {selection.phase === 'idle' && state.menu !== 'advances' ? (
+          {selection.phase === 'idle' && state.menu !== 'advances' && state.menu !== 'invoices' && state.menu !== 'invoices-import' && state.menu !== 'statements' ? (
             <section className="rmb-card">
               <h3>{state.menu === null || state.menu === 'overview' ? '工作概览' : title}</h3>
               <p>

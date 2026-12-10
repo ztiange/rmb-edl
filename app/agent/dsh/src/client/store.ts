@@ -15,24 +15,42 @@ import {
   acknowledgeNavigation,
   confirmTask,
   createApplication,
+  createEntry,
+  fetchInvoicePreview,
+  fetchStatementPreview,
+  importInvoices as sendInvoiceImport,
+  importStatements as sendStatementImport,
   fetchApplication,
   fetchApplications,
   fetchApplicationOptions,
+  fetchEntries,
   fetchFilingEditor,
   fetchFormSpecs,
+  fetchInvoiceBoard,
   fetchMatchEditor,
+  receiveInvoice,
+  recheckInvoice,
   removeFilingEvidence,
   saveApplication,
   saveFilingLines,
   selectFilingEvidence,
   settleProposal,
+  type CompanyFacts,
   type FilingEditor,
+  type FilingEntryItem,
   type FilingFacts,
   type FilingLineInput,
+  type InvoiceFacts,
+  type InvoiceBatch,
+  type InvoiceBatchPreview,
   type MatchEditor,
+  type Pool,
+  type StatementBatch,
+  type StatementPreview,
   type TaskChangedEvent,
   type ServerConfirmation,
   type DraftProposal,
+  type ActionProposal,
   type ApplicationOptions,
   type ApplicationFacts,
   type FormSpec,
@@ -48,7 +66,7 @@ import {
   type BindingRecord,
 } from './api'
 
-export type MenuId = 'overview' | 'reports' | 'advances'
+export type MenuId = 'overview' | 'reports' | 'advances' | 'invoices' | 'invoices-import' | 'statements'
 
 export interface StatusState {
   phase: 'loading' | 'ready' | 'error'
@@ -100,6 +118,8 @@ export interface WorkbenchState {
   pageSessionId: string | null
   /** 当前会话收到的填表建议；采用后才填进本地表单。 */
   proposal: DraftProposal | null
+  /** 当前会话收到的办理建议（动作 + 意见草稿）；展开后只预填办理框，落锤仍由人按。 */
+  actionProposal: ActionProposal | null
   /** 待填进表单的字段（助手提案 / 导航预填）：只填用户还没动过的项，不覆盖已改内容。 */
   pendingFill: Record<string, string> | null
   /** 正在被采用的提案：填入结果回来后才知道该不该收卡片。 */
@@ -116,6 +136,20 @@ export interface WorkbenchState {
   applications: ApplicationListState
   /** 单笔申请详情（只读浏览）；与列表独立，返回列表不重新请求。 */
   applicationDetail: ApplicationDetailState
+  /** 票据板（收票菜单）：本人票据 + 公司抬头默认值。 */
+  invoiceBoard: InvoiceBoardState
+  /** 正在填的收票表单：id=null 是新收票，有值是按票面纠正后重验。 */
+  invoiceEditing: InvoiceEdit | null
+  /** 上一次收票/重验的结局（准入、被拒原因）；只用于提示，不参与判断。 */
+  invoiceNote: string | null
+  /** 本单消费登记板：登记在会话绑定的草稿报销单上，跟着任务走。 */
+  entryBoard: EntryBoardState
+  /** 消费登记表单是否展开。 */
+  entryFormOpen: boolean
+  /** 流水导入页：工作区文件路径、试算事实与导入的待确认摘要。 */
+  statement: StatementState
+  /** 发票导入页：工作区发票记录文件路径、试算事实与导入的待确认摘要。 */
+  invoiceImport: InvoiceImportState
   /** 按会话隔离的待发引用；键是会话 id，页面会话建好前暂存于待定键。 */
   references: Record<string, PendingReference[]>
 }
@@ -138,6 +172,73 @@ export interface ApplicationDetailState {
   asOf?: string
   application?: ApplicationFacts
   error?: string
+}
+
+/** 票据板（收票菜单）：票据池读不到时 phase=error，不冒充空清单。 */
+export interface InvoiceBoardState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  asOf?: string
+  items: InvoiceFacts[]
+  /** 公司抬头默认值；读不到时为 null（只影响预填，不挡票据板）。 */
+  company: CompanyFacts | null
+  error?: string
+}
+
+/** 正在填的收票表单：id=null 是新收票，有值是按票面纠正后重验。 */
+export interface InvoiceEdit {
+  id: number | null
+}
+
+/** 本单消费登记板：跟着选中的报销填报任务走。 */
+export interface EntryBoardState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  taskId?: number
+  orderId?: number
+  /** 本单已登记的消费；读不到时带原因（不冒充空清单）。 */
+  entries?: Pool<FilingEntryItem>
+  error?: string
+}
+
+/**
+ * 流水导入页（UC-13-01）：试算只读，导入要人确认。
+ *
+ * `file` 是工作区相对路径——浏览器给不了绝对路径，host 也不会退到工作区外去读。
+ * 试算与导入都从磁盘重读：确认凭据绑定文件字节，界面上的旧预览不能代替实际文件。
+ */
+export interface StatementState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  file: string
+  /** host 解析后的工作区相对路径与大小；试算成功才有。 */
+  resolved?: { relative: string; size: number }
+  preview?: StatementPreview
+  error?: string
+  /** 导入的待确认摘要（还没执行）；由 host 从后端摘要摘掉提案 id 后换来的句柄。 */
+  confirmation: ServerConfirmation | null
+  /** 上一次导入的批次事实。 */
+  batch: StatementBatch | null
+  /** 导入过程中的提示（成功 / 未落库的原因）。 */
+  note: string | null
+}
+
+/**
+ * 发票导入页（UC-16-01 V7、REV-EXP-59）：试算只分类、不落库；整批原子入库要人确认。
+ *
+ * 与流水导入同构：`file` 是工作区相对路径，试算与导入都从磁盘重读原件，
+ * 确认凭据绑定文件字节——界面上的旧预览不能代替实际文件。
+ */
+export interface InvoiceImportState {
+  phase: 'idle' | 'loading' | 'ready' | 'error'
+  file: string
+  /** host 解析后的工作区相对路径与大小；试算成功才有。 */
+  resolved?: { relative: string; size: number }
+  preview?: InvoiceBatchPreview
+  error?: string
+  /** 导入的待确认摘要（还没执行）；由 host 从后端摘要摘掉提案 id 后换来的句柄。 */
+  confirmation: ServerConfirmation | null
+  /** 上一次导入的批次事实。 */
+  batch: InvoiceBatch | null
+  /** 导入过程中的提示（成功 / 整批拒绝的原因）。 */
+  note: string | null
 }
 
 /**
@@ -175,6 +276,22 @@ const idleFiling: FilingState = { phase: 'idle', dirty: false, resetSeq: 0 }
 const idleMatch: MatchState = { phase: 'idle', resetSeq: 0 }
 const idleApplications: ApplicationListState = { phase: 'idle', page: 0, size: 20, hasMore: false, items: [] }
 const idleApplicationDetail: ApplicationDetailState = { phase: 'idle', applicationId: null }
+const idleInvoiceBoard: InvoiceBoardState = { phase: 'idle', items: [], company: null }
+const idleEntryBoard: EntryBoardState = { phase: 'idle' }
+const idleStatement: StatementState = {
+  phase: 'idle',
+  file: '',
+  confirmation: null,
+  batch: null,
+  note: null,
+}
+const idleInvoiceImport: InvoiceImportState = {
+  phase: 'idle',
+  file: '',
+  confirmation: null,
+  batch: null,
+  note: null,
+}
 
 /** 页面会话还没建好时，先记在这个键下；会话建好后迁移到真实 id。 */
 const PENDING_REFERENCE_SCOPE = '@pending'
@@ -202,6 +319,7 @@ const initialState: WorkbenchState = {
   applicationOptions: null,
   pageSessionId: null,
   proposal: null,
+  actionProposal: null,
   pendingFill: null,
   filling: null,
   fillNote: null,
@@ -209,6 +327,13 @@ const initialState: WorkbenchState = {
   match: idleMatch,
   applications: idleApplications,
   applicationDetail: idleApplicationDetail,
+  invoiceBoard: idleInvoiceBoard,
+  invoiceEditing: null,
+  invoiceNote: null,
+  entryBoard: idleEntryBoard,
+  entryFormOpen: false,
+  statement: idleStatement,
+  invoiceImport: idleInvoiceImport,
   references: {},
 }
 
@@ -226,6 +351,10 @@ export class WorkbenchStore {
   private matchSeq = 0
   private applicationsSeq = 0
   private applicationDetailSeq = 0
+  private invoiceSeq = 0
+  private entrySeq = 0
+  private statementSeq = 0
+  private invoiceImportSeq = 0
   /** 已经应用过的导航指令：同一条 commandId 只应用一次（SSE 重放不能翻两次页）。 */
   private appliedCommands = new Set<string>()
   /** 正在执行的导航指令：重复投递不能同时执行两遍，结局由第一次执行统一回报。 */
@@ -294,11 +423,14 @@ export class WorkbenchStore {
       return
     }
     this.set({ confirmation: null })
-    await this.refreshDetail()
+    // 先刷清单：落锤后任务可能已办结离开清单，此时再读详情只会拿到 404；
+    // 清单刷新会把已离开的选中项退回未选中，只有仍在清单里才补读详情。
     await this.refreshTasks()
+    if (this.state.selection.taskId !== null) await this.refreshDetail()
     // 落锤改的是单据状态（提交后不再是草稿）：编辑器要按后端事实重读
     await this.loadFilingEditor()
     await this.loadMatchEditor()
+    await this.loadEntryBoard()
   }
 
   /**
@@ -319,6 +451,23 @@ export class WorkbenchStore {
         } })
         return
       }
+      if (event.kind === 'action-proposal') {
+        // 办理建议同样只认当前会话、且必须落在当前选中的任务上：别把别的任务的建议
+        // 展开到这条任务的办理框里。落锤仍由员工自己按，这里不做任何业务调用。
+        const current = this.state.sessionId ?? this.state.pageSessionId
+        if (event.sessionId !== undefined && event.sessionId !== current) return
+        if (typeof event.taskId !== 'number' || event.taskId !== this.state.selection.taskId) return
+        this.set({ actionProposal: {
+          sessionId: String(event.sessionId ?? ''),
+          proposalId: String(event.proposalId ?? ''),
+          taskId: event.taskId,
+          action: String(event.action ?? ''),
+          label: String(event.label ?? event.action ?? ''),
+          comment: String(event.comment ?? ''),
+          statementIds: event.statementIds ?? [],
+        } })
+        return
+      }
       if (event.kind === 'navigate') {
         // 会话驱动导航：只认当前这条会话的请求，别把别的任务的跳转执行到这张页面上
         if (this.isStaleNavigation(event)) return
@@ -328,16 +477,16 @@ export class WorkbenchStore {
       if (event.kind === 'draft-proposal-settled') return
       const current = this.state.selection.taskId
       this.set({ refreshedAt: event.at })
-      if (typeof event.taskId === 'number' && event.taskId === current) {
+      // 命中当前任务、且不是自己点的那几次写：先刷清单，落锤后任务可能已办结离开清单，
+      // 清单刷新会把已离开的选中项退回未选中，只有仍在清单里才补读详情（否则对着已办结任务拿 404）。
+      const mine = typeof event.taskId === 'number' && event.taskId === current && event.origin !== 'workbench'
+      void this.refreshTasks().then(() => {
+        if (!mine || this.state.selection.taskId !== event.taskId) return
         void this.refreshDetail()
-        // 别人（助手／工具）改了单据：编辑器整单重读。自己点的那几次写已经在返回值里
-        // 拿到新事实了，再重读一遍会把本地还没保存的草稿行冲掉。
-        if (event.origin !== 'workbench') {
-          void this.loadFilingEditor()
-          void this.loadMatchEditor()
-        }
-      }
-      void this.refreshTasks()
+        void this.loadFilingEditor()
+        void this.loadMatchEditor()
+        void this.loadEntryBoard()
+      })
       this.refreshBrowse()
     })
   }
@@ -361,11 +510,13 @@ export class WorkbenchStore {
 
   /** 已呈现的浏览视图重读当前页/当前笔；没打开就不预读。 */
   private refreshBrowse(): void {
-    if (this.state.menu !== 'advances') return
-    const list = this.state.applications
-    if (list.phase === 'ready') void this.openApplications(list.page, list.size)
-    const detail = this.state.applicationDetail
-    if (detail.phase === 'ready' && detail.applicationId !== null) void this.openApplication(detail.applicationId)
+    if (this.state.menu === 'advances') {
+      const list = this.state.applications
+      if (list.phase === 'ready') void this.openApplications(list.page, list.size)
+      const detail = this.state.applicationDetail
+      if (detail.phase === 'ready' && detail.applicationId !== null) void this.openApplication(detail.applicationId)
+    }
+    if (this.state.menu === 'invoices' && this.state.invoiceBoard.phase === 'ready') void this.openInvoices()
   }
 
   /** SSE 可能重放：同一条 commandId 已处理过就不再执行。 */
@@ -409,10 +560,11 @@ export class WorkbenchStore {
     }
   }
 
-  /** 切菜单；备用金菜单顺手加载第一页（浏览是只读，不建会话、不写业务）。 */
+  /** 切菜单；列表类菜单顺手加载第一页（浏览是只读，不建会话、不写业务）。 */
   async openMenu(menu: MenuId): Promise<void> {
     this.setMenu(menu)
     if (menu === 'advances') await this.openApplications(0)
+    if (menu === 'invoices') await this.openInvoices()
   }
 
   /** 从任务上下文切进浏览页：当前不是「备用金 + 无任务」就先清掉选择。 */
@@ -500,6 +652,332 @@ export class WorkbenchStore {
   closeApplication(): void {
     this.applicationDetailSeq += 1
     this.set({ applicationDetail: idleApplicationDetail })
+  }
+
+  /* ---- 收票（UC-16-01） ---- */
+
+  /** 打开票据板：读本人票据与公司抬头；抬头读不到只影响预填。 */
+  async openInvoices(): Promise<'applied' | 'superseded' | 'failed'> {
+    if (this.state.menu !== 'invoices' || this.state.selection.taskId !== null) this.setMenu('invoices')
+    const seq = ++this.invoiceSeq
+    this.set({ invoiceBoard: { ...this.state.invoiceBoard, phase: 'loading', error: undefined } })
+    try {
+      const response = await fetchInvoiceBoard()
+      if (seq !== this.invoiceSeq) return 'superseded'
+      this.set({
+        invoiceBoard: {
+          phase: 'ready',
+          asOf: response.asOf ?? undefined,
+          items: response.items,
+          company: response.company,
+        },
+      })
+      return 'applied'
+    } catch (error) {
+      if (seq !== this.invoiceSeq) return 'superseded'
+      this.set({ invoiceBoard: { ...this.state.invoiceBoard, phase: 'error', error: messageOf(error) } })
+      return 'failed'
+    }
+  }
+
+  /** 打开一张空白的收票表单；抬头由界面用票据板上的公司登记预填。 */
+  startInvoiceIntake(): void {
+    this.set({ invoiceEditing: { id: null }, invoiceNote: null, pendingFill: null, fillNote: null })
+  }
+
+  /** 纠正某张被拒票据的票面并重验；票据必须仍在当前票据板上。 */
+  startInvoiceRecheck(invoiceId: number): void {
+    const item = this.state.invoiceBoard.items.find((invoice) => invoice.id === invoiceId)
+    if (item === undefined) throw new Error(`票据 #${invoiceId} 不在当前票据板上：刷新后再试`)
+    this.set({ invoiceEditing: { id: invoiceId }, invoiceNote: null, pendingFill: null, fillNote: null })
+  }
+
+  closeInvoiceEditor(): void {
+    this.set({ invoiceEditing: null, pendingFill: null, fillNote: null })
+  }
+
+  /**
+   * 保存收票表单：新票走「验真并收票」，已拒票走「纠正后重验」。
+   * 两种结局都如实说明——被拒不是失败，票面纠正后还能再验。
+   */
+  async saveInvoice(material: Record<string, string>): Promise<void> {
+    const editing = this.state.invoiceEditing
+    if (editing === null) throw new Error('没有正在填的收票表单')
+    let invoice: InvoiceFacts
+    try {
+      invoice = editing.id === null ? await receiveInvoice(material) : await recheckInvoice(editing.id, material)
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+    const label = invoice.invoiceNo ?? `#${invoice.id}`
+    const note =
+      invoice.status === 'admitted'
+        ? `票据 ${label} 已验真并准入。`
+        : invoice.status === 'rejected'
+          ? `票据 ${label} 未通过验真：${invoice.rejectionReason ?? '未给原因'}。可纠正票面后重验。`
+          : `票据 ${label} 已登记，状态「${invoice.status ?? '未知'}」。`
+    this.set({ invoiceEditing: null, invoiceNote: note, pendingFill: null, fillNote: null })
+    await this.openInvoices()
+  }
+
+  /* ---- 消费登记（UC-02-01） ---- */
+
+  /** 当前选中的任务能不能登记消费：只有直报/备用金的报销草稿才可以。 */
+  private entryTargetOf(): { taskId: number; orderId: number; sessionId: string } | null {
+    const detail = this.state.selection.detail
+    const sessionId = this.state.sessionId
+    if (detail === undefined || sessionId === null) return null
+    const orderId = detail.objectId
+    const type = detail.objectType
+    if ((type !== 'advanceFiling' && type !== 'directFiling') || orderId === null) return null
+    return { taskId: detail.task.taskId, orderId, sessionId }
+  }
+
+  /** 读本单已登记的消费；不是报销填报任务就清空（不拿别的任务的消费冒充）。 */
+  async loadEntryBoard(): Promise<void> {
+    const target = this.entryTargetOf()
+    if (target === null) {
+      this.entrySeq += 1
+      this.set({ entryBoard: idleEntryBoard, entryFormOpen: false })
+      return
+    }
+    const seq = ++this.entrySeq
+    this.set({ entryBoard: { ...this.state.entryBoard, phase: 'loading', error: undefined } })
+    try {
+      const board = await fetchEntries(target.sessionId)
+      if (seq !== this.entrySeq) return
+      this.set({
+        entryBoard: { phase: 'ready', taskId: board.taskId, orderId: board.orderId, entries: board.entries },
+      })
+    } catch (error) {
+      if (seq !== this.entrySeq) return
+      this.set({ entryBoard: { ...this.state.entryBoard, phase: 'error', error: messageOf(error) } })
+    }
+  }
+
+  startEntryIntake(): void {
+    if (this.entryTargetOf() === null) throw new Error('当前任务不是可登记消费的报销填报')
+    this.set({ entryFormOpen: true })
+  }
+
+  closeEntryIntake(): void {
+    this.set({ entryFormOpen: false })
+  }
+
+  /** 在绑定的草稿报销单里登记一笔消费；登记后重读本单消费（并刷新填报候选）。 */
+  async saveEntry(material: Record<string, string>): Promise<void> {
+    const target = this.entryTargetOf()
+    if (target === null) throw new Error('当前任务不是可登记消费的报销填报')
+    try {
+      await createEntry(target.sessionId, material)
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+    this.set({ entryFormOpen: false })
+    await this.loadEntryBoard()
+    if (this.state.selection.detail?.objectType === 'advanceFiling') await this.loadFilingEditor()
+  }
+
+  /* ---- 流水导入 ---- */
+
+  /** 打开流水导入页；带文件路径就顺手试算一次（不落库）。 */
+  async openStatements(file?: string): Promise<'applied' | 'superseded' | 'failed'> {
+    this.setMenu('statements')
+    const next = (file ?? '').trim()
+    if (next === '') return 'applied'
+    this.set({ statement: { ...this.state.statement, file: next } })
+    return this.previewStatements()
+  }
+
+  /** 改文件路径：旧的试算与导入结果都属于上一个文件，一并清掉。 */
+  setStatementFile(file: string): void {
+    this.statementSeq += 1
+    this.set({ statement: { ...idleStatement, file } })
+  }
+
+  /** 按路径读工作区文件并试算：服务端解析原件，助手和页面都不自己拆行。 */
+  async previewStatements(): Promise<'applied' | 'superseded' | 'failed'> {
+    const file = this.state.statement.file.trim()
+    if (file === '') {
+      this.set({
+        statement: { ...this.state.statement, phase: 'error', error: '先填工作区里的流水文件路径' },
+      })
+      return 'failed'
+    }
+    const seq = ++this.statementSeq
+    this.set({
+      statement: {
+        ...this.state.statement,
+        file,
+        phase: 'loading',
+        error: undefined,
+        note: null,
+        confirmation: null,
+      },
+    })
+    try {
+      const response = await fetchStatementPreview(file)
+      if (seq !== this.statementSeq) return 'superseded'
+      this.set({
+        statement: {
+          ...this.state.statement,
+          phase: 'ready',
+          file,
+          resolved: response.file,
+          preview: response.preview,
+          batch: null,
+          error: undefined,
+        },
+      })
+      return 'applied'
+    } catch (error) {
+      if (seq !== this.statementSeq) return 'superseded'
+      this.set({ statement: { ...this.state.statement, phase: 'error', error: messageOf(error) } })
+      return 'failed'
+    }
+  }
+
+  /**
+   * 整批导入：第一次调用拿 428 摘要，员工在页面里点头后再带 confirmationId 调一次。
+   * 重试仍读同一路径的文件；后端按文件摘要绑确认，文件被换过即失效。
+   */
+  async importStatements(confirmationId?: string): Promise<void> {
+    const file = this.state.statement.file.trim()
+    if (file === '') throw new Error('先读取并试算一次，确认文件能被接收')
+    const sessionId = this.state.pageSessionId
+    if (sessionId === null) throw new Error('页面会话还没建好：稍等再试')
+    let result
+    try {
+      result = await sendStatementImport({ sessionId, file, confirmationId })
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+    if (result.needConfirmation === true) {
+      this.set({
+        statement: { ...this.state.statement, confirmation: result.confirmation ?? null, note: null },
+      })
+      return
+    }
+    const batch = result.batch ?? null
+    this.set({
+      statement: {
+        ...this.state.statement,
+        confirmation: null,
+        batch,
+        note: batch === null ? '整批已入库。' : statementBatchNote(batch),
+      },
+    })
+  }
+
+  async confirmStatementImport(): Promise<void> {
+    const confirmationId = this.state.statement.confirmation?.confirmationId
+    if (confirmationId === undefined || confirmationId === null) throw new Error('没有待确认的导入')
+    await this.importStatements(confirmationId)
+  }
+
+  closeStatementConfirmation(): void {
+    this.set({ statement: { ...this.state.statement, confirmation: null } })
+  }
+
+  /* ---- 发票导入（UC-16-01 V7、REV-EXP-59）---- */
+
+  /** 打开发票导入页；带文件路径就顺手试算一次（不落库）。 */
+  async openInvoiceImport(file?: string): Promise<'applied' | 'superseded' | 'failed'> {
+    this.setMenu('invoices-import')
+    const next = (file ?? '').trim()
+    if (next === '') return 'applied'
+    this.set({ invoiceImport: { ...this.state.invoiceImport, file: next } })
+    return this.previewInvoiceImport()
+  }
+
+  /** 改文件路径：旧的试算与导入结果都属于上一个文件，一并清掉。 */
+  setInvoiceImportFile(file: string): void {
+    this.invoiceImportSeq += 1
+    this.set({ invoiceImport: { ...idleInvoiceImport, file } })
+  }
+
+  /** 按路径读工作区文件并试算：服务端解析原件并逐行分类，页面不自己拆行。 */
+  async previewInvoiceImport(): Promise<'applied' | 'superseded' | 'failed'> {
+    const file = this.state.invoiceImport.file.trim()
+    if (file === '') {
+      this.set({
+        invoiceImport: { ...this.state.invoiceImport, phase: 'error', error: '先填工作区里的发票记录文件路径' },
+      })
+      return 'failed'
+    }
+    const seq = ++this.invoiceImportSeq
+    this.set({
+      invoiceImport: {
+        ...this.state.invoiceImport,
+        file,
+        phase: 'loading',
+        error: undefined,
+        note: null,
+        confirmation: null,
+      },
+    })
+    try {
+      const response = await fetchInvoicePreview(file)
+      if (seq !== this.invoiceImportSeq) return 'superseded'
+      this.set({
+        invoiceImport: {
+          ...this.state.invoiceImport,
+          phase: 'ready',
+          file,
+          resolved: response.file,
+          preview: response.preview,
+          batch: null,
+          error: undefined,
+        },
+      })
+      return 'applied'
+    } catch (error) {
+      if (seq !== this.invoiceImportSeq) return 'superseded'
+      this.set({ invoiceImport: { ...this.state.invoiceImport, phase: 'error', error: messageOf(error) } })
+      return 'failed'
+    }
+  }
+
+  /**
+   * 整批导入：第一次调用拿 428 摘要，员工在页面里点头后再带 confirmationId 调一次。
+   * 重试仍读同一路径的文件；后端按文件摘要绑确认，文件被换过即失效。
+   */
+  async importInvoices(confirmationId?: string): Promise<void> {
+    const file = this.state.invoiceImport.file.trim()
+    if (file === '') throw new Error('先读取并试算一次，确认文件能被接收')
+    const sessionId = this.state.pageSessionId
+    if (sessionId === null) throw new Error('页面会话还没建好：稍等再试')
+    let result
+    try {
+      result = await sendInvoiceImport({ sessionId, file, confirmationId })
+    } catch (error) {
+      throw new Error(messageOf(error))
+    }
+    if (result.needConfirmation === true) {
+      this.set({
+        invoiceImport: { ...this.state.invoiceImport, confirmation: result.confirmation ?? null, note: null },
+      })
+      return
+    }
+    const batch = result.batch ?? null
+    this.set({
+      invoiceImport: {
+        ...this.state.invoiceImport,
+        confirmation: null,
+        batch,
+        note: batch === null ? '整批已入库。' : invoiceBatchNote(batch),
+      },
+    })
+  }
+
+  async confirmInvoiceImport(): Promise<void> {
+    const confirmationId = this.state.invoiceImport.confirmation?.confirmationId
+    if (confirmationId === undefined || confirmationId === null) throw new Error('没有待确认的导入')
+    await this.importInvoices(confirmationId)
+  }
+
+  closeInvoiceConfirmation(): void {
+    this.set({ invoiceImport: { ...this.state.invoiceImport, confirmation: null } })
   }
 
   /** 当前会话的待发引用；页面会话还没建好时先看暂存键。 */
@@ -707,10 +1185,18 @@ export class WorkbenchStore {
   private applyFiling(filing: FilingFacts, mode: 'reset' | 'reconcile'): void {
     const editor = this.state.filing.editor
     if (editor === undefined) return
+    // 候选票据的「已选」跟着单据事实走：否则选入后按钮仍写「选入本单」，人会重复点同一张。
+    const selectedIds = new Set(filing.selectedInvoices.map((invoice) => invoice.id))
+    const invoices = editor.invoices.ok
+      ? {
+          ...editor.invoices,
+          items: editor.invoices.items.map((invoice) => ({ ...invoice, selected: selectedIds.has(invoice.id) })),
+        }
+      : editor.invoices
     this.set({
       filing: {
         phase: 'ready',
-        editor: { ...editor, filing },
+        editor: { ...editor, filing, invoices },
         error: undefined,
         dirty: mode === 'reset' ? false : this.state.filing.dirty,
         resetSeq: mode === 'reset' ? this.state.filing.resetSeq + 1 : this.state.filing.resetSeq,
@@ -836,6 +1322,30 @@ export class WorkbenchStore {
         await this.reportNavigation(event, loadStatus(await this.openApplication(applicationId)))
         return
       }
+      if (event.target === 'invoice-intake') {
+        // 收票表单挂在票据板上：先切进收票菜单并读出票据板（抬头预填也用它）
+        const loaded = loadStatus(await this.openInvoices())
+        if (loaded !== 'applied') {
+          await this.reportNavigation(event, loaded)
+          return
+        }
+        this.startInvoiceIntake()
+        if (form !== null) this.set({ pendingFill: form })
+        await this.reportNavigation(event, 'applied')
+        return
+      }
+      if (event.target === 'statement-import') {
+        // 流水导入挂在页面级：带路径就顺手试算，员工再决定整批导入
+        const file = typeof form?.file === 'string' ? form.file.trim() : ''
+        await this.reportNavigation(event, loadStatus(await this.openStatements(file === '' ? undefined : file)))
+        return
+      }
+      if (event.target === 'invoice-import') {
+        // 发票导入同样挂在页面级：带路径就顺手试算，员工再决定整批入库
+        const file = typeof form?.file === 'string' ? form.file.trim() : ''
+        await this.reportNavigation(event, loadStatus(await this.openInvoiceImport(file === '' ? undefined : file)))
+        return
+      }
       if (event.target === 'open-task' && typeof event.taskId === 'number') {
         // 选中失败不能回报 applied：回执要说明这次导航实际有没有落到目标上
         const outcome = await this.select(event.taskId)
@@ -916,21 +1426,39 @@ export class WorkbenchStore {
     this.set({ pendingFill: proposal.fields, filling: proposal })
   }
 
-  /** 表单回报这次填了哪些、保留了哪些。 */
-  async reportFill(result: { applied: string[]; skipped: string[] }): Promise<void> {
+  /**
+   * 跨页面采用：为了打开表单先切了页面，提案卡片已随导航收起，但字段还要交给新表单。
+   *
+   * 与 `acceptProposal` 的差别：拿的是点击时捕获的提案（`state.proposal` 已被清空），
+   * 且立即向 host 回执「已采用」——卡片不在了，不能再等表单回报。
+   */
+  async applyProposalFields(proposal: DraftProposal): Promise<void> {
+    this.set({ pendingFill: proposal.fields, filling: null, proposal: null, fillNote: null })
+    try {
+      await settleProposal(proposal.sessionId, proposal.proposalId, 'accepted')
+    } catch {
+      // 回执失败不影响填表：字段已经交给表单
+    }
+  }
+
+  /** 表单回报这次填了哪些、保留了哪些、哪些填不进去。 */
+  async reportFill(result: { applied: string[]; skipped: string[]; unresolved: string[] }): Promise<void> {
     const proposal = this.state.filling
     this.set({ pendingFill: null, filling: null })
-    if (result.applied.length === 0 && result.skipped.length === 0) return
-    if (result.applied.length === 0) {
-      this.set({ fillNote: '这几项你已经改过了，助手的建议没有可填的字段；卡片还留着，可以手动填或忽略。' })
-      return
-    }
-    const kept = result.skipped.length > 0 ? `；保留你自己的修改：${result.skipped.join('、')}` : ''
+    const { applied, skipped, unresolved } = result
+    if (applied.length === 0 && skipped.length === 0 && unresolved.length === 0) return
+    const parts: string[] = []
+    if (applied.length > 0) parts.push(`已填入：${applied.join('、')}`)
+    if (skipped.length > 0) parts.push(`保留你自己的修改：${skipped.join('、')}`)
+    if (unresolved.length > 0) parts.push(`助手给的${unresolved.join('、')}不在你的可选范围内，没有填入`)
+    // 还有没填进去的项时卡片留着：员工可以自己改，也可以忽略
+    const settled = applied.length > 0 && unresolved.length === 0
+    const kept = proposal !== null && !settled ? '；卡片还留着，可以手动填或忽略' : ''
     this.set({
-      fillNote: `已填入：${result.applied.join('、')}${kept}`,
-      proposal: proposal === null ? this.state.proposal : null,
+      fillNote: `${parts.join('；')}${kept}。`,
+      proposal: proposal === null || !settled ? this.state.proposal : null,
     })
-    if (proposal === null) return
+    if (proposal === null || !settled) return
     try {
       await settleProposal(proposal.sessionId, proposal.proposalId, 'accepted')
     } catch {
@@ -947,6 +1475,11 @@ export class WorkbenchStore {
     } catch {
       // 同上：本地收卡片即可
     }
+  }
+
+  /** 收起办理建议卡片：本地收卡即可，host 侧不记状态、也没有回执要发。 */
+  dismissActionProposal(): void {
+    this.set({ actionProposal: null })
   }
 
   /** 收起待确认摘要（员工放弃这次落锤）。 */
@@ -999,6 +1532,10 @@ export class WorkbenchStore {
     this.seq += 1
     this.applicationsSeq += 1
     this.applicationDetailSeq += 1
+    this.invoiceSeq += 1
+    this.entrySeq += 1
+    this.statementSeq += 1
+    this.invoiceImportSeq += 1
     this.appliedCommands.clear()
     this.navigationsInFlight.clear()
     this.set({
@@ -1010,6 +1547,7 @@ export class WorkbenchStore {
       refreshedAt: null,
       confirmation: null,
       proposal: null,
+      actionProposal: null,
       pendingFill: null,
       filling: null,
       fillNote: null,
@@ -1017,6 +1555,13 @@ export class WorkbenchStore {
       applicationOptions: null,
       applications: { ...idleApplications, size: this.state.applications.size },
       applicationDetail: idleApplicationDetail,
+      invoiceBoard: idleInvoiceBoard,
+      invoiceEditing: null,
+      invoiceNote: null,
+      entryBoard: idleEntryBoard,
+      entryFormOpen: false,
+      statement: idleStatement,
+      invoiceImport: idleInvoiceImport,
       references: {},
       filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
       match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
@@ -1037,12 +1582,15 @@ export class WorkbenchStore {
           sessionId: null,
           confirmation: null,
           proposal: null,
+          actionProposal: null,
           editing: null,
           pendingFill: null,
           filling: null,
           fillNote: null,
           filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
           match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+          entryBoard: idleEntryBoard,
+          entryFormOpen: false,
         })
       }
     } catch (error) {
@@ -1066,12 +1614,17 @@ export class WorkbenchStore {
       // 换任务就是换上下文：上一条任务的待确认摘要、填表建议、打开的表单都不能带到新任务上
       confirmation: null,
       proposal: null,
+      actionProposal: null,
       editing: null,
       pendingFill: null,
       filling: null,
       fillNote: null,
       filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
       match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+      invoiceEditing: null,
+      invoiceNote: null,
+      entryBoard: idleEntryBoard,
+      entryFormOpen: false,
     })
     try {
       const response = await selectTask(taskId)
@@ -1089,6 +1642,10 @@ export class WorkbenchStore {
       })
       if (response.detail.objectType === 'advanceFiling') void this.loadFilingEditor()
       if (response.detail.objectType === 'fundArrangement') void this.loadMatchEditor()
+      // 直报与备用金的报销草稿都可以在详情里登记消费
+      if (response.detail.objectType === 'advanceFiling' || response.detail.objectType === 'directFiling') {
+        void this.loadEntryBoard()
+      }
       return 'applied'
     } catch (error) {
       if (seq !== this.seq) return 'inactive'
@@ -1126,6 +1683,10 @@ export class WorkbenchStore {
     this.seq += 1
     this.applicationsSeq += 1
     this.applicationDetailSeq += 1
+    this.invoiceSeq += 1
+    this.entrySeq += 1
+    this.statementSeq += 1
+    this.invoiceImportSeq += 1
     this.set({
       menu,
       selection: { phase: 'idle', taskId: null },
@@ -1133,6 +1694,7 @@ export class WorkbenchStore {
       sessionError: null,
       confirmation: null,
       proposal: null,
+      actionProposal: null,
       editing: null,
       pendingFill: null,
       filling: null,
@@ -1141,6 +1703,13 @@ export class WorkbenchStore {
       match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
       // 换页就退出详情；列表缓存留着，回来时先显示旧页再按第一页重读
       applicationDetail: idleApplicationDetail,
+      // 收票表单是页面级草稿：换页即收起；票据板缓存留着，回来先显示旧页再重读
+      invoiceEditing: null,
+      invoiceNote: null,
+      entryBoard: idleEntryBoard,
+      entryFormOpen: false,
+      statement: idleStatement,
+      invoiceImport: idleInvoiceImport,
     })
   }
 }
@@ -1189,6 +1758,30 @@ export function isSupportedTask(task: WireTask): boolean {
 function messageOf(error: unknown): string {
   if (error instanceof Error && error.message !== '') return error.message
   return String(error)
+}
+
+/** 导入批次的结局说明：入库笔数按服务端事实讲，不把「没有新增」说成成功以外的含义。 */
+function statementBatchNote(batch: StatementBatch): string {
+  const parts = [
+    `批次 #${batch.id} 已受理`,
+    `入库 ${batch.newCount} 笔`,
+    `重复 ${batch.duplicateCount} 笔`,
+    `错误 ${batch.errorCount} 笔`,
+  ]
+  const tail = batch.errorMessage === null || batch.errorMessage === '' ? '' : `；${batch.errorMessage}`
+  return `${parts.join('，')}${tail}。`
+}
+
+/** 发票批次的结局说明：整批原子，被拒时讲清原因而不是只说失败。 */
+function invoiceBatchNote(batch: InvoiceBatch): string {
+  const parts = [
+    `批次 #${batch.id} ${batch.result === 'stored' ? '已入库' : '整批拒绝'}`,
+    `新增 ${batch.newCount} 张`,
+    `重复 ${batch.duplicateCount} 张`,
+    `错误 ${batch.errorCount} 张`,
+  ]
+  const tail = batch.errorMessage === null || batch.errorMessage === '' ? '' : `；${batch.errorMessage}`
+  return `${parts.join('，')}${tail}。`
 }
 
 /** 一次浏览加载的结局 → 导航回执状态：被更新导航取代记 inactive，加载失败记 unavailable。 */

@@ -25,8 +25,8 @@ let mounted = null
  *   taskSectionOf: (sessionId: string) => string,
  *   targetAllowed: (sessionId: string, target: { objectId?: number }) => Promise<{ ok: true } | { ok: false, taskId: number|null, reason: string }>,
  *   publishWrite: (change: { sessionId?: string, action?: string, objectType?: string|null, objectId?: number|null }) => void,
- *   proposeDraft: (sessionId: string, fields: Record<string, string>) => Promise<{ proposalId: string, objectType: string, fields: Record<string, string> }>,
- *   navigate: (sessionId: string, request: Record<string, unknown>) => Promise<{ target: string, taskId: number|null, objectType: string|null, form: Record<string, string>|null, viewKey: string|null, params: Record<string, number>|null, commandId: string }>,
+ *   openSurface: (sessionId: string, request: { surface?: string, params?: Record<string, unknown> }) => Promise<{ surface: string, target: string, taskId: number|null, objectType: string|null, form: Record<string, string>|null, viewKey: string|null, params: Record<string, number>|null, commandId: string }>,
+ *   proposeSurface: (sessionId: string, request: { surface?: string, params?: Record<string, unknown>, draft?: unknown }) => Promise<{ proposalId: string, surface: string, objectType?: string, fields?: Record<string, string>, taskId?: number, action?: string, label?: string, comment?: string, statementIds?: number[]|null }>,
  * } | null}
  */
 export function workspaceRuntime() {

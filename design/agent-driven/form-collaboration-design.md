@@ -94,7 +94,7 @@
 | 已有入口 | 当前能力 | 缺口 |
 | --- | --- | --- |
 | [forms.mjs](../../app/agent/dsh/lib/workspace/forms.mjs) | Host 按对象类型登记申请材料字段 | 只有 `expenseApplication`，缺少按动作登记的办理表单 |
-| [index.js](../../app/agent/dsh/index.js) | `rmb_open`、`rmb_propose_form`；任务上下文注入 | 导航／提案分别处理；`rmb_act` 仍可直接写入并携带 confirm 重试 |
+| [index.js](../../app/agent/dsh/index.js) | 任务上下文注入；由 [surfaces.mjs](../../app/agent/dsh/lib/workspace/surfaces.mjs) 登记生成 `rmb_ui_*` 界面工具（导航／草稿） | 草稿与导航仍分两条路径，未接到同一控制器；`rmb_act` 的写动作已在工具边界撤除 |
 | [index.tsx](../../app/agent/dsh/src/client/index.tsx) | 人工选择审批动作、填写意见 | 动作与意见在组件局部状态，未成为共享表单实例 |
 | [routes.mjs](../../app/agent/dsh/lib/workspace/routes.mjs) | 任务绑定校验、写前重读、SSE 通知 | 回填缺完整应用确认；通知不是 DSH 历史事件，也不是持久回执 |
 | [store.ts](../../app/agent/dsh/src/client/store.ts) | UI 刷新与提案采用 | 缺少统一实例版本、提交操作状态和原会话回执投影 |
@@ -305,7 +305,7 @@ Host 持久记录 operationId、用户检查过的安全快照及 `prepared` 状
 
 ### P2 — DSH 准备工具与写能力收口
 
-- [ ] 保留 `rmb_open` 的任务定位语义，将其中的表单准备和 `rmb_propose_form` 接到同一控制器，接入按需观察并更新工具 schema、返回状态和提示词。
+- [ ] 保留界面登记（`surfaces.mjs`）的任务定位语义，将其中的表单准备与草稿建议接到同一控制器，接入按需观察并更新工具 schema、返回状态和提示词。
 - [ ] 阻断工作台模型经旧 `rmb_act` 或同义动作绕过 UI 保存／提交；同时清理未使用入口，不留兼容暗门。
 - [ ] 处理异步回填、切任务、账号／后端隔离、迟到回复及重复命令。
 - [ ] 工具结果中明确 dispatched、applied、proposed 与 rejected，不抢先宣称完成。

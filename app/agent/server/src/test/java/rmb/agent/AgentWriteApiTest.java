@@ -430,6 +430,59 @@ class AgentWriteApiTest {
                 .andExpect(jsonPath("$.application.status").value("draft"));
     }
 
+    // 员工与助手都可能说费用归属的名称：写边界归一成编码，草稿里不存一个提交时才被拒的值。
+    @Test
+    void normalizesCostCenterNameToCodeOnCreate() throws Exception {
+        // 1. 准备：申请人、审批人 + 本人可选的费用归属（编码 CC-AGT-1，名称「测试中心」）
+        newEmployee("A1201", "张三", "bootstrapClaimant");
+        newEmployee("A2201", "李四", "bootstrapApprover");
+        seedFixtures("A1201");
+        dutyDAO.assign(DutyCode.financeApproval, "A2201");
+        String claimant = token("A1201");
+
+        // 2. 用名称建草稿 → 落库的是编码，名称快照也取得到
+        String created = mockMvc.perform(post("/api/agent/applications")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"purpose\":\"下周去北京出差\",\"costCenter\":\"测试中心\",\"amount\":800}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.costCenter").value(COST_CENTER))
+                .andExpect(jsonPath("$.application.costCenterName").value("测试中心"))
+                .andReturn().getResponse().getContentAsString();
+        long applicationId = JsonPathValue.id(created);
+
+        // 3. 检查：这份草稿能提交——名称不会被当成编码卡在「不在本人可选范围内」
+        mockMvc.perform(post("/api/agent/applications/" + applicationId + "/submit")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.application.status").value("pending"));
+    }
+
+    // 同一个名称对应多个编码时不猜：让对方给编码，草稿不留一个含义不明的归属。
+    @Test
+    void rejectsAmbiguousCostCenterName() throws Exception {
+        // 1. 准备：本人可选两个同名费用归属
+        newEmployee("A1301", "张三", "bootstrapClaimant");
+        seedFixtures("A1301");
+        costCenterDAO.create("CC-AGT-2", "测试中心");
+        costCenterAssignmentDAO.grant("A1301", "CC-AGT-2");
+        String claimant = token("A1301");
+
+        // 2. 用名称建草稿 → 应被拒绝
+        mockMvc.perform(post("/api/agent/applications")
+                        .header(BEARER, "Bearer " + claimant)
+                        .contentType(MediaType.APPLICATION_JSON).characterEncoding("UTF-8")
+                        .content("{\"purpose\":\"下周去北京出差\",\"costCenter\":\"测试中心\",\"amount\":800}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("COST_CENTER_AMBIGUOUS"));
+
+        // 3. 检查：拒绝后没有留下草稿
+        mockMvc.perform(get("/api/agent/applications")
+                        .header(BEARER, "Bearer " + claimant))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.items").isEmpty());
+    }
+
     // 驳回后申请人仍有待办：被驳回待修改是申请人的任务，不是审批人的残留（UC-01-01 V3、REV-EXP-53）。
     @Test
     void rejectedAdvanceApplicationStaysInApplicantWork() throws Exception {

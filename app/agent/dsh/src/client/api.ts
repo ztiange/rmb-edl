@@ -33,7 +33,8 @@ export interface WireTaskDetail {
 
 export interface BindingSession {
   sessionId: string
-  origin: 'ensure' | 'new'
+  /** workspace：工作区换了之后补建的默认会话（旧会话仍保留）。 */
+  origin: 'ensure' | 'new' | 'workspace'
   createdAt: string
 }
 
@@ -47,6 +48,8 @@ export interface BindingRecord {
   defaultSessionId: string
   sessions: BindingSession[]
   supersededFingerprint: string | null
+  /** 会话所在的工作区根；旧记录可能没有这个字段。 */
+  workspace?: string
   createdAt: string
   updatedAt: string
 }
@@ -62,6 +65,13 @@ export interface StatusResponse {
   confirmation: string | null
   /** 人类确认的落点（页面通道地址，来自 host 配置）。 */
   confirmEntry?: string
+  /** 工作区启动配置：未配置时不能新建会话，@ 也没有文件候选。 */
+  workspace: {
+    configured: boolean
+    path: string | null
+    workspaceId: string | null
+    error: { code: string; message: string } | null
+  }
   boundTasks: number
   startedAt: string
   error: { code: string; message: string } | null
@@ -127,6 +137,8 @@ export interface SelectResponse {
   reused: boolean
   created: boolean
   superseded: string | null
+  /** 工作区换了：这次新建了一条会话顶替默认，旧会话仍保留。 */
+  workspaceChanged: boolean
   confirm: ConfirmEntry | null
 }
 
@@ -178,8 +190,23 @@ export interface TaskChangedEvent {
   sessionId?: string
   proposalId?: string
   fields?: Record<string, string>
+  /** action-proposal 事件：建议办哪个动作、意见草稿是什么（服务端此刻给的动作标签）。 */
+  label?: string
+  comment?: string
+  /** action-proposal 事件：人工匹配建议勾选的流水 id。 */
+  statementIds?: number[]
+  /** 登记表的界面 id：导航与草稿事件都带，客户端按 target／kind 动作，不依赖它。 */
+  surface?: string
   /** navigate 事件：让工作台去哪（objectType 为 null 表示这次导航不开表单）。 */
-  target?: 'new-application' | 'edit-application' | 'open-task' | 'applications' | 'application'
+  target?:
+    | 'new-application'
+    | 'edit-application'
+    | 'open-task'
+    | 'applications'
+    | 'application'
+    | 'invoice-intake'
+    | 'invoice-import'
+    | 'statement-import'
   form?: Record<string, string> | null
   /** navigate 事件登记的视图与参数：只读视图靠它打开，不靠 target 猜。 */
   viewKey?: 'application.list' | 'application.detail' | null
@@ -304,6 +331,21 @@ export async function settleProposal(sessionId: string, proposalId: string, outc
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ sessionId, proposalId, outcome }),
   })
+}
+
+/**
+ * 助手的办理建议：要办哪个动作、意见草稿是什么、人工匹配建议勾哪几笔。
+ *
+ * 只展开办理框并预填；摘要与落锤仍由员工自己按，所以这里没有 settle 回执。
+ */
+export interface ActionProposal {
+  sessionId: string
+  proposalId: string
+  taskId: number
+  action: string
+  label: string
+  comment: string
+  statementIds: number[]
 }
 
 /**
@@ -467,7 +509,7 @@ export interface ApplicationOptions {
 export interface FormFieldSpec {
   key: string
   label: string
-  kind: 'text' | 'decimal' | 'select'
+  kind: 'text' | 'decimal' | 'select' | 'date'
   required: boolean
   maxLength?: number
   placeholder?: string
@@ -716,6 +758,248 @@ function assertPool<T>(raw: Pool<T> | undefined): Pool<T> {
   }
   if (raw.ok === false) return { ok: false, message: typeof raw.message === 'string' ? raw.message : '候选读不到' }
   return { ok: true, items: Array.isArray(raw.items) ? raw.items : [] }
+}
+
+/* ---- 收票（UC-16-01）与消费登记（UC-02-01） ---- */
+
+/** 公司登记（发票抬头与税号）；未配置时 fullName/taxpayerNo 为 null。 */
+export interface CompanyFacts {
+  asOf: string
+  configured: boolean
+  fullName: string | null
+  taxpayerNo: string | null
+}
+
+/** 本人票据池的一张票（`Facts.Invoice` 的投影）。 */
+export interface InvoiceFacts {
+  id: number
+  invoiceNo: string | null
+  invoiceCode: string | null
+  issuedAt: string | null
+  faceAmount: string | number | null
+  faceCurrency: string | null
+  /** admitted / rejected / received（收到但还没认定）。 */
+  status: string | null
+  /** 已被某张未作废报销单选入。 */
+  occupied: boolean
+  rejectionReason: string | null
+}
+
+/** 票据板：本人票据 + 公司抬头默认值（抬头读不到只影响默认值，为 null）。 */
+export interface InvoiceBoard {
+  ok: boolean
+  asOf: string | null
+  items: InvoiceFacts[]
+  company: CompanyFacts | null
+}
+
+export async function fetchInvoiceBoard(): Promise<InvoiceBoard> {
+  const body = await request<InvoiceBoard>('/rmb/workspace/invoices')
+  if (!Array.isArray(body?.items)) throw new WorkspaceApiError(502, 'contract', '票据板没有 items')
+  return {
+    ...body,
+    company: body.company === null || body.company === undefined ? null : body.company,
+  }
+}
+
+/** 收票：验真并判定准入；被拒时后端给出原因（票面可纠正后重验）。 */
+export async function receiveInvoice(material: Record<string, string>): Promise<InvoiceFacts> {
+  const body = await request<{ ok: boolean; invoice: InvoiceFacts }>('/rmb/workspace/invoices', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(material),
+  })
+  if (body?.invoice === undefined || typeof body.invoice.id !== 'number') {
+    throw new WorkspaceApiError(502, 'contract', '收票响应缺少 invoice')
+  }
+  return body.invoice
+}
+
+/** 纠正票面后重验：只对被拒票据有意义，后端会再判一次。 */
+export async function recheckInvoice(invoiceId: number, material: Record<string, string>): Promise<InvoiceFacts> {
+  const body = await request<{ ok: boolean; invoice: InvoiceFacts }>(
+    `/rmb/workspace/invoices/${invoiceId}/recheck`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(material),
+    },
+  )
+  if (body?.invoice === undefined || typeof body.invoice.id !== 'number') {
+    throw new WorkspaceApiError(502, 'contract', '重验响应缺少 invoice')
+  }
+  return body.invoice
+}
+
+/** 本单已登记的消费：只读；`filingId` 由 host 按会话绑定任务锚定。 */
+export interface EntryBoard {
+  ok: boolean
+  taskId: number
+  orderId: number
+  /** 读不到（无权限／会话未绑定）时带原因，不冒充空清单。 */
+  entries: Pool<FilingEntryItem>
+}
+
+export async function fetchEntries(sessionId: string): Promise<EntryBoard> {
+  const body = await request<EntryBoard>(`/rmb/workspace/entries?sessionId=${encodeURIComponent(sessionId)}`)
+  if (typeof body?.taskId !== 'number' || typeof body?.orderId !== 'number') {
+    throw new WorkspaceApiError(502, 'contract', '消费清单响应缺少 taskId 或 orderId')
+  }
+  return { ...body, entries: assertPool<FilingEntryItem>(body.entries) }
+}
+
+/** 在绑定的草稿报销单里登记一笔消费；返回后端此刻的消费事实。 */
+export async function createEntry(sessionId: string, material: Record<string, string>): Promise<FilingEntryItem> {
+  const body = await request<{ ok: boolean; entry: FilingEntryItem }>('/rmb/workspace/entries', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ sessionId, ...material }),
+  })
+  if (body?.entry === undefined || typeof body.entry.id !== 'number') {
+    throw new WorkspaceApiError(502, 'contract', '消费登记响应缺少 entry')
+  }
+  return body.entry
+}
+
+/* ---- 流水导入（UC-13-01）：试算只读，导入要人确认 ---- */
+
+/** 试算出来的一行流水（`Facts.StatementRow` 的投影）；kind 是服务端分类。 */
+export interface StatementPreviewRow {
+  rowNo: number | null
+  bankRef: string | null
+  occurredAt: string | null
+  amount: string | number | null
+  currency: string | null
+  fundDirection: string | null
+  kind: string | null
+  reason: string | null
+}
+
+/** 文件试算事实（`Facts.StatementPreview` 的投影）：不落库、不建批次。 */
+export interface StatementPreview {
+  asOf: string | null
+  fileName: string | null
+  accountNo: string | null
+  accountName: string | null
+  headerRowNo: number | null
+  total: number
+  newCount: number
+  duplicateCount: number
+  errorCount: number
+  items: StatementPreviewRow[]
+}
+
+/** 一次导入的批次事实（`Facts.StatementBatch` 的投影）。 */
+export interface StatementBatch {
+  id: number
+  fileName: string | null
+  accountNo: string | null
+  importedBy: string | null
+  importedAt: string | null
+  result: string | null
+  newCount: number
+  duplicateCount: number
+  errorCount: number
+  errorMessage: string | null
+  statementCount: number
+}
+
+export interface StatementPreviewResponse {
+  ok: boolean
+  file: { relative: string; size: number }
+  preview: StatementPreview
+}
+
+/** 读取工作区里的流水文件并试算：只读，不落库。 */
+export async function fetchStatementPreview(file: string): Promise<StatementPreviewResponse> {
+  const body = await request<StatementPreviewResponse>(
+    `/rmb/workspace/statements?file=${encodeURIComponent(file)}`,
+  )
+  if (body?.preview === undefined || !Array.isArray(body.preview.items)) {
+    throw new WorkspaceApiError(502, 'contract', '流水试算响应缺少 preview')
+  }
+  return body
+}
+
+/** 整批导入：首次可能只拿到待确认摘要，带 confirmationId 重试才落库。 */
+export async function importStatements(input: {
+  sessionId: string
+  file: string
+  confirmationId?: string
+}): Promise<{ ok: boolean; needConfirmation?: boolean; confirmation?: ServerConfirmation | null; batch?: StatementBatch }> {
+  return request('/rmb/workspace/statements/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+}
+
+/* ---- 发票记录批量导入（UC-16-01 V7、REV-EXP-59）：试算只读，导入整批原子 ---- */
+
+/** 试算出来的一行票据（`Facts.InvoicePreviewRow` 的投影）；kind 为 newRow / duplicate / error。 */
+export interface InvoicePreviewRow {
+  rowNo: number | null
+  invoiceNo: string | null
+  invoiceCode: string | null
+  issuedAt: string | null
+  amount: string | number | null
+  kind: string | null
+  reason: string | null
+}
+
+/** 文件试算事实（`Facts.InvoiceBatchPreview` 的投影）：不落库、不建批次。 */
+export interface InvoiceBatchPreview {
+  asOf: string | null
+  fileName: string | null
+  headerRowNo: number | null
+  total: number
+  newCount: number
+  duplicateCount: number
+  errorCount: number
+  items: InvoicePreviewRow[]
+}
+
+/** 一次导入的批次事实（`Facts.InvoiceBatch` 的投影）。 */
+export interface InvoiceBatch {
+  id: number
+  fileName: string | null
+  operator: string | null
+  importedAt: string | null
+  result: string | null
+  newCount: number
+  duplicateCount: number
+  errorCount: number
+  errorMessage: string | null
+}
+
+export interface InvoicePreviewResponse {
+  ok: boolean
+  file: { relative: string; size: number }
+  preview: InvoiceBatchPreview
+}
+
+/** 读取工作区里的发票记录文件并试算：只读，不落库。 */
+export async function fetchInvoicePreview(file: string): Promise<InvoicePreviewResponse> {
+  const body = await request<InvoicePreviewResponse>(
+    `/rmb/workspace/invoices/import?file=${encodeURIComponent(file)}`,
+  )
+  if (body?.preview === undefined || !Array.isArray(body.preview.items)) {
+    throw new WorkspaceApiError(502, 'contract', '发票试算响应缺少 preview')
+  }
+  return body
+}
+
+/** 整批导入：首次可能只拿到待确认摘要，带 confirmationId 重试才落库。 */
+export async function importInvoices(input: {
+  sessionId: string
+  file: string
+  confirmationId?: string
+}): Promise<{ ok: boolean; needConfirmation?: boolean; confirmation?: ServerConfirmation | null; batch?: InvoiceBatch }> {
+  return request('/rmb/workspace/invoices/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(input),
+  })
 }
 
 /* ---- 流水匹配（UC-13-02）编辑器：安排事实 + 候选流水 ---- */

@@ -74,7 +74,7 @@ D6 修正前版 D11「凭证转交一律否决」：交出去的是**最小能�
 - **直报填报**（UC-02-03）：`/api/agent/filings` 整单建/改/提交/作废，命令与页面通道共用 `DirectFilingCommands`；消费主张与票据只读（`/entries`、`/invoices`），登记与收票仍归各自用例。
 - **确认门**：提交、批准、驳回、声明、匹配、解除都过 `rmb.agent.channel.WriteGuard`；默认拒绝（`CONFIRM_CHANNEL_REQUIRED`），开发测试用 `rmb.agent.dev-direct-confirm=true` + `confirm` 能力放行（见 §9-1）。
 - **共享编排**：`AdvanceApplicationCommands`、`DirectFilingCommands`、`FundMatchOrchestrator`、`ApprovalTaskQuery` 收在 `app/core`，页面通道与助手通道走同一份——匹配后的放款/退款/补付登记顺序只写了一次。
-- **客户端**：`app/agent/dsh` 7 个工具（`rmb_me/applications/application/options/work/read/act`）+ 含领域模型的 `rmb-agent` skill + 契约冒烟。
+- **客户端**：`app/agent/dsh` 7 个业务工具（`rmb_me/applications/application/options/work/read/act`）+ `rmb_read_file` + 由界面登记生成的 11 个界面工具（含收票 `invoice.intake`、消费登记 `entry.intake`、流水导入 `statements.import` 与发票记录批量导入 `invoices.import`，2026-12-09）+ 含领域模型的 `rmb-agent` skill + 契约冒烟。工作台写通道只有一条：员工在界面里按，走 `/rmb/workspace/{confirm,invoices,entries,statements}`。
 
 未落地：角色可见事实矩阵。结清侧（发起 / 声明 / 余额）已于 2026-12-02 进入助手通道。
 

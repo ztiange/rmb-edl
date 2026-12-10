@@ -22,6 +22,18 @@ package rmb.domain.evidence {
         notChecked : "未执行"
     }
 
+    enum InvoiceIntakeBatchResult {
+        stored : "已入库"
+        rejected : "整批拒绝"
+    }
+
+    // 批量试算分类：与批次结果同一套口径，试算不落库（UC-16-01 V7）。
+    enum InvoiceIntakeRowKind {
+        newRow : "可入库"
+        duplicate : "重复"
+        error : "异常"
+    }
+
     entity CompanyRegistration {
         readonly required fullName : String
         readonly required taxpayerNo : String
@@ -63,6 +75,9 @@ package rmb.domain.evidence {
         buyerName : String
         buyerTaxpayerNo : String
         part checks : InvoiceCheck[*] opposite invoice
+
+        // 批量导入来源批次；单张收票的票据没有批次（REV-EXP-59）。
+        intakeBatch : InvoiceIntakeBatch
 
         // UC-16-01 §7：票据归属上传人；本期仅税务发票形态（V4 特殊票据免验挂 TODO）。
         invariant basics {
@@ -188,6 +203,43 @@ package rmb.domain.evidence {
         }
     }
 
+    // 收票导入批次：每次批量导入留痕；异常整批拒绝且不关联票据，单张收票不产生批次（UC-16-01 V7）。
+    entity InvoiceIntakeBatch {
+        readonly required fileName : String
+        readonly required operator : ApplicantRef
+        readonly required importedAt : Date
+
+        newCount : Integer := 0
+        duplicateCount : Integer := 0
+        errorCount : Integer := 0
+        result : InvoiceIntakeBatchResult
+        errorMessage : String
+    }
+
+    // 导入文件的一行（解析结果）。文件列契约见 REV-EXP-59：号码、代码、开票日期、价税合计、
+    // 购买方名称、购买方税号，币种固定 CNY；解析层无法归一的行走 parseError，模型据此整批拒绝。
+    datatype InvoiceIntakeRow {
+        rowNo : Integer
+        invoiceNo : String
+        invoiceCode : String
+        issuedAt : Date
+        faceAmount : BigDecimal
+        buyerName : String
+        buyerTaxpayerNo : String
+        parseError : String
+    }
+
+    // 试算行：只回答「可入库 / 重复 / 异常」，不回写任何状态。
+    datatype InvoiceIntakePreviewRow {
+        rowNo : Integer
+        invoiceNo : String
+        invoiceCode : String
+        issuedAt : Date
+        faceAmount : BigDecimal
+        kind : InvoiceIntakeRowKind
+        reason : String
+    }
+
     entity-dao CompanyRegistrationDAO for CompanyRegistration {
         op ^create(fullName : String, taxpayerNo : String) : CompanyRegistration {
             Assert(fullName !== null && fullName.trim.length > 0, '公司全称不能为空')
@@ -232,10 +284,42 @@ package rmb.domain.evidence {
         op ofOwner(ownerId : Long, source : String) : Iterable<Invoice> {
             #[from Invoice as i where i.owner.id = {ownerId}].list.filter[it.owner.getSource() == source]
         }
+
+        // 批量导入建档：票据归属导入人并挂接批次；其余字段与单张收票一致（UC-16-01 V7）。
+        op ^createForIntake(intakeBatch : InvoiceIntakeBatch, owner : ApplicantRef, invoiceNo : String,
+                invoiceCode : String, issuedAt : Date, faceAmount : BigDecimal, buyerName : String,
+                buyerTaxpayerNo : String) : Invoice {
+            Assert(intakeBatch !== null, '导入批次不能为空')
+            create Invoice(owner, InvoiceForm.taxInvoice)[
+                it.invoiceNo := invoiceNo
+                it.invoiceCode := invoiceCode
+                it.issuedAt := issuedAt
+                it.faceAmount := faceAmount
+                it.faceCurrency := 'CNY'
+                it.buyerName := buyerName
+                it.buyerTaxpayerNo := buyerTaxpayerNo
+                it.intakeBatch := intakeBatch
+            ]
+        }
+    }
+
+    entity-dao InvoiceIntakeBatchDAO for InvoiceIntakeBatch {
+        op ^create(fileName : String, operator : ApplicantRef, importedAt : Date) : InvoiceIntakeBatch {
+            Assert(fileName !== null && fileName.trim.length > 0, '导入文件名不能为空')
+            Assert(operator !== null, '导入人不能为空')
+            Assert(importedAt !== null, '导入时间不能为空')
+            create InvoiceIntakeBatch(fileName, operator, importedAt)
+        }
+
+        // 批次历史：按导入时间倒序可查（UC-16-01 V7 批次留痕）。
+        op batches() : Iterable<InvoiceIntakeBatch> {
+            #[from InvoiceIntakeBatch as b].list
+        }
     }
 
     service InvoiceAdmissionService {
         inject invoiceDAO : InvoiceDAO
+        inject batchDAO : InvoiceIntakeBatchDAO
         inject taxVerifyPort : TaxVerifyPort
 
         op check(invoice : Invoice, company : CompanyRegistration, checkedAt : Date) : InvoiceCheck {
@@ -244,7 +328,7 @@ package rmb.domain.evidence {
             Assert(checkedAt !== null, '校验时间不能为空')
 
             val key := invoice.dedupKey
-            var reason := faceRejection(invoice)
+            var reason := faceRejection(invoice.invoiceNo, invoice.issuedAt, invoice.faceAmount, invoice.faceCurrency, invoice.buyerName, invoice.buyerTaxpayerNo)
             var verification := VerificationResult.notChecked
             var buyerResult := VerificationResult.notChecked
             var dedupResult := DedupResult.notChecked
@@ -280,26 +364,157 @@ package rmb.domain.evidence {
             result
         }
 
-        private op faceRejection(invoice : Invoice) : String {
-            if (invoice.invoiceNo === null || invoice.invoiceNo.trim.length == 0) {
+        // 批量试算（UC-16-01 V7）：逐行给出可入库／重复／异常，不落库、不留痕。
+        op previewRows(company : CompanyRegistration, rows : java.util.List<InvoiceIntakeRow>) : java.util.List<InvoiceIntakePreviewRow> {
+            Assert(company !== null, '公司登记资料不能为空')
+            classify(company, rows)
+        }
+
+        // 批量导入（UC-16-01 V7）：任一行异常整批拒绝并留批次；重复只计数；无新增行不执行。
+        op importRows(fileName : String, operator : ApplicantRef, importedAt : Date, company : CompanyRegistration,
+                rows : java.util.List<InvoiceIntakeRow>) : InvoiceIntakeBatch {
+            Assert(operator !== null, '导入人不能为空')
+            Assert(company !== null, '公司登记资料不能为空')
+            Assert(importedAt !== null, '导入时间不能为空')
+            if (rows === null || rows.isEmpty) {
+                return rejectBatch(batchDAO.^create(fileName, operator, importedAt), 1, '导入文件没有票据行')
+            }
+            val prelim := classify(company, rows)
+            val problems := new java.util.ArrayList<InvoiceIntakePreviewRow>()
+            for (previewRow : prelim) {
+                if (previewRow.kind == InvoiceIntakeRowKind.error) {
+                    problems.add(previewRow)
+                }
+            }
+            if (!problems.isEmpty) {
+                return rejectBatch(batchDAO.^create(fileName, operator, importedAt), problems.size, problems.get(0).reason)
+            }
+            Assert(prelim.exists[it.kind == InvoiceIntakeRowKind.newRow], '没有可入库的新票据：全部为重复行')
+
+            val importBatch := batchDAO.^create(fileName, operator, importedAt)
+            val acceptedKeys := new java.util.ArrayList<String>()
+            for (row : rows) {
+                val key := keyOf(row.invoiceCode, row.invoiceNo)
+                if (acceptedKeys.contains(key) || invoiceDAO.findAdmittedByDedupKey(key) !== null) {
+                    importBatch.duplicateCount := importBatch.duplicateCount + 1
+                } else {
+                    acceptedKeys.add(key)
+                    val invoice := invoiceDAO.^createForIntake(importBatch, operator, row.invoiceNo, row.invoiceCode,
+                        row.issuedAt, row.faceAmount, row.buyerName, row.buyerTaxpayerNo)
+                    val checked := check(invoice, company, importedAt)
+                    val no := if (row.rowNo !== null) row.rowNo.toString else '?'
+                    Assert(checked.rejectedReason === null, '第' + no + '行：' + checked.rejectedReason)
+                    importBatch.newCount := importBatch.newCount + 1
+                }
+            }
+            importBatch.result := InvoiceIntakeBatchResult.stored
+            importBatch
+        }
+
+        private op rejectBatch(importBatch : InvoiceIntakeBatch, errorCount : Integer, errorMessage : String) : InvoiceIntakeBatch {
+            importBatch.newCount := 0
+            importBatch.duplicateCount := 0
+            importBatch.errorCount := errorCount
+            importBatch.result := InvoiceIntakeBatchResult.rejected
+            importBatch.errorMessage := errorMessage
+            importBatch
+        }
+
+        // 逐行分类：字段校验与单张收票同口径；验真与主体校验先于查重，与 check() 一致；
+        // 同一文件内重复按重复跳过（UC-16-01 V7、REV-EXP-59）。
+        private op classify(company : CompanyRegistration, rows : java.util.List<InvoiceIntakeRow>) : java.util.List<InvoiceIntakePreviewRow> {
+            val result := new java.util.ArrayList<InvoiceIntakePreviewRow>()
+            if (rows === null) return result
+            val pendingKeys := new java.util.ArrayList<String>()
+            for (row : rows) {
+                val reason := validateRow(row)
+                if (reason !== null) {
+                    result.add(preview(row, InvoiceIntakeRowKind.error, rowLabel(row, reason)))
+                } else {
+                    val rowReason := verifyReason(row, company)
+                    if (rowReason !== null) {
+                        result.add(preview(row, InvoiceIntakeRowKind.error, rowLabel(row, rowReason)))
+                    } else {
+                        val key := keyOf(row.invoiceCode, row.invoiceNo)
+                        if (pendingKeys.contains(key) || invoiceDAO.findAdmittedByDedupKey(key) !== null) {
+                            result.add(preview(row, InvoiceIntakeRowKind.duplicate, rowLabel(row, '与已准入票据重复，不再入库')))
+                        } else {
+                            pendingKeys.add(key)
+                            result.add(preview(row, InvoiceIntakeRowKind.newRow, null))
+                        }
+                    }
+                }
+            }
+            result
+        }
+
+        private op verifyReason(row : InvoiceIntakeRow, company : CompanyRegistration) : String {
+            if (!taxVerifyPort.verify(row.invoiceCode, row.invoiceNo, row.issuedAt, row.faceAmount)) {
+                return '税务验真未通过'
+            }
+            if (row.buyerName != company.fullName || row.buyerTaxpayerNo != company.taxpayerNo) {
+                return '购买方名称或纳税人识别号与公司登记资料不一致'
+            }
+            null
+        }
+
+        private op preview(row : InvoiceIntakeRow, kind : InvoiceIntakeRowKind, reason : String) : InvoiceIntakePreviewRow {
+            val result := new InvoiceIntakePreviewRow
+            result.rowNo := row.rowNo
+            result.invoiceNo := row.invoiceNo
+            result.invoiceCode := row.invoiceCode
+            result.issuedAt := row.issuedAt
+            result.faceAmount := row.faceAmount
+            result.kind := kind
+            result.reason := reason
+            result
+        }
+
+        private op rowLabel(row : InvoiceIntakeRow, reason : String) : String {
+            val no := if (row !== null && row.rowNo !== null) row.rowNo.toString else '?'
+            '第' + no + '行：' + reason
+        }
+
+        private op validateRow(row : InvoiceIntakeRow) : String {
+            if (row === null) return '票据行不能为空'
+            if (row.parseError !== null && row.parseError.trim.length > 0) return row.parseError
+            if (row.invoiceNo === null || row.invoiceNo.trim.length == 0) return '发票号码不能为空，无编号不入池'
+            if (row.issuedAt === null) return '开票日期不能为空'
+            if (row.faceAmount === null || row.faceAmount.signum() <= 0) return '票面金额必须为正'
+            if (row.buyerName === null || row.buyerName.trim.length == 0) return '购买方名称不能为空'
+            if (row.buyerTaxpayerNo === null || row.buyerTaxpayerNo.trim.length == 0) return '购买方纳税人识别号不能为空'
+            null
+        }
+
+        private op keyOf(code : String, no : String) : String {
+            if (code !== null && code.trim.length > 0) {
+                'taxInvoice:' + code.trim + ':' + no.trim
+            } else {
+                'taxInvoice:' + no.trim
+            }
+        }
+
+        private op faceRejection(invoiceNo : String, issuedAt : Date, faceAmount : BigDecimal, faceCurrency : String,
+                buyerName : String, buyerTaxpayerNo : String) : String {
+            if (invoiceNo === null || invoiceNo.trim.length == 0) {
                 return '发票号码不能为空，无编号不入池'
             }
-            if (invoice.issuedAt === null) {
+            if (issuedAt === null) {
                 return '开票日期不能为空'
             }
-            if (invoice.faceAmount === null || invoice.faceAmount.signum() <= 0) {
+            if (faceAmount === null || faceAmount.signum() <= 0) {
                 return '票面金额必须为正'
             }
-            if (invoice.faceCurrency === null || invoice.faceCurrency.trim.length == 0) {
+            if (faceCurrency === null || faceCurrency.trim.length == 0) {
                 return '票面币种不能为空'
             }
-            if (invoice.faceCurrency != 'CNY') {
+            if (faceCurrency != 'CNY') {
                 return '本期仅准入CNY票据，不提供汇率换算'
             }
-            if (invoice.buyerName === null || invoice.buyerName.trim.length == 0) {
+            if (buyerName === null || buyerName.trim.length == 0) {
                 return '购买方名称不能为空'
             }
-            if (invoice.buyerTaxpayerNo === null || invoice.buyerTaxpayerNo.trim.length == 0) {
+            if (buyerTaxpayerNo === null || buyerTaxpayerNo.trim.length == 0) {
                 return '购买方纳税人识别号不能为空'
             }
             null

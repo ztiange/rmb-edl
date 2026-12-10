@@ -362,8 +362,11 @@ package rmb.domain.fundexecution {
         }
 
         // 匹配候选的取数入口：按对方账号取全部已入库流水，日期与占用由确认服务判定。
+        // 账号是数字标识，空白只是展示格式：两边都去掉空格后比较，流水原值不改写（UC-13-02 §7）。
         op findAllForCounterparty(counterpartyAccount : String) : Iterable<BankStatement> {
-            #[from BankStatement as s where s.counterpartyAccount = {counterpartyAccount}].list
+            #[from BankStatement as s
+              where replace(s.counterpartyAccount, ' ', '') = replace({counterpartyAccount}, ' ', '')
+            ].list
         }
     }
 
@@ -578,7 +581,7 @@ package rmb.domain.fundexecution {
                 uniqueStatements.add(statement)
                 Assert(statement.amount.amount.signum() != 0, '流水金额不能为零')
                 Assert(statement.amount.currency == arrangement.amount.currency, '流水币种必须与安排一致')
-                Assert(statement.counterpartyAccount == arrangement.counterpartyAccount, '流水对方账号必须与安排一致')
+                Assert(sameCounterpartyAccount(statement.counterpartyAccount, arrangement.counterpartyAccount), '流水对方账号必须与安排一致')
                 Assert(dayOf(statement.occurredAt) == dayOf(arrangement.matchingDate), '流水日期必须与匹配基准日期一致')
                 Assert(!matchGroupDAO.existsActiveForStatement(statement), '流水已被其他有效匹配组占用')
             }
@@ -602,6 +605,12 @@ package rmb.domain.fundexecution {
             }
             arrangement.markMatched(matchedGroup)
             matchedGroup
+        }
+
+        // 账号按数字标识对待：空白只是展示格式，比较前两边都去掉空格（UC-13-02 §7）。
+        private op sameCounterpartyAccount(actual : String, expected : String) : Boolean {
+            (if (actual === null) '' else actual.replace(' ', ''))
+                == (if (expected === null) '' else expected.replace(' ', ''))
         }
 
         private op dayOf(date : Date) : String {

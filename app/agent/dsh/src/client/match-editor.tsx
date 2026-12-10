@@ -18,6 +18,8 @@ interface Props {
   editor: MatchEditorFacts
   /** 每次快照重读加一：本地勾选按后端事实清空。 */
   resetSeq: number
+  /** 助手建议勾的流水（seq 变化时套用一次）：只预选，不发任何请求，员工可以改。 */
+  pendingSelection?: { seq: number; statementIds: number[] } | null
   onMatch: (action: 'matchAuto' | 'matchManual', statementIds: number[]) => Promise<void>
   onReload: () => Promise<void>
 }
@@ -35,6 +37,13 @@ export function MatchEditor(props: Props): ReactNode {
   }, [props.resetSeq, editor.arrangementId])
 
   const candidates = editor.candidates.ok ? editor.candidates.items : []
+
+  useEffect(() => {
+    const pending = props.pendingSelection
+    if (pending === null || pending === undefined) return
+    // 只预选此刻仍在候选里的流水：建议是按建议那一刻的候选给的
+    setSelected(pending.statementIds.filter((id) => candidates.some((item) => item.id === id)))
+  }, [props.pendingSelection?.seq])
   const selectedStatements = useMemo(
     () => candidates.filter((item) => selected.includes(item.id)),
     [candidates, selected],

@@ -103,6 +103,7 @@
 | [REV-AC-11：账号直接绑定员工，流程参与者统一为引用](2026-12-02-workflow-participant-ref.md) | `Account.employee` 直接绑定员工；组织模块把员工投影为 `WorkflowParticipantRef`，待办落 `TSKParticipantOwner`；替代 REV-AC-07 的技术形态，业务绑定约束不变 |
 | [REV-AC-12：账号以可选引用绑定责任主体](2026-12-02-accountability-ref.md) | 账号保存 `AccountabilityRef`；员工是当前绑定来源，首启管理员可以无主体 |
 | [TECH-20261203-01：待办改由状态迁移驱动的 Case 生成](2026-12-03-case-driven-tasks.md) | 待办仍统一落 `TSKTask`，项目实现由 `task-entity` 改为 Case；替代 REV-EXP-53 的实现形态，保留其业务结论 |
+| [REV-EXP-59：收票批量导入（原子整批）](2026-12-09-invoice-batch-intake.md) | 工作区清单文件 → 试算 → 一次确认 → 整批原子入库／整批拒绝，批次留痕；重复行跳过不算失败；沿用现有发票记录列；经办本人执行；替代 REV-EXP-46 的批量延后部分 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 

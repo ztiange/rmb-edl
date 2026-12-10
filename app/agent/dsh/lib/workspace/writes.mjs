@@ -13,9 +13,10 @@
  * - `direct`（仅开发）：直接落锤，需要令牌带 confirm 能力；
  * - `page`：助手通道拒绝（403 CONFIRM_CHANNEL_REQUIRED），工作台只能给「去页面通道」的出口。
  *
- * 诚实说明：`in-chat` **不是人机证明**——令牌持有者（因而模型）也看得到 proposalId 并能重试。
- * 它保证的是「提交什么被显式展示」和「每次落锤都有可审计的确认凭据」。真正的人证要等 D11
- * 的代理身份（agentToken + confirmationHandle），或留在页面通道。
+ * 诚实说明：`in-chat` **不是人机证明**——令牌持有者看得到 proposalId 并能重试。它保证的是
+ * 「提交什么被显式展示」和「每次落锤都有可审计的确认凭据」。模型拿不到这条通道：写动作在模型
+ * 工具面已被硬拒绝（`rmb_act` 只剩只读预览），确认凭据仓也只服务浏览器这条路。真正的人证要等
+ * D11 的代理身份（agentToken + confirmationHandle），或留在页面通道。
  */
 import { AgentApiError } from '../api.mjs'
 import { WorkspaceError } from './contract.mjs'
@@ -88,7 +89,11 @@ export function createWriteChannel({ client, requestId, confirmations, logger })
     }
   }
 
-  /** 把浏览器带来的句柄换成真正的确认凭据；句柄无效／过期／对不上都拒绝。 */
+  /**
+   * 把浏览器带来的句柄换成真正的确认凭据；句柄无效／过期／对不上都拒绝。
+   * @param {string|undefined} confirmationId
+   * @param {{ sessionId: string, action: string, objectId?: number }} expect
+   */
   function takeCredential(confirmationId, expect) {
     if (confirmationId === undefined || confirmationId === '') return undefined
     if (confirmations === undefined) {
@@ -110,6 +115,8 @@ export function createWriteChannel({ client, requestId, confirmations, logger })
   /**
    * 摘要交给浏览器前必须摘掉 proposalId，换成 Host 句柄。
    * 后端凭据没有句柄可用时也不外泄，只返回安全摘要。
+   * @param {any} confirmation
+   * @param {{ sessionId: string, action: string, objectId?: number }} target
    */
   function stashConfirmation(confirmation, { sessionId, action, objectId }) {
     if (confirmation === null || typeof confirmation !== 'object') return confirmation
@@ -174,6 +181,104 @@ export function createWriteChannel({ client, requestId, confirmations, logger })
     return guard(() => client().invoices(requestId('workspace-invoices')))
   }
 
+  /** 公司抬头与税号（收票表单的默认购买方）。 */
+  async function company() {
+    return guard(() => client().company(requestId('workspace-company')))
+  }
+
+  /*
+   * 收票（UC-16-01）与消费登记（UC-02-01）：都是「提议」档，不需要人机确认——
+   * 但落库仍由员工在表单里按（host 只在收到表单提交时才调用这两个方法）。
+   * 日期由路由层把 `yyyy-MM-dd` 归一成后端要的 ISO 瞬间，这里不猜时区。
+   */
+
+  /** 收票：验真并判定准入；被拒时后端给出原因。 */
+  async function receiveInvoice(input) {
+    return guard(() => client().receiveInvoice(input, requestId('workspace-invoice-receive')))
+  }
+
+  /** 纠正票面后重验：只对被拒票据有意义，后端会再判一次。 */
+  async function recheckInvoice(invoiceId, input) {
+    return guard(() => client().recheckInvoice(invoiceId, input, requestId('workspace-invoice-recheck')))
+  }
+
+  /** 在草稿报销单里登记一笔消费。 */
+  async function createEntry(filingId, input) {
+    return guard(() =>
+      client().createEntry({ ...input, filingId }, requestId('workspace-entry-create')),
+    )
+  }
+
+  /*
+   * 流水导入（UC-13-01）：文件原件的解析归服务端。
+   *
+   * 试算只读、不建批次；导入是落锤，按助手通道的会话内确认走：首次 428 拿服务端摘要，
+   * 人点头后带凭据重试。确认凭据绑定文件字节摘要——两次调用之间换了文件，后端会作废。
+   */
+
+  /** 试算分类：只读，不落库。 */
+  async function previewStatements(file) {
+    return guard(() => client().previewStatements(file, requestId('workspace-statements-preview')))
+  }
+
+  /**
+   * 导入整批流水：首次返回待确认摘要，带确认句柄重试才落库。
+   * @param {{ fileName: string, bytes: Uint8Array }} file
+   * @param {{ sessionId: string, confirmationId?: string }} options
+   */
+  async function importStatements(file, { sessionId, confirmationId }) {
+    const action = 'importStatements'
+    const credential = takeCredential(confirmationId, { sessionId, action })
+    try {
+      const batch = await client().importStatements(file, credential, requestId('workspace-statements-import'))
+      return { ok: true, batch }
+    } catch (error) {
+      if (error instanceof AgentApiError && error.status === 428) {
+        return {
+          ok: false,
+          needConfirmation: true,
+          confirmation: stashConfirmation(error.data?.confirmation, { sessionId, action }),
+        }
+      }
+      throw mapError(error)
+    }
+  }
+
+  /*
+   * 发票记录批量导入（UC-16-01 V7、REV-EXP-59）：与流水导入同一档。
+   *
+   * 试算只读、不落库；导入是落锤，首次 428 拿服务端摘要，人点头后带凭据重试。
+   * 确认凭据绑定文件字节摘要——两次调用之间换了文件，后端会作废。
+   */
+
+  /** 试算分类：只读，不落库。 */
+  async function previewInvoices(file) {
+    return guard(() => client().previewInvoices(file, requestId('workspace-invoices-preview')))
+  }
+
+  /**
+   * 整批导入发票记录：首次返回待确认摘要，带确认句柄重试才落库。
+   * @param {{ fileName: string, bytes: Uint8Array }} file
+   * @param {{ sessionId: string, confirmationId?: string }} options
+   */
+  async function importInvoices(file, { sessionId, confirmationId }) {
+    const action = 'importInvoices'
+    const credential = takeCredential(confirmationId, { sessionId, action })
+    try {
+      const batch = await client().importInvoices(file, credential, requestId('workspace-invoices-import'))
+      return { ok: true, batch }
+    } catch (error) {
+      if (error instanceof AgentApiError && error.status === 428) {
+        return {
+          ok: false,
+          needConfirmation: true,
+          confirmation: stashConfirmation(error.data?.confirmation, { sessionId, action }),
+        }
+      }
+      throw mapError(error)
+    }
+  }
+
   /*
    * 结清/退款与流水匹配的读。
    *
@@ -235,6 +340,14 @@ export function createWriteChannel({ client, requestId, confirmations, logger })
     filing,
     entries,
     invoices,
+    company,
+    receiveInvoice,
+    recheckInvoice,
+    createEntry,
+    previewStatements,
+    importStatements,
+    previewInvoices,
+    importInvoices,
     arrangement,
     candidates,
     saveFilingLines,

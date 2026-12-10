@@ -28,6 +28,15 @@ exports.saveFilingLines = saveFilingLines;
 exports.selectFilingEvidence = selectFilingEvidence;
 exports.removeFilingEvidence = removeFilingEvidence;
 exports.abandonFiling = abandonFiling;
+exports.fetchInvoiceBoard = fetchInvoiceBoard;
+exports.receiveInvoice = receiveInvoice;
+exports.recheckInvoice = recheckInvoice;
+exports.fetchEntries = fetchEntries;
+exports.createEntry = createEntry;
+exports.fetchStatementPreview = fetchStatementPreview;
+exports.importStatements = importStatements;
+exports.fetchInvoicePreview = fetchInvoicePreview;
+exports.importInvoices = importInvoices;
 exports.fetchMatchEditor = fetchMatchEditor;
 exports.confirmTask = confirmTask;
 exports.bindSession = bindSession;
@@ -293,6 +302,90 @@ function assertPool(raw) {
         return { ok: false, message: typeof raw.message === 'string' ? raw.message : '候选读不到' };
     return { ok: true, items: Array.isArray(raw.items) ? raw.items : [] };
 }
+async function fetchInvoiceBoard() {
+    const body = await request('/rmb/workspace/invoices');
+    if (!Array.isArray(body?.items))
+        throw new WorkspaceApiError(502, 'contract', '票据板没有 items');
+    return {
+        ...body,
+        company: body.company === null || body.company === undefined ? null : body.company,
+    };
+}
+/** 收票：验真并判定准入；被拒时后端给出原因（票面可纠正后重验）。 */
+async function receiveInvoice(material) {
+    const body = await request('/rmb/workspace/invoices', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(material),
+    });
+    if (body?.invoice === undefined || typeof body.invoice.id !== 'number') {
+        throw new WorkspaceApiError(502, 'contract', '收票响应缺少 invoice');
+    }
+    return body.invoice;
+}
+/** 纠正票面后重验：只对被拒票据有意义，后端会再判一次。 */
+async function recheckInvoice(invoiceId, material) {
+    const body = await request(`/rmb/workspace/invoices/${invoiceId}/recheck`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(material),
+    });
+    if (body?.invoice === undefined || typeof body.invoice.id !== 'number') {
+        throw new WorkspaceApiError(502, 'contract', '重验响应缺少 invoice');
+    }
+    return body.invoice;
+}
+async function fetchEntries(sessionId) {
+    const body = await request(`/rmb/workspace/entries?sessionId=${encodeURIComponent(sessionId)}`);
+    if (typeof body?.taskId !== 'number' || typeof body?.orderId !== 'number') {
+        throw new WorkspaceApiError(502, 'contract', '消费清单响应缺少 taskId 或 orderId');
+    }
+    return { ...body, entries: assertPool(body.entries) };
+}
+/** 在绑定的草稿报销单里登记一笔消费；返回后端此刻的消费事实。 */
+async function createEntry(sessionId, material) {
+    const body = await request('/rmb/workspace/entries', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId, ...material }),
+    });
+    if (body?.entry === undefined || typeof body.entry.id !== 'number') {
+        throw new WorkspaceApiError(502, 'contract', '消费登记响应缺少 entry');
+    }
+    return body.entry;
+}
+/** 读取工作区里的流水文件并试算：只读，不落库。 */
+async function fetchStatementPreview(file) {
+    const body = await request(`/rmb/workspace/statements?file=${encodeURIComponent(file)}`);
+    if (body?.preview === undefined || !Array.isArray(body.preview.items)) {
+        throw new WorkspaceApiError(502, 'contract', '流水试算响应缺少 preview');
+    }
+    return body;
+}
+/** 整批导入：首次可能只拿到待确认摘要，带 confirmationId 重试才落库。 */
+async function importStatements(input) {
+    return request('/rmb/workspace/statements/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+    });
+}
+/** 读取工作区里的发票记录文件并试算：只读，不落库。 */
+async function fetchInvoicePreview(file) {
+    const body = await request(`/rmb/workspace/invoices/import?file=${encodeURIComponent(file)}`);
+    if (body?.preview === undefined || !Array.isArray(body.preview.items)) {
+        throw new WorkspaceApiError(502, 'contract', '发票试算响应缺少 preview');
+    }
+    return body;
+}
+/** 整批导入：首次可能只拿到待确认摘要，带 confirmationId 重试才落库。 */
+async function importInvoices(input) {
+    return request('/rmb/workspace/invoices/import', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(input),
+    });
+}
 async function fetchMatchEditor(arrangementId, sessionId) {
     const body = await request(`/rmb/workspace/arrangements/${arrangementId}/match?sessionId=${encodeURIComponent(sessionId)}`);
     const editor = body?.editor;
@@ -443,7 +536,7 @@ function FilingEditor(props) {
     return ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-card rmb-filing", "aria-label": "\u62A5\u9500\u586B\u62A5\u7F16\u8F91\u5668", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u62A5\u9500\u586B\u62A5 \u00B7 \u9009\u7968 / \u914D\u5BF9 / \u660E\u7EC6" }), (0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u9009\u7968\u7ACB\u5373\u751F\u6548\uFF08\u4F1A\u5360\u7528\u7968\u636E\uFF09\uFF1B\u660E\u7EC6\u4E0E\u914D\u5BF9\u662F\u6574\u5355\u66FF\u6362\uFF0C\u70B9\u300C\u4FDD\u5B58\u6574\u5355\u300D\u624D\u5199\u3002 \u4E8B\u5B9E\u8BFB\u53D6\u4E8E ", editor.asOf ?? '未知', "\u3002"] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-block", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-head", children: [(0, jsx_runtime_1.jsxs)("strong", { children: ["\u5DF2\u9009\u5165\u672C\u5355\u7684\u7968\u636E\uFF08", selectedInvoices.length, "\uFF09"] }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u914D\u5BF9\u53EA\u80FD\u4ECE\u8FD9\u91CC\u9762\u6311" })] }), selectedInvoices.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u672C\u5355\u8FD8\u6CA1\u6709\u9009\u5165\u4EFB\u4F55\u7968\u636E\u3002\u5148\u5728\u4E0B\u9762\u7684\u5019\u9009\u91CC\u9009\u5165\uFF0C\u518D\u914D\u5230\u660E\u7EC6\u884C\u3002" })) : ((0, jsx_runtime_1.jsx)("ul", { className: "rmb-filing-list", children: selectedInvoices.map((invoice) => ((0, jsx_runtime_1.jsxs)("li", { children: [(0, jsx_runtime_1.jsx)("span", { children: invoiceLabel(invoice.invoiceNo, invoice.invoiceCode, invoice.id) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy !== null, onClick: () => void run('移出中…', async () => {
                                         await props.onRemoveEvidence(invoice.id);
                                         setNote('已移出本单：它占用的票据已释放，草稿里对它的配对也一并去掉。');
-                                    }), children: "\u79FB\u51FA\u672C\u5355" })] }, invoice.id))) })), unpaired.length > 0 ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-error", children: ["\u8FD8\u6709 ", unpaired.length, " \u5F20\u5DF2\u9009\u7968\u636E\u6CA1\u914D\u5230\u4EFB\u4F55\u4E00\u884C\uFF1B\u63D0\u4EA4\u524D\u5FC5\u987B\u5168\u90E8\u914D\u5B8C\uFF0C\u5426\u5219\u540E\u7AEF\u4F1A\u62D2\u7EDD\u63D0\u4EA4\u3002"] })) : null] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-block", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-head", children: [(0, jsx_runtime_1.jsxs)("strong", { children: ["\u660E\u7EC6\u884C\uFF08", rows.length, "\uFF09"] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy !== null || editor.entries.ok === false || entries.length === 0, onClick: () => setRows((current) => [...current, { key: nextKey(), entryId: null, amount: '', paired: [] }]), children: "+ \u52A0\u4E00\u884C" })] }), editor.entries.ok === false ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-error", children: ["\u5019\u9009\u6D88\u8D39\u8BFB\u4E0D\u5230\uFF1A", editor.entries.message, "\uFF08\u4E0D\u80FD\u52A0\u65B0\u884C\uFF0C\u5DF2\u6709\u884C\u4ECD\u53EF\u4FDD\u5B58\uFF09"] })) : entries.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u672C\u5355\u540D\u4E0B\u8FD8\u6CA1\u6709\u767B\u8BB0\u6D88\u8D39\u660E\u7EC6\uFF0C\u5148\u53BB\u9875\u9762\u901A\u9053\u767B\u8BB0\u540E\u518D\u6765\u586B\u3002" })) : null, rows.length === 0 ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u8FD8\u6CA1\u6709\u660E\u7EC6\u884C\u3002" }) : null, rows.map((row, index) => {
+                                    }), children: "\u79FB\u51FA\u672C\u5355" })] }, invoice.id))) })), unpaired.length > 0 ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-error", children: ["\u8FD8\u6709 ", unpaired.length, " \u5F20\u5DF2\u9009\u7968\u636E\u6CA1\u914D\u5230\u4EFB\u4F55\u4E00\u884C\uFF1B\u63D0\u4EA4\u524D\u5FC5\u987B\u5168\u90E8\u914D\u5B8C\uFF0C\u5426\u5219\u540E\u7AEF\u4F1A\u62D2\u7EDD\u63D0\u4EA4\u3002"] })) : null] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-block", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-head", children: [(0, jsx_runtime_1.jsxs)("strong", { children: ["\u660E\u7EC6\u884C\uFF08", rows.length, "\uFF09"] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy !== null || editor.entries.ok === false || entries.length === 0, onClick: () => setRows((current) => [...current, { key: nextKey(), entryId: null, amount: '', paired: [] }]), children: "+ \u52A0\u4E00\u884C" })] }), editor.entries.ok === false ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-error", children: ["\u5019\u9009\u6D88\u8D39\u8BFB\u4E0D\u5230\uFF1A", editor.entries.message, "\uFF08\u4E0D\u80FD\u52A0\u65B0\u884C\uFF0C\u5DF2\u6709\u884C\u4ECD\u53EF\u4FDD\u5B58\uFF09"] })) : entries.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u672C\u5355\u8FD8\u6CA1\u6709\u767B\u8BB0\u6D88\u8D39\uFF1A\u5148\u5728\u4E0B\u65B9\u300C\u767B\u8BB0\u6D88\u8D39\u300D\u8865\u8BB0\uFF0C\u518D\u56DE\u5230\u8FD9\u91CC\u52A0\u660E\u7EC6\u884C\u3002" })) : null, rows.length === 0 ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u8FD8\u6CA1\u6709\u660E\u7EC6\u884C\u3002" }) : null, rows.map((row, index) => {
                         const taken = pairedElsewhere(row.key);
                         const entry = row.entryId === null ? undefined : entryById.get(row.entryId);
                         return ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-row", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-row-head", children: [(0, jsx_runtime_1.jsxs)("strong", { children: ["\u7B2C ", index + 1, " \u884C"] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy !== null, onClick: () => setRows((current) => current.filter((item) => item.key !== row.key)), children: "\u5220\u6389\u8FD9\u4E00\u884C" })] }), (0, jsx_runtime_1.jsxs)("label", { className: "rmb-field", children: [(0, jsx_runtime_1.jsx)("span", { children: "\u6D88\u8D39\u660E\u7EC6\uFF08\u5FC5\u586B\uFF09" }), editor.entries.ok ? ((0, jsx_runtime_1.jsxs)("select", { className: "rmb-input", value: row.entryId === null ? '' : String(row.entryId), onChange: (event) => setRows((current) => current.map((item) => item.key === row.key
@@ -459,7 +552,7 @@ function FilingEditor(props) {
                                                                 return { ...item, paired };
                                                             }));
                                                         } }), (0, jsx_runtime_1.jsx)("span", { children: invoiceLabel(invoice.invoiceNo, invoice.invoiceCode, invoice.id) })] }, invoice.id))) }))] })] }, row.key));
-                    })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-block", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-head", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u5019\u9009\u7968\u636E" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u80FD\u4E0D\u80FD\u9009\u5165\u7531 host \u5224\u5B9A\uFF1B\u7070\u6389\u7684\u9879\u540E\u9762\u5199\u7740\u539F\u56E0" })] }), editor.invoices.ok === false ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-error", children: ["\u5019\u9009\u7968\u636E\u8BFB\u4E0D\u5230\uFF1A", editor.invoices.message, "\uFF08\u4ECD\u53EF\u5728\u672C\u5355\u5DF2\u9009\u7968\u636E\u4E4B\u95F4\u914D\u5BF9\uFF09"] })) : editor.invoices.items.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u540D\u4E0B\u6CA1\u6709\u7968\u636E\uFF0C\u5148\u53BB\u9875\u9762\u901A\u9053\u6536\u7968\u3002" })) : ((0, jsx_runtime_1.jsx)("ul", { className: "rmb-filing-list", children: editor.invoices.items.map((invoice) => ((0, jsx_runtime_1.jsxs)("li", { children: [(0, jsx_runtime_1.jsxs)("span", { children: [invoiceLabel(invoice.invoiceNo, invoice.invoiceCode, invoice.id), invoice.faceAmount == null ? '' : ` · 票面 ${invoice.faceAmount} ${invoice.faceCurrency ?? ''}`, invoice.status === null ? '' : ` · ${invoice.status}`] }), invoice.selected ? ((0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u5DF2\u5728\u672C\u5355" })) : ((0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy !== null || !invoice.selectable, title: invoice.blockedReason ?? undefined, onClick: () => void run('选入中…', async () => {
+                    })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-block", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-filing-head", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u5019\u9009\u7968\u636E" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u80FD\u4E0D\u80FD\u9009\u5165\u7531 host \u5224\u5B9A\uFF1B\u7070\u6389\u7684\u9879\u540E\u9762\u5199\u7740\u539F\u56E0" })] }), editor.invoices.ok === false ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-error", children: ["\u5019\u9009\u7968\u636E\u8BFB\u4E0D\u5230\uFF1A", editor.invoices.message, "\uFF08\u4ECD\u53EF\u5728\u672C\u5355\u5DF2\u9009\u7968\u636E\u4E4B\u95F4\u914D\u5BF9\uFF09"] })) : editor.invoices.items.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u540D\u4E0B\u8FD8\u6CA1\u6709\u7968\u636E\uFF1A\u5148\u5728\u5DE6\u680F\u300C\u6536\u7968\u300D\u9A8C\u771F\u6536\u7968\uFF0C\u518D\u56DE\u6765\u9009\u5165\u672C\u5355\u3002" })) : ((0, jsx_runtime_1.jsx)("ul", { className: "rmb-filing-list", children: editor.invoices.items.map((invoice) => ((0, jsx_runtime_1.jsxs)("li", { children: [(0, jsx_runtime_1.jsxs)("span", { children: [invoiceLabel(invoice.invoiceNo, invoice.invoiceCode, invoice.id), invoice.faceAmount == null ? '' : ` · 票面 ${invoice.faceAmount} ${invoice.faceCurrency ?? ''}`, invoice.status === null ? '' : ` · ${invoice.status}`] }), invoice.selected ? ((0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u5DF2\u5728\u672C\u5355" })) : ((0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy !== null || !invoice.selectable, title: invoice.blockedReason ?? undefined, onClick: () => void run('选入中…', async () => {
                                         await props.onSelectEvidence(invoice.id);
                                         setNote('已选入本单并占用；配对仍要靠「保存整单」写。');
                                     }), children: invoice.selectable ? '选入本单' : '不能选入' })), invoice.blockedReason === null ? null : ((0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: invoice.blockedReason }))] }, invoice.id))) }))] }), problems.map((problem) => ((0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: problem }, problem))), warnings.map((warning) => ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: warning }, warning))), error === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: error }), note === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: note }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: !canSave, onClick: save, children: busy ?? '保存整单' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy !== null, onClick: () => void run('重读中…', () => props.onReload()), children: "\u91CD\u65B0\u8BFB\u53D6\uFF08\u4E22\u5F03\u672A\u4FDD\u5B58\u7684\u884C\uFF09" }), dirty ? (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u6709\u672A\u4FDD\u5B58\u7684\u660E\u7EC6\u6539\u52A8\uFF1A\u4FDD\u5B58\u524D\u4E0D\u80FD\u63D0\u4EA4\u62A5\u9500\u3002" }) : null] })] }));
@@ -550,6 +643,8 @@ const api_1 = require("./api");
 const filing_editor_1 = require("./filing-editor");
 const match_editor_1 = require("./match-editor");
 const object_form_1 = require("./object-form");
+const statement_import_1 = require("./statement-import");
+const invoice_import_1 = require("./invoice-import");
 const toolviews_1 = require("./toolviews");
 const renderers_1 = require("./renderers");
 const session_1 = require("./session");
@@ -710,6 +805,9 @@ const MENUS = [
     { id: 'overview', label: '工作概览' },
     { id: 'reports', label: '报销单据' },
     { id: 'advances', label: '备用金申请' },
+    { id: 'invoices', label: '收票' },
+    { id: 'invoices-import', label: '发票导入' },
+    { id: 'statements', label: '流水导入' },
 ];
 /** 订阅工作台状态（左栏与面板共用同一份）。 */
 function useWorkbench() {
@@ -756,6 +854,23 @@ function timeOf(iso) {
 function messageOf(error) {
     return error instanceof Error && error.message !== '' ? error.message : String(error);
 }
+/**
+ * 浏览器自建会话（页面会话、「新建会话」）要落在哪。
+ *
+ * 工作区由 host 在启动时配置好：能归属 DSH 工作区就用 `workspaceId`，否则退到同一个目录的 `cwd`。
+ * 没配置就返回 null——这时不建会话，因为会话的 cwd 会悄悄落到进程目录（仓库根），
+ * @ 候选与文件工具也就跟着指错地方。
+ */
+function sessionTargetOf(status) {
+    if (status.phase !== 'ready')
+        return null;
+    const workspace = status.value?.workspace;
+    if (workspace === undefined || !workspace.configured)
+        return null;
+    if (workspace.workspaceId !== null)
+        return { workspaceId: workspace.workspaceId };
+    return workspace.path === null ? null : { cwd: workspace.path };
+}
 function Sidebar(props) {
     const state = useWorkbench();
     if (props.collapsed) {
@@ -770,9 +885,11 @@ function Sidebar(props) {
                             const active = selection.taskId === task.taskId;
                             const unsupported = !(0, store_1.isSupportedTask)(task);
                             return ((0, jsx_runtime_1.jsxs)("button", { type: "button", className: "rmb-task", "aria-current": active ? 'true' : undefined, onClick: () => void store_1.workbench.select(task.taskId), children: [(0, jsx_runtime_1.jsx)("span", { className: "rmb-task-kind", children: (0, store_1.taskTypeLabel)(task.taskType) }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-task-name", children: task.taskName || `任务 ${task.taskId}` }), task.description ? (0, jsx_runtime_1.jsx)("span", { className: "rmb-task-sub", children: task.description }) : null, unsupported ? (0, jsx_runtime_1.jsx)("span", { className: "rmb-task-note", children: "\u8BE5\u7C7B\u578B\u6682\u672A\u63A5\u5165\u8BE6\u60C5" }) : null] }, task.taskId));
-                        }) })] }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-foot", children: status.phase === 'ready' && status.value?.ok
-                    ? `DSH PROFILE · rmb-workspace · ${status.value.employeeName ?? status.value.accountId ?? '未知账号'}`
-                    : 'DSH PROFILE · rmb-workspace' }), props.renderSlot ? props.renderSlot('sidebar.settings', { wide: true }) : null, (0, jsx_runtime_1.jsxs)("div", { className: "rmb-user", children: [(0, jsx_runtime_1.jsx)("div", { className: "rmb-avatar", children: (status.phase === 'ready' ? (status.value?.employeeName ?? '').slice(0, 1) : '') || '账' }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-user-meta", children: [(0, jsx_runtime_1.jsx)("span", { className: "rmb-user-name", children: status.phase === 'ready' && status.value?.employeeName
+                        }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-foot", children: [status.phase === 'ready' && status.value?.ok
+                        ? `DSH PROFILE · rmb-workspace · ${status.value.employeeName ?? status.value.accountId ?? '未知账号'}`
+                        : 'DSH PROFILE · rmb-workspace', status.phase === 'ready' && status.value?.workspace.configured && status.value.workspace.path
+                        ? ` · 工作区 ${status.value.workspace.path.split('/').pop()}`
+                        : ''] }), props.renderSlot ? props.renderSlot('sidebar.settings', { wide: true }) : null, (0, jsx_runtime_1.jsxs)("div", { className: "rmb-user", children: [(0, jsx_runtime_1.jsx)("div", { className: "rmb-avatar", children: (status.phase === 'ready' ? (status.value?.employeeName ?? '').slice(0, 1) : '') || '账' }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-user-meta", children: [(0, jsx_runtime_1.jsx)("span", { className: "rmb-user-name", children: status.phase === 'ready' && status.value?.employeeName
                                     ? status.value.employeeName
                                     : '未识别身份' }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-user-role", children: status.phase === 'ready' && status.value?.accountId
                                     ? `${status.value.accountId} · 令牌身份`
@@ -788,6 +905,11 @@ function StatusBanners() {
         return ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u8BFB\u4E0D\u5230\u5DE5\u4F5C\u53F0\u540E\u7AEF" }), (0, jsx_runtime_1.jsx)("p", { children: status.error }), (0, jsx_runtime_1.jsx)("p", { children: "\u9875\u9762\u4ECD\u53EF\u4F7F\u7528\u539F\u751F\u4F1A\u8BDD\uFF0C\u4F46\u4EFB\u52A1\u6E05\u5355\u4E0E\u7ED1\u5B9A\u4E0D\u53EF\u7528\u3002" })] }));
     }
     const value = status.value;
+    // 工作区是启动配置：没配好就没有会话、@ 没有候选、助手读不了文件——先说清这一条
+    if (value !== undefined && value.workspace !== undefined && !value.workspace.configured) {
+        return ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u672A\u914D\u7F6E\u5DE5\u4F5C\u533A\u76EE\u5F55" }), (0, jsx_runtime_1.jsx)("p", { children: value.workspace.error?.message
+                        ?? '启动实例时设置 RMB_WORKSPACE_DIR（绝对路径，指向一个已存在的目录）。' }), (0, jsx_runtime_1.jsx)("p", { children: "\u672A\u914D\u7F6E\u65F6\u4E0D\u4F1A\u65B0\u5EFA\u4F1A\u8BDD\uFF08\u5426\u5219\u4F1A\u9759\u9ED8\u843D\u5728\u4ED3\u5E93\u6839\u4E0A\uFF09\uFF0C@ \u6CA1\u6709\u6587\u4EF6\u5019\u9009\uFF0C\u52A9\u624B\u4E5F\u8BFB\u4E0D\u4E86\u6587\u4EF6\u3002\u914D\u7F6E\u540E\u91CD\u542F\u5B9E\u4F8B\u5373\u53EF\u3002" })] }));
+    }
     if (value === undefined || value.ok) {
         if (value !== undefined && value.ok && value.token.expired === true) {
             return ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u52A9\u624B\u4EE4\u724C\u5DF2\u8FC7\u671F" }), (0, jsx_runtime_1.jsxs)("p", { children: ["\u8FC7\u671F\u65F6\u95F4 ", value.token.expiresAt ?? '未知', "\u3002\u8BFB\u4E0E\u5199\u90FD\u4F1A\u5931\u8D25\uFF1B\u8BF7\u5230\u9875\u9762\u901A\u9053\u300C\u52A9\u624B\u63A5\u5165\u300D\u91CD\u65B0\u7B7E\u53D1\uFF0C \u7136\u540E\u91CD\u542F DSH \u5B9E\u4F8B\uFF08host \u53EA\u4ECE\u8FDB\u7A0B\u73AF\u5883\u8BFB\u53D6\u4EE4\u724C\uFF0C\u4E0D\u652F\u6301\u5728\u9875\u9762\u5185\u7EED\u671F\uFF09\u3002"] })] }));
@@ -808,9 +930,23 @@ function StatusBanners() {
  */
 function ProposalCard(props) {
     const fields = props.proposal.fields;
-    return ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-proposal", role: "group", "aria-label": "\u52A9\u624B\u7684\u586B\u8868\u5EFA\u8BAE", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-proposal-title", children: props.canOpenEditor
-                    ? `助手建议修改${props.spec === null ? '这张单据' : `这张${props.spec.title}`}（还没打开表单）`
-                    : '助手的填表建议（还没填进表单）' }), (0, jsx_runtime_1.jsx)("ul", { className: "rmb-proposal-fields", children: Object.entries(fields).map(([key, value]) => ((0, jsx_runtime_1.jsxs)("li", { children: [props.spec?.fields.find((field) => field.key === key)?.label ?? key, "\uFF1A", value] }, key))) }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", onClick: props.onApply, children: props.canOpenEditor ? '打开修改并填入' : '采用并填入' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: props.onDismiss, children: "\u5FFD\u7565" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u91C7\u7528\u53EA\u6539\u672C\u5730\u8868\u5355\uFF1B\u63D0\u4EA4\u5BA1\u6279\u4ECD\u8981\u4F60\u81EA\u5DF1\u6309\u3002" })] })] }));
+    return ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-proposal", role: "group", "aria-label": "\u52A9\u624B\u7684\u586B\u8868\u5EFA\u8BAE", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-proposal-title", children: props.blocked
+                    ? '助手的填表建议（当前没有可填的表单）'
+                    : props.canOpenEditor
+                        ? `助手建议填写这张${props.spec === null ? '单据' : `「${props.spec.title}」`}（还没打开表单）`
+                        : '助手的填表建议（还没填进表单）' }), (0, jsx_runtime_1.jsx)("ul", { className: "rmb-proposal-fields", children: Object.entries(fields).map(([key, value]) => ((0, jsx_runtime_1.jsxs)("li", { children: [props.spec?.fields.find((field) => field.key === key)?.label ?? key, "\uFF1A", value] }, key))) }), props.blocked ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u8FD9\u4E9B\u5B57\u6BB5\u4E0D\u5C5E\u4E8E\u5F53\u524D\u663E\u793A\u7684\u8868\u5355\uFF1B\u5148\u6253\u5F00\u5BF9\u5E94\u8868\u5355\uFF08\u5982\u672C\u5355\u7684\u300C+ \u767B\u8BB0\u6D88\u8D39\u300D\uFF09\u518D\u91C7\u7528\u3002" })) : null, props.note === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: props.note }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: props.blocked, title: props.blocked ? '先在对应界面打开表单，再采用建议' : undefined, onClick: props.onApply, children: props.canOpenEditor ? '打开并填入' : '采用并填入' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: props.onDismiss, children: "\u5FFD\u7565" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u91C7\u7528\u53EA\u6539\u672C\u5730\u8868\u5355\uFF1B\u63D0\u4EA4\u5BA1\u6279\u4ECD\u8981\u4F60\u81EA\u5DF1\u6309\u3002" })] })] }));
+}
+/**
+ * 助手的办理建议卡片。
+ *
+ * 与填表建议同档：卡片只说明「助手建议办什么、意见写什么、建议勾哪几笔流水」。
+ * 点「展开办理」只是把建议填进办理框／就地原因框／匹配编辑器的勾选——不发任何业务请求，
+ * 摘要与落锤仍由员工自己按。服务端此刻没给这个动作时按钮不给点：建议是按建议那一刻的
+ * actions 给的，可能已过期。
+ */
+function ActionProposalCard(props) {
+    const { proposal } = props;
+    return ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-proposal", role: "group", "aria-label": "\u52A9\u624B\u7684\u529E\u7406\u5EFA\u8BAE", children: [(0, jsx_runtime_1.jsxs)("p", { className: "rmb-proposal-title", children: ["\u52A9\u624B\u5EFA\u8BAE\u300C", proposal.label, "\u300D\uFF08\u8FD8\u6CA1\u6267\u884C\uFF09"] }), (0, jsx_runtime_1.jsxs)("ul", { className: "rmb-proposal-fields", children: [proposal.comment === '' ? null : (0, jsx_runtime_1.jsx)("li", { children: proposal.comment }), proposal.statementIds.length === 0 ? null : ((0, jsx_runtime_1.jsxs)("li", { children: ["\u5EFA\u8BAE\u52FE\u9009\u6D41\u6C34\uFF1A", proposal.statementIds.map((id) => `#${id}`).join('、')] }))] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: props.offered === undefined, title: props.offered === undefined ? '服务端此刻没有给这个动作：先刷新这条任务' : undefined, onClick: props.onOpen, children: "\u5C55\u5F00\u529E\u7406" }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: props.onDismiss, children: "\u5FFD\u7565" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u5C55\u5F00\u53EA\u628A\u5EFA\u8BAE\u586B\u8FDB\u529E\u7406\u6846\uFF1B\u63D0\u4EA4\u4ECD\u8981\u4F60\u81EA\u5DF1\u6309\u3002" })] }), props.offered === undefined ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u670D\u52A1\u7AEF\u6B64\u523B\u6CA1\u6709\u7ED9\u8FD9\u4E2A\u52A8\u4F5C\uFF1A\u53EF\u80FD\u5DF2\u88AB\u529E\u7406\u6216\u72B6\u6001\u5DF2\u53D8\uFF0C\u5237\u65B0\u540E\u518D\u770B\u3002" })) : null] }));
 }
 /** 改稿/修订时的初值：按表单规格的字段从对象事实里取，不写死字段名。 */
 function initialOf(spec, detail) {
@@ -878,6 +1014,88 @@ function ApplicationBrowse() {
     }
     return ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-browse-head", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u5907\u7528\u91D1\u7533\u8BF7" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u53EA\u663E\u793A\u672C\u4EBA\u53EF\u89C1\u7684\u7533\u8BF7\uFF1B\u9009\u4E2D\u300C\u5C31\u6B64\u63D0\u95EE\u300D\u4E0D\u4F1A\u81EA\u52A8\u53D1\u9001" }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: list.phase === 'loading', onClick: () => void store_1.workbench.openApplications(list.page, list.size), children: "\u5237\u65B0" })] }), list.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u7533\u8BF7\u5217\u8868\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: list.error }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => void store_1.workbench.openApplications(list.page, list.size), children: "\u91CD\u8BD5" }) })] })) : null, list.phase === 'loading' && list.items.length === 0 ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u7533\u8BF7\u5217\u8868\u2026" }) : null, list.phase !== 'error' && list.items.length > 0 ? ((0, jsx_runtime_1.jsx)("div", { className: "rmb-list", "aria-label": "\u5907\u7528\u91D1\u7533\u8BF7\u5217\u8868", children: list.items.map((item) => ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-list-row", children: [(0, jsx_runtime_1.jsxs)("button", { type: "button", className: "rmb-list-open", onClick: () => void store_1.workbench.openApplication(item.id), children: [(0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-main", children: [(0, jsx_runtime_1.jsx)("span", { className: "rmb-list-purpose", children: typeof item.purpose === 'string' && item.purpose.trim() !== '' ? item.purpose : `申请 #${item.id}` }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-amount", children: applicationAmount(item) })] }), (0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-sub", children: [(0, jsx_runtime_1.jsx)("span", { children: applicationStatus(item) }), (0, jsx_runtime_1.jsxs)("span", { children: ["#", item.id] }), typeof item.submittedAt === 'string' && item.submittedAt !== '' ? ((0, jsx_runtime_1.jsxs)("span", { children: ["\u63D0\u4EA4\u4E8E ", clockOf(item.submittedAt)] })) : null] })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-ref-toggle", "aria-pressed": isReferenced(item.id), onClick: () => toggleReference(item), children: isReferenced(item.id) ? '移出提问' : '就此提问' })] }, item.id))) })) : null, list.phase === 'ready' && list.items.length === 0 ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u672C\u4EBA\u540D\u4E0B\u6682\u65E0\u5907\u7528\u91D1\u7533\u8BF7\u3002" }) : null, list.phase !== 'error' && (list.page > 0 || list.hasMore) ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-pager", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: list.page === 0 || list.phase === 'loading', onClick: () => void store_1.workbench.openApplications(list.page - 1, list.size), children: "\u4E0A\u4E00\u9875" }), (0, jsx_runtime_1.jsxs)("span", { children: ["\u7B2C ", list.page + 1, " \u9875"] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: !list.hasMore || list.phase === 'loading', onClick: () => void store_1.workbench.openApplications(list.page + 1, list.size), children: "\u4E0B\u4E00\u9875" }), (0, jsx_runtime_1.jsxs)("span", { children: ["\u6BCF\u9875 ", list.size, " \u6761 \u00B7 \u4E0D\u663E\u793A\u603B\u6570\uFF0C\u7FFB\u5230\u6CA1\u6709\u4E3A\u6B62"] })] })) : null, list.asOf !== undefined ? (0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u5217\u8868\u8BFB\u53D6\u4E8E ", clockOf(list.asOf)] }) : null] }));
 }
+const INVOICE_STATUS = {
+    admitted: '已准入',
+    rejected: '被拒',
+    received: '待验',
+};
+function datePartOf(value) {
+    if (value === null || value === '')
+        return '日期未知';
+    return value.slice(0, 10);
+}
+function moneyOf(amount, currency) {
+    if (amount === null || amount === '')
+        return '金额未知';
+    return `${String(amount)} ${currency ?? ''}`.trim();
+}
+function buyerPrefill(company) {
+    if (company === null || !company.configured)
+        return {};
+    const fill = {};
+    if (company.fullName !== null)
+        fill.buyerName = company.fullName;
+    if (company.taxpayerNo !== null)
+        fill.buyerTaxpayerNo = company.taxpayerNo;
+    return fill;
+}
+/** 重验初值：票面字段取票据事实，购买方回到公司登记（票据事实里没有购买方）。 */
+function initialOfInvoice(item, company) {
+    const initial = buyerPrefill(company);
+    if (item === null)
+        return initial;
+    return {
+        ...initial,
+        invoiceNo: item.invoiceNo ?? '',
+        invoiceCode: item.invoiceCode ?? '',
+        issuedAt: item.issuedAt === null ? '' : item.issuedAt.slice(0, 10),
+        faceAmount: item.faceAmount === null ? '' : String(item.faceAmount),
+    };
+}
+/**
+ * 收票（UC-16-01）：本人票据板 + 收票/重验表单。
+ *
+ * 验真与准入判定都在服务端；这里只摆事实、收票面。新票按「验真并收票」落库，
+ * 被拒票可纠正票面后「纠正后重验」。抬头与税号默认取公司登记，未配置时如实提示。
+ */
+function InvoiceBoard() {
+    const state = useWorkbench();
+    const board = state.invoiceBoard;
+    const editing = state.invoiceEditing;
+    const spec = (state.formSpecs ?? []).find((item) => item.objectType === 'invoice') ?? null;
+    const editingItem = editing === null || editing.id === null
+        ? null
+        : (board.items.find((item) => item.id === editing.id) ?? null);
+    const company = board.company;
+    return ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-browse-head", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u6536\u7968" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u9A8C\u771F\u4E0E\u51C6\u5165\u7531\u670D\u52A1\u7AEF\u5224\u5B9A\uFF1B\u7968\u9762\u7EA0\u6B63\u540E\u53EF\u91CD\u9A8C" }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: board.phase === 'loading', onClick: () => void store_1.workbench.openInvoices(), children: "\u5237\u65B0" }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: editing !== null, onClick: () => store_1.workbench.startInvoiceIntake(), children: "+ \u6536\u7968" })] }), company !== null && !company.configured ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u516C\u53F8\u767B\u8BB0\u672A\u914D\u7F6E" }), (0, jsx_runtime_1.jsx)("p", { children: "\u5F00\u7968\u62AC\u5934\u4E0E\u7A0E\u53F7\u8FD8\u6CA1\u767B\u8BB0\uFF1A\u6536\u7968\u4E0E\u63D0\u4EA4\u90FD\u4F1A\u88AB\u62D2\uFF1B\u8BF7\u5148\u5230\u9875\u9762\u901A\u9053\u8865\u5168\u516C\u53F8\u767B\u8BB0\u3002" })] })) : null, state.invoiceNote === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: state.invoiceNote }), editing === null ? null : spec === null ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u5BF9\u8C61\u7C7B\u578B\u300Cinvoice\u300D\u6CA1\u6709\u53EF\u7F16\u8F91\u8868\u5355\u3002" })) : ((0, jsx_runtime_1.jsx)(object_form_1.ObjectForm, { spec: spec, options: null, initial: editing.id === null ? buyerPrefill(company) : initialOfInvoice(editingItem, company), pendingFill: state.pendingFill, onFillResult: (result) => void store_1.workbench.reportFill(result), saveLabel: editing.id === null ? '验真并收票' : '纠正后重验', onSave: (material) => store_1.workbench.saveInvoice(material), onCancel: () => store_1.workbench.closeInvoiceEditor() }, `invoice:${editing.id ?? 'new'}`)), state.fillNote === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: state.fillNote }), board.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u7968\u636E\u677F\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: board.error }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => void store_1.workbench.openInvoices(), children: "\u91CD\u8BD5" }) })] })) : null, board.phase === 'loading' && board.items.length === 0 ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u7968\u636E\u677F\u2026" }) : null, board.phase !== 'error' && board.items.length > 0 ? ((0, jsx_runtime_1.jsx)("div", { className: "rmb-list", "aria-label": "\u672C\u4EBA\u7968\u636E", children: board.items.map((item) => ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-list-row", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-list-open", children: [(0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-main", children: [(0, jsx_runtime_1.jsx)("span", { className: "rmb-list-purpose", children: item.invoiceNo ?? `票据 #${item.id}` }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-amount", children: moneyOf(item.faceAmount, item.faceCurrency) })] }), (0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-sub", children: [(0, jsx_runtime_1.jsx)("span", { children: item.status === null ? '状态未知' : (INVOICE_STATUS[item.status] ?? item.status) }), (0, jsx_runtime_1.jsx)("span", { children: datePartOf(item.issuedAt) }), item.invoiceCode ? (0, jsx_runtime_1.jsxs)("span", { children: ["\u4EE3\u7801 ", item.invoiceCode] }) : null, item.occupied ? (0, jsx_runtime_1.jsx)("span", { children: "\u5DF2\u88AB\u62A5\u9500\u5355\u5360\u7528" }) : null] }), item.status === 'rejected' && item.rejectionReason ? ((0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-sub", children: ["\u88AB\u62D2\u539F\u56E0\uFF1A", item.rejectionReason] })) : null] }), item.status === 'rejected' ? ((0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-ref-toggle", disabled: editing !== null, onClick: () => {
+                                try {
+                                    store_1.workbench.startInvoiceRecheck(item.id);
+                                }
+                                catch (error) {
+                                    store_1.workbench.sessionFailed(messageOf(error));
+                                }
+                            }, children: "\u7EA0\u6B63\u540E\u91CD\u9A8C" })) : null] }, item.id))) })) : null, board.phase === 'ready' && board.items.length === 0 ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u672C\u4EBA\u540D\u4E0B\u6682\u65E0\u7968\u636E\u3002" }) : null, board.asOf === undefined ? null : (0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u7968\u636E\u8BFB\u53D6\u4E8E ", clockOf(board.asOf)] })] }));
+}
+/**
+ * 消费登记（UC-02-01）：登记在会话绑定的草稿报销单上。
+ *
+ * 消费必须属于一张报销单，`filingId` 由 host 按任务锚定，界面给不了；
+ * 登记后它成为本单明细候选，一旦被征召成行就不能改、不能作废。
+ */
+function EntryIntakeCard() {
+    const state = useWorkbench();
+    const board = state.entryBoard;
+    const spec = (state.formSpecs ?? []).find((item) => item.objectType === 'expenseEntry') ?? null;
+    const pool = board.entries;
+    return ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u6D88\u8D39\u767B\u8BB0\uFF08\u767B\u8BB0\u5230\u672C\u5355\uFF09" }), (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u6D88\u8D39\u5FC5\u987B\u767B\u8BB0\u5728\u672C\u5355\uFF1A\u767B\u8BB0\u540E\u5B83\u6210\u4E3A\u8FD9\u5F20\u62A5\u9500\u5355\u7684\u660E\u7EC6\u5019\u9009\uFF1B\u4E00\u65E6\u88AB\u5F81\u53EC\u6210\u660E\u7EC6\u884C\uFF0C\u5C31\u4E0D\u80FD\u6539\u3001\u4E0D\u80FD\u4F5C\u5E9F\u3002" }), board.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u672C\u5355\u6D88\u8D39\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: board.error }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => void store_1.workbench.loadEntryBoard(), children: "\u91CD\u8BD5" }) })] })) : null, board.phase === 'loading' && pool === undefined ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u672C\u5355\u6D88\u8D39\u2026" }) : null, pool !== undefined && pool.ok === false ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u672C\u5355\u6D88\u8D39\u8BFB\u4E0D\u5230\uFF1A", pool.message] })) : null, pool !== undefined && pool.ok && pool.items.length > 0 ? ((0, jsx_runtime_1.jsx)("ul", { className: "rmb-filing-list", "aria-label": "\u672C\u5355\u5DF2\u767B\u8BB0\u7684\u6D88\u8D39", children: pool.items.map((entry) => ((0, jsx_runtime_1.jsxs)("li", { children: [(0, jsx_runtime_1.jsxs)("span", { children: [datePartOf(entry.occurredAt), " \u00B7 ", moneyOf(entry.amount, entry.currency), " \u00B7 ", entry.scene ?? '场景未填', " /", ' ', entry.expenseType ?? '类型未填', " / ", entry.paymentMethod ?? '支付方式未填'] }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: entry.used ? '已成明细行' : '可作明细' })] }, entry.id))) })) : null, pool !== undefined && pool.ok && pool.items.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u672C\u5355\u8FD8\u6CA1\u6709\u767B\u8BB0\u6D88\u8D39\u3002" })) : null, state.entryFormOpen ? (spec === null ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u5BF9\u8C61\u7C7B\u578B\u300CexpenseEntry\u300D\u6CA1\u6709\u53EF\u7F16\u8F91\u8868\u5355\u3002" })) : ((0, jsx_runtime_1.jsx)(object_form_1.ObjectForm, { spec: spec, options: null, initial: {}, pendingFill: state.pendingFill, onFillResult: (result) => void store_1.workbench.reportFill(result), saveLabel: "\u767B\u8BB0\u6D88\u8D39", onSave: (material) => store_1.workbench.saveEntry(material), onCancel: () => store_1.workbench.closeEntryIntake() }, "expenseEntry:new"))) : ((0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => {
+                        try {
+                            store_1.workbench.startEntryIntake();
+                        }
+                        catch (error) {
+                            store_1.workbench.sessionFailed(messageOf(error));
+                        }
+                    }, children: "+ \u767B\u8BB0\u6D88\u8D39" }) }))] }));
+}
 function WorkbenchPanel(props) {
     const state = useWorkbench();
     const { selection, tasks, status } = state;
@@ -891,6 +1109,17 @@ function WorkbenchPanel(props) {
     const [confirmError, setConfirmError] = (0, react_1.useState)(null);
     const [pendingAbandon, setPendingAbandon] = (0, react_1.useState)(false);
     const [abandonReason, setAbandonReason] = (0, react_1.useState)('');
+    /**
+     * 助手建议勾选的流水：只交给匹配编辑器预选，不发任何业务请求。
+     * `seq` 每次加一，同一条建议重复展开也能重新套用。
+     */
+    const [matchSelection, setMatchSelection] = (0, react_1.useState)(null);
+    /** 采用填表建议失败时的说明；换一条提案就清掉。 */
+    const [proposalNote, setProposalNote] = (0, react_1.useState)(null);
+    const proposalId = state.proposal?.proposalId ?? null;
+    (0, react_1.useEffect)(() => {
+        setProposalNote(null);
+    }, [proposalId]);
     const [refQuestion, setRefQuestion] = (0, react_1.useState)('');
     const [refBusy, setRefBusy] = (0, react_1.useState)(false);
     const [refError, setRefError] = (0, react_1.useState)(null);
@@ -903,6 +1132,7 @@ function WorkbenchPanel(props) {
         setConfirmError(null);
         setPendingAbandon(false);
         setAbandonReason('');
+        setMatchSelection(null);
     }, [selection.taskId]);
     const Provider = props.SessionProvider;
     const renderFactory = props.renderFactorySlot;
@@ -922,30 +1152,39 @@ function WorkbenchPanel(props) {
     }, [referenceSessionId]);
     // 开表单或打开浏览页时如果还没有会话，就建一条「页面会话」：
     // 可以边聊边看/边填，不绑定任何任务（助手通过它做导航与提问）。
+    // 工作区没配置时不建：会话的 cwd 会悄悄落到进程目录（仓库根），那正是要避免的静默错答案。
     (0, react_1.useEffect)(() => {
         const ctx = clientCtx;
         if (ctx === null)
             return;
-        if (state.editing === null && state.menu !== 'advances')
+        if (state.editing === null && state.menu !== 'advances' && state.menu !== 'invoices' && state.menu !== 'invoices-import' && state.menu !== 'statements')
             return;
         if (state.sessionId !== null || state.pageSessionId !== null)
             return;
+        const target = sessionTargetOf(state.status);
+        if (target === null)
+            return;
         void ctx.sessions
-            .create()
+            .create(target)
             .then((created) => store_1.workbench.setPageSession(String(created)))
             .catch(() => {
             // 建不出来就只是没有会话可用，不影响浏览或填表
         });
-    }, [state.editing, state.menu, state.sessionId, state.pageSessionId]);
+    }, [state.editing, state.menu, state.sessionId, state.pageSessionId, state.status]);
     const startNewSession = (0, react_1.useCallback)(async () => {
         const ctx = clientCtx;
         const taskId = selection.taskId;
         if (!ctx || taskId === null || busy)
             return;
+        const target = sessionTargetOf(state.status);
+        if (target === null) {
+            store_1.workbench.sessionFailed('未配置工作区目录：不能新建会话（启动实例时设置 RMB_WORKSPACE_DIR）');
+            return;
+        }
         const version = store_1.workbench.selectionVersion();
         setBusy(true);
         try {
-            const created = await ctx.sessions.create();
+            const created = await ctx.sessions.create(target);
             const sessionId = String(created);
             const response = await (0, api_1.bindSession)(taskId, sessionId);
             // 绑定照旧记账；但员工已经切走时，不能把这条会话显示到当前任务旁边
@@ -963,7 +1202,7 @@ function WorkbenchPanel(props) {
         finally {
             setBusy(false);
         }
-    }, [busy, selection.taskId]);
+    }, [busy, selection.taskId, state.status]);
     const actions = detail === undefined ? [] : (0, renderers_1.actionsOf)(detail.detail);
     const specs = state.formSpecs ?? [];
     /** 这条任务的对象类型有没有可编辑表单（没有就不给「修改」入口，不假装能改）。 */
@@ -973,6 +1212,30 @@ function WorkbenchPanel(props) {
     const editable = taskSpec !== null && actions.some((item) => item.action === 'update' || item.action === 'revise');
     /** 正在编辑的表单规格；类型没登记就如实说明。 */
     const editingSpec = state.editing === null ? null : (specs.find((spec) => spec.objectType === state.editing?.objectType) ?? null);
+    /**
+     * 提案的落点：采用后要填的是提案自己的对象类型，不是当前这条任务的申请表单。
+     *
+     * 之前只看「这条任务能不能改申请」，于是消费登记/收票建议在报销填报页点「采用并填入」
+     * 只会设一个没人消费的 pendingFill——静默无反应。这里先判断提案对应的表单开着没有，
+     * 关着再由卡片按目标把表单打开。
+     */
+    const proposalObjectType = state.proposal?.objectType ?? null;
+    const proposalFormOpen = proposalObjectType === null
+        ? false
+        : proposalObjectType === 'expenseEntry'
+            ? state.entryFormOpen
+            : proposalObjectType === 'invoice'
+                ? state.invoiceEditing !== null
+                : state.editing !== null && state.editing.objectType === proposalObjectType;
+    const filingTask = detail?.objectType === 'advanceFiling' || detail?.objectType === 'directFiling';
+    const proposalCanOpen = proposalObjectType === null
+        ? false
+        : proposalObjectType === 'expenseEntry'
+            ? filingTask && state.sessionId !== null
+            : proposalObjectType === 'invoice'
+                ? true
+                : editable && state.editing === null;
+    const proposalBlocked = !proposalFormOpen && !proposalCanOpen;
     /**
      * 「草稿交给助手」（§3.4）：只发员工勾选的字段，正文与校验都在 host。
      *
@@ -1193,17 +1456,100 @@ function WorkbenchPanel(props) {
                                             ? `任务 ${detail.task.taskId}${detail.task.status ? ` · ${statusLabel(detail.task.status)}` : ''}`
                                             : state.menu === 'advances'
                                                 ? '只读浏览 · 不改变申请状态'
-                                                : '从左侧选择一个任务' })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", "aria-pressed": !state.chatCollapsed, onClick: () => store_1.workbench.toggleChat(), children: state.chatCollapsed ? '显示会话' : '收起会话' })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-panel-body", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-main-col", children: [(0, jsx_runtime_1.jsx)(StatusBanners, {}), selection.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u4EFB\u52A1\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: selection.error }), (0, jsx_runtime_1.jsx)("p", { children: "\u8FD9\u4E0D\u4EE3\u8868\u4EFB\u52A1\u5DF2\u5B8C\u6210\uFF1B\u53EF\u80FD\u662F\u65E0\u6743\u9650\u3001\u5DF2\u7ED3\u675F\u6216\u540E\u7AEF\u4E0D\u53EF\u8FBE\u3002" })] })) : null, selection.phase === 'selecting' ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u8BE6\u60C5\u2026" }) : null, selection.phase === 'idle' && state.menu === 'advances' ? (0, jsx_runtime_1.jsx)(ApplicationBrowse, {}) : null, state.proposal === null ? null : ((0, jsx_runtime_1.jsx)(ProposalCard, { proposal: state.proposal, spec: specs.find((spec) => spec.objectType === state.proposal?.objectType) ?? null, canOpenEditor: editable && state.editing === null, onApply: () => {
-                                    if (!editable || state.editing !== null) {
+                                                : state.menu === 'invoices'
+                                                    ? '收票验真 · 提交由你按'
+                                                    : state.menu === 'invoices-import'
+                                                        ? '整批导入 · 确认由你按'
+                                                        : state.menu === 'statements'
+                                                            ? '整批导入 · 确认由你按'
+                                                            : '从左侧选择一个任务' })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", "aria-pressed": !state.chatCollapsed, onClick: () => store_1.workbench.toggleChat(), children: state.chatCollapsed ? '显示会话' : '收起会话' })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-panel-body", children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-main-col", children: [(0, jsx_runtime_1.jsx)(StatusBanners, {}), selection.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u4EFB\u52A1\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: selection.error }), (0, jsx_runtime_1.jsx)("p", { children: "\u8FD9\u4E0D\u4EE3\u8868\u4EFB\u52A1\u5DF2\u5B8C\u6210\uFF1B\u53EF\u80FD\u662F\u65E0\u6743\u9650\u3001\u5DF2\u7ED3\u675F\u6216\u540E\u7AEF\u4E0D\u53EF\u8FBE\u3002" })] })) : null, selection.phase === 'selecting' ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u4EFB\u52A1\u8BE6\u60C5\u2026" }) : null, selection.phase === 'idle' && state.menu === 'advances' ? (0, jsx_runtime_1.jsx)(ApplicationBrowse, {}) : null, selection.phase === 'idle' && state.menu === 'invoices' ? (0, jsx_runtime_1.jsx)(InvoiceBoard, {}) : null, selection.phase === 'idle' && state.menu === 'invoices-import' ? (0, jsx_runtime_1.jsx)(invoice_import_1.InvoiceImport, {}) : null, selection.phase === 'idle' && state.menu === 'statements' ? (0, jsx_runtime_1.jsx)(statement_import_1.StatementImport, {}) : null, state.proposal === null ? null : ((0, jsx_runtime_1.jsx)(ProposalCard, { proposal: state.proposal, spec: specs.find((spec) => spec.objectType === state.proposal?.objectType) ?? null, canOpenEditor: !proposalFormOpen && proposalCanOpen, blocked: proposalBlocked, note: proposalNote, onApply: () => {
+                                    const proposal = state.proposal;
+                                    if (proposal === null)
+                                        return;
+                                    setProposalNote(null);
+                                    // 消费登记：卡片自己把本单的登记表单打开，再交字段
+                                    if (proposal.objectType === 'expenseEntry') {
+                                        if (!state.entryFormOpen) {
+                                            try {
+                                                store_1.workbench.startEntryIntake();
+                                            }
+                                            catch (error) {
+                                                setProposalNote(messageOf(error));
+                                                return;
+                                            }
+                                        }
                                         void store_1.workbench.acceptProposal();
+                                        return;
+                                    }
+                                    // 收票：票据板可能在另一个页面，切过去会连同提案卡片一起清掉
+                                    if (proposal.objectType === 'invoice') {
+                                        if (state.invoiceEditing !== null) {
+                                            void store_1.workbench.acceptProposal();
+                                            return;
+                                        }
+                                        void store_1.workbench.openInvoices().then((outcome) => {
+                                            if (outcome !== 'applied') {
+                                                setProposalNote(outcome === 'failed' ? '票据板读取失败，建议没有填入' : '页面已切走，建议没有填入');
+                                                return;
+                                            }
+                                            store_1.workbench.startInvoiceIntake();
+                                            void store_1.workbench.applyProposalFields(proposal);
+                                        });
+                                        return;
+                                    }
+                                    if (state.editing !== null) {
+                                        void store_1.workbench.acceptProposal();
+                                        return;
+                                    }
+                                    if (!editable) {
+                                        setProposalNote('这条建议没有对应的可填表单：先打开对应任务或页面再采用');
                                         return;
                                     }
                                     // 先开表单（不带初值）再交提案：填哪些由表单按「没动过的才填」决定
                                     void store_1.workbench
                                         .startEdit(draftMode)
-                                        .then(() => store_1.workbench.acceptProposal())
-                                        .catch((error) => setConfirmError(String(error)));
-                                }, onDismiss: () => void store_1.workbench.dismissProposal() })), state.editing === null ? null : editingSpec === null ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u5BF9\u8C61\u7C7B\u578B\u300C", state.editing.objectType, "\u300D\u6CA1\u6709\u53EF\u7F16\u8F91\u8868\u5355\u3002"] })) : ((0, jsx_runtime_1.jsx)(object_form_1.ObjectForm, { spec: editingSpec, options: state.applicationOptions, initial: state.editing.mode === 'new' ? {} : initialOf(editingSpec, detail), pendingFill: state.pendingFill, onFillResult: (result) => void store_1.workbench.reportFill(result), onSendDraft: sendDraft, saveLabel: state.editing.mode === 'new' ? '保存草稿' : state.editing.mode === 'revise' ? '保存修订' : '保存修改', onSave: (material) => store_1.workbench.saveMaterial(material), onCancel: () => store_1.workbench.closeEditor() }, `${state.editing.objectType}:${state.editing.mode}:${state.editing.objectId ?? 'new'}`)), state.fillNote === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: state.fillNote }), detail !== undefined ? ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: detail.task.taskName || `任务 ${detail.task.taskId}` }), (0, jsx_runtime_1.jsxs)("dl", { className: "rmb-kv", children: [(0, jsx_runtime_1.jsx)("dt", { children: "\u4EFB\u52A1\u7C7B\u578B" }), (0, jsx_runtime_1.jsx)("dd", { children: (0, store_1.taskTypeLabel)(detail.task.taskType) }), (0, jsx_runtime_1.jsx)("dt", { children: "\u6765\u6E90" }), (0, jsx_runtime_1.jsx)("dd", { children: sourceLabel(detail.task.sourceKind) }), (0, jsx_runtime_1.jsx)("dt", { children: "\u751F\u6210\u65F6\u95F4" }), (0, jsx_runtime_1.jsx)("dd", { children: clockOf(detail.task.since) })] }), (0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u4E8B\u5B9E\u8BFB\u53D6\u4E8E ", clockOf(detail.asOf), "\uFF1B\u529E\u7406\u524D\u4F1A\u91CD\u65B0\u6838\u5BF9\u3002"] })] }), detail.blockedReason ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u6682\u65F6\u65E0\u6CD5\u529E\u7406" }), (0, jsx_runtime_1.jsx)("p", { children: detail.blockedReason })] })) : null, (0, jsx_runtime_1.jsx)(renderers_1.DetailCard, { objectType: detail.objectType, facts: detail.detail, blockedReason: detail.blockedReason }), detail.objectType === 'advanceFiling' ? (state.filing.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u586B\u62A5\u7F16\u8F91\u5668\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: state.filing.error }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => void store_1.workbench.loadFilingEditor(), children: "\u91CD\u8BD5" }) })] })) : filingEditor === null ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u586B\u62A5\u7F16\u8F91\u5668\u2026" })) : ((0, jsx_runtime_1.jsx)(filing_editor_1.FilingEditor, { editor: filingEditor, resetSeq: state.filing.resetSeq, onDirty: (dirty) => store_1.workbench.setFilingDirty(dirty), onSelectEvidence: (invoiceId) => store_1.workbench.selectFilingEvidence(invoiceId), onRemoveEvidence: (invoiceId) => store_1.workbench.removeFilingEvidence(invoiceId), onSaveLines: (lines) => store_1.workbench.saveFilingLines(lines), onReload: () => store_1.workbench.loadFilingEditor() }))) : null, matchEditing ? (state.match.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u6D41\u6C34\u5339\u914D\u7F16\u8F91\u5668\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: state.match.error }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => void store_1.workbench.loadMatchEditor(), children: "\u91CD\u8BD5" }) })] })) : matchEditor === null ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u6D41\u6C34\u5339\u914D\u7F16\u8F91\u5668\u2026" })) : ((0, jsx_runtime_1.jsx)(match_editor_1.MatchEditor, { editor: matchEditor, resetSeq: state.match.resetSeq, onMatch: startMatch, onReload: () => store_1.workbench.loadMatchEditor() }))) : null, (0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u529E\u7406" }), actions.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: (0, renderers_1.blockedReasonOf)(detail.detail) ?? '这条任务当前没有可办动作。' })) : pendingAction === null ? ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: visibleActions.map((action) => ((0, jsx_runtime_1.jsx)("button", { type: "button", className: ['approve', 'approveFiling', 'submit', 'submitAdvanceFiling'].includes(action.action) ? 'rmb-btn rmb-btn-primary' : 'rmb-btn', disabled: !isSupportedAction(action.action) || blockedByDirty(action.action), title: blockedByDirty(action.action)
+                                        .then((outcome) => {
+                                        if (outcome === 'inactive') {
+                                            setProposalNote('任务已切换，建议没有填入');
+                                            return;
+                                        }
+                                        void store_1.workbench.acceptProposal();
+                                    })
+                                        .catch((error) => setProposalNote(messageOf(error)));
+                                }, onDismiss: () => void store_1.workbench.dismissProposal() })), state.actionProposal === null ? null : ((0, jsx_runtime_1.jsx)(ActionProposalCard, { proposal: state.actionProposal, offered: actions.find((item) => item.action === state.actionProposal?.action), onOpen: () => {
+                                    const proposal = state.actionProposal;
+                                    if (proposal === null)
+                                        return;
+                                    const offered = actions.find((item) => item.action === proposal.action);
+                                    if (offered === undefined)
+                                        return;
+                                    setConfirmError(null);
+                                    store_1.workbench.closeConfirmation();
+                                    store_1.workbench.dismissActionProposal();
+                                    // 作废：只展开就地的原因框并预填原因；落锤由员工按「确认作废」
+                                    if (INLINE_ACTIONS.includes(proposal.action)) {
+                                        setPendingAction(null);
+                                        setPendingStatementIds(null);
+                                        setPendingAbandon(true);
+                                        setAbandonReason(proposal.comment);
+                                        return;
+                                    }
+                                    // 人工匹配：只把建议的流水预选进匹配编辑器；发起与落锤仍由员工按
+                                    if (proposal.action === 'matchManual') {
+                                        setPendingAction(null);
+                                        setPendingStatementIds(null);
+                                        setMatchSelection((current) => ({
+                                            seq: (current?.seq ?? 0) + 1,
+                                            statementIds: proposal.statementIds,
+                                        }));
+                                        return;
+                                    }
+                                    // 其余动作：只展开办理框并预填意见；摘要与落锤等员工自己按（这里不发请求）
+                                    setPendingAction(offered);
+                                    setPendingStatementIds(null);
+                                    setComment(proposal.comment);
+                                    setPendingAbandon(false);
+                                }, onDismiss: () => store_1.workbench.dismissActionProposal() })), state.editing === null ? null : editingSpec === null ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u5BF9\u8C61\u7C7B\u578B\u300C", state.editing.objectType, "\u300D\u6CA1\u6709\u53EF\u7F16\u8F91\u8868\u5355\u3002"] })) : ((0, jsx_runtime_1.jsx)(object_form_1.ObjectForm, { spec: editingSpec, options: state.applicationOptions, initial: state.editing.mode === 'new' ? {} : initialOf(editingSpec, detail), pendingFill: state.pendingFill, onFillResult: (result) => void store_1.workbench.reportFill(result), onSendDraft: sendDraft, saveLabel: state.editing.mode === 'new' ? '保存草稿' : state.editing.mode === 'revise' ? '保存修订' : '保存修改', onSave: (material) => store_1.workbench.saveMaterial(material), onCancel: () => store_1.workbench.closeEditor() }, `${state.editing.objectType}:${state.editing.mode}:${state.editing.objectId ?? 'new'}`)), state.fillNote === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: state.fillNote }), detail !== undefined ? ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: detail.task.taskName || `任务 ${detail.task.taskId}` }), (0, jsx_runtime_1.jsxs)("dl", { className: "rmb-kv", children: [(0, jsx_runtime_1.jsx)("dt", { children: "\u4EFB\u52A1\u7C7B\u578B" }), (0, jsx_runtime_1.jsx)("dd", { children: (0, store_1.taskTypeLabel)(detail.task.taskType) }), (0, jsx_runtime_1.jsx)("dt", { children: "\u6765\u6E90" }), (0, jsx_runtime_1.jsx)("dd", { children: sourceLabel(detail.task.sourceKind) }), (0, jsx_runtime_1.jsx)("dt", { children: "\u751F\u6210\u65F6\u95F4" }), (0, jsx_runtime_1.jsx)("dd", { children: clockOf(detail.task.since) })] }), (0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u4E8B\u5B9E\u8BFB\u53D6\u4E8E ", clockOf(detail.asOf), "\uFF1B\u529E\u7406\u524D\u4F1A\u91CD\u65B0\u6838\u5BF9\u3002"] })] }), detail.blockedReason ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u6682\u65F6\u65E0\u6CD5\u529E\u7406" }), (0, jsx_runtime_1.jsx)("p", { children: detail.blockedReason })] })) : null, (0, jsx_runtime_1.jsx)(renderers_1.DetailCard, { objectType: detail.objectType, facts: detail.detail, blockedReason: detail.blockedReason }), detail.objectType === 'advanceFiling' ? (state.filing.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u586B\u62A5\u7F16\u8F91\u5668\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: state.filing.error }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => void store_1.workbench.loadFilingEditor(), children: "\u91CD\u8BD5" }) })] })) : filingEditor === null ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u586B\u62A5\u7F16\u8F91\u5668\u2026" })) : ((0, jsx_runtime_1.jsx)(filing_editor_1.FilingEditor, { editor: filingEditor, resetSeq: state.filing.resetSeq, onDirty: (dirty) => store_1.workbench.setFilingDirty(dirty), onSelectEvidence: (invoiceId) => store_1.workbench.selectFilingEvidence(invoiceId), onRemoveEvidence: (invoiceId) => store_1.workbench.removeFilingEvidence(invoiceId), onSaveLines: (lines) => store_1.workbench.saveFilingLines(lines), onReload: () => store_1.workbench.loadFilingEditor() }))) : null, matchEditing ? (state.match.phase === 'error' ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u6D41\u6C34\u5339\u914D\u7F16\u8F91\u5668\u8BFB\u53D6\u5931\u8D25" }), (0, jsx_runtime_1.jsx)("p", { children: state.match.error }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => void store_1.workbench.loadMatchEditor(), children: "\u91CD\u8BD5" }) })] })) : matchEditor === null ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u6D41\u6C34\u5339\u914D\u7F16\u8F91\u5668\u2026" })) : ((0, jsx_runtime_1.jsx)(match_editor_1.MatchEditor, { editor: matchEditor, resetSeq: state.match.resetSeq, pendingSelection: matchSelection, onMatch: startMatch, onReload: () => store_1.workbench.loadMatchEditor() }))) : null, detail.objectType === 'advanceFiling' || detail.objectType === 'directFiling' ? ((0, jsx_runtime_1.jsx)(EntryIntakeCard, {})) : null, (0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u529E\u7406" }), actions.length === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: (0, renderers_1.blockedReasonOf)(detail.detail) ?? '这条任务当前没有可办动作。' })) : pendingAction === null ? ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)("div", { className: "rmb-action-row", children: visibleActions.map((action) => ((0, jsx_runtime_1.jsx)("button", { type: "button", className: ['approve', 'approveFiling', 'submit', 'submitAdvanceFiling'].includes(action.action) ? 'rmb-btn rmb-btn-primary' : 'rmb-btn', disabled: !isSupportedAction(action.action) || blockedByDirty(action.action), title: blockedByDirty(action.action)
                                                                 ? '明细还有未保存的改动：先保存整单，再提交'
                                                                 : isSupportedAction(action.action)
                                                                     ? undefined
@@ -1244,7 +1590,7 @@ function WorkbenchPanel(props) {
                                                                         }, children: confirmBusy ? '提交中…' : '确认作废' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", onClick: () => setPendingAbandon(false), children: "\u53D6\u6D88" })] }), confirmError === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: confirmError })] })) : null] })) : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-confirm", children: [(0, jsx_runtime_1.jsxs)("p", { className: "rmb-confirm-title", children: ["\u786E\u8BA4\u300C", pendingAction.label, "\u300D\uFF1A", detail.task.taskName, detail.objectType ? ` · ${detail.objectType} #${detail.objectId ?? '?'}` : ''] }), state.confirmation === null ? ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [INPUT_ACTIONS.includes(pendingAction.action) ? ((0, jsx_runtime_1.jsxs)("label", { className: "rmb-field", children: [(0, jsx_runtime_1.jsx)("span", { children: commentLabel }), (0, jsx_runtime_1.jsx)("textarea", { className: "rmb-input", rows: 2, value: comment, onChange: (event) => setComment(event.target.value), placeholder: "\u4F8B\u5982\uFF1A\u540C\u610F\uFF0C\u6309\u7533\u8BF7\u91D1\u989D\u5BA1\u6279" })] })) : ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u8FD9\u4E00\u6B65\u6CA1\u6709\u8981\u586B\u7684\u5185\u5BB9\uFF1B\u70B9\u4E0B\u9762\u7684\u6309\u94AE\u4F1A\u5148\u7ED9\u4F60\u770B\u670D\u52A1\u7AEF\u751F\u6210\u7684\u6458\u8981\u3002" })), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: confirmBusy || (needsComment && comment.trim() === ''), onClick: () => void runConfirm(), children: confirmBusy ? '提交中…' : `确认${pendingAction.label}` }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: confirmBusy, onClick: () => {
                                                                             setPendingAction(null);
                                                                             setPendingStatementIds(null);
-                                                                        }, children: "\u53D6\u6D88" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u6309\u670D\u52A1\u7AEF\u6B64\u523B\u7ED9\u7684\u52A8\u4F5C\u843D\u9524\uFF1B\u754C\u9762\u4E0A\u7684\u65E7\u5FEB\u7167\u4E0D\u53C2\u4E0E\u5224\u65AD\u3002" })] })] })) : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-proposal", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-proposal-title", children: "\u670D\u52A1\u7AEF\u751F\u6210\u7684\u786E\u8BA4\u6458\u8981\uFF08\u8FD8\u6CA1\u6267\u884C\uFF09" }), (0, jsx_runtime_1.jsx)("ul", { className: "rmb-proposal-fields", children: state.confirmation.items.map((item) => ((0, jsx_runtime_1.jsxs)("li", { children: [item.label, "\uFF1A", item.value] }, item.label))) }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: confirmBusy, onClick: () => void runConfirm(), children: confirmBusy ? '执行中…' : '确认并执行' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: confirmBusy, onClick: () => store_1.workbench.closeConfirmation(), children: "\u53D6\u6D88" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u6458\u8981\u7531\u52A9\u624B\u901A\u9053\u751F\u6210\u3001\u754C\u9762\u4E0D\u6539\u5199\uFF1B\u786E\u8BA4\u51ED\u636E\u4E00\u6B21\u6027\u3001\u4E24\u5206\u949F\u6709\u6548\u3002" })] })] })), confirmError === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: confirmError }), selection.confirm ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u4E5F\u53EF\u4EE5", (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-link", onClick: () => window.open(selection.confirm?.url, '_blank', 'noopener,noreferrer'), children: "\u53BB\u9875\u9762\u901A\u9053" }), "\u529E\u7406\uFF08\u4E24\u4E2A\u5E94\u7528\u5404\u6709\u5165\u53E3\uFF0C\u672C\u5DE5\u4F5C\u53F0\u4E0D\u501F\u7528\u5B83\u7684\u767B\u5F55\u6001\uFF09\u3002"] })) : null] }))] })] })) : null, selection.phase === 'idle' && state.menu !== 'advances' ? ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: state.menu === null || state.menu === 'overview' ? '工作概览' : title }), (0, jsx_runtime_1.jsx)("p", { children: "\u5DE6\u4FA7\u300C\u6211\u7684\u4EFB\u52A1\u300D\u5217\u51FA\u672C\u4EBA\u540D\u4E0B\u5728\u529E\u4EFB\u52A1\u3002\u9009\u4E2D\u4E00\u6761\u540E\uFF0C\u8FD9\u91CC\u663E\u793A\u4EFB\u52A1\u8BE6\u60C5\u4E0E\u5141\u8BB8\u52A8\u4F5C\uFF0C \u53F3\u4FA7\u662F\u4E0E\u8BE5\u4EFB\u52A1\u7ED1\u5B9A\u7684\u52A9\u624B\u4F1A\u8BDD\u3002" }), state.menu !== null && state.menu !== 'overview' ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u8BE5\u83DC\u5355\u7684\u4E1A\u52A1\u5217\u8868\u9875\u5C1A\u672A\u63A5\u5165\uFF1B\u5F53\u524D\u53EA\u7528\u4EFB\u52A1\u6E05\u5355\u4E0E\u4EFB\u52A1\u8BE6\u60C5\u3002" })) : null, status.phase === 'ready' && (status.value?.token.expired === true || status.value?.token.invalid === true) ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u91CD\u65B0\u7B7E\u53D1\u5E76\u91CD\u542F\u540E\u518D\u8BD5\u3002" })) : null] })) : null] }), state.chatCollapsed ? null : ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-chat-col", "aria-label": "\u5DE5\u4F5C\u52A9\u624B", children: [(0, jsx_runtime_1.jsxs)("header", { className: "rmb-chat-head", children: [(0, jsx_runtime_1.jsx)("h2", { children: "\u5DE5\u4F5C\u52A9\u624B" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-chat-mode", children: selection.phase === 'ready' && binding !== undefined
+                                                                        }, children: "\u53D6\u6D88" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u6309\u670D\u52A1\u7AEF\u6B64\u523B\u7ED9\u7684\u52A8\u4F5C\u843D\u9524\uFF1B\u754C\u9762\u4E0A\u7684\u65E7\u5FEB\u7167\u4E0D\u53C2\u4E0E\u5224\u65AD\u3002" })] })] })) : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-proposal", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-proposal-title", children: "\u670D\u52A1\u7AEF\u751F\u6210\u7684\u786E\u8BA4\u6458\u8981\uFF08\u8FD8\u6CA1\u6267\u884C\uFF09" }), (0, jsx_runtime_1.jsx)("ul", { className: "rmb-proposal-fields", children: state.confirmation.items.map((item) => ((0, jsx_runtime_1.jsxs)("li", { children: [item.label, "\uFF1A", item.value] }, item.label))) }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: confirmBusy, onClick: () => void runConfirm(), children: confirmBusy ? '执行中…' : '确认并执行' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: confirmBusy, onClick: () => store_1.workbench.closeConfirmation(), children: "\u53D6\u6D88" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u6458\u8981\u7531\u52A9\u624B\u901A\u9053\u751F\u6210\u3001\u754C\u9762\u4E0D\u6539\u5199\uFF1B\u786E\u8BA4\u51ED\u636E\u4E00\u6B21\u6027\u3001\u4E24\u5206\u949F\u6709\u6548\u3002" })] })] })), confirmError === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: confirmError }), selection.confirm ? ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u4E5F\u53EF\u4EE5", (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-link", onClick: () => window.open(selection.confirm?.url, '_blank', 'noopener,noreferrer'), children: "\u53BB\u9875\u9762\u901A\u9053" }), "\u529E\u7406\uFF08\u4E24\u4E2A\u5E94\u7528\u5404\u6709\u5165\u53E3\uFF0C\u672C\u5DE5\u4F5C\u53F0\u4E0D\u501F\u7528\u5B83\u7684\u767B\u5F55\u6001\uFF09\u3002"] })) : null] }))] })] })) : null, selection.phase === 'idle' && state.menu !== 'advances' && state.menu !== 'invoices' && state.menu !== 'invoices-import' && state.menu !== 'statements' ? ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: state.menu === null || state.menu === 'overview' ? '工作概览' : title }), (0, jsx_runtime_1.jsx)("p", { children: "\u5DE6\u4FA7\u300C\u6211\u7684\u4EFB\u52A1\u300D\u5217\u51FA\u672C\u4EBA\u540D\u4E0B\u5728\u529E\u4EFB\u52A1\u3002\u9009\u4E2D\u4E00\u6761\u540E\uFF0C\u8FD9\u91CC\u663E\u793A\u4EFB\u52A1\u8BE6\u60C5\u4E0E\u5141\u8BB8\u52A8\u4F5C\uFF0C \u53F3\u4FA7\u662F\u4E0E\u8BE5\u4EFB\u52A1\u7ED1\u5B9A\u7684\u52A9\u624B\u4F1A\u8BDD\u3002" }), state.menu !== null && state.menu !== 'overview' ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u8BE5\u83DC\u5355\u7684\u4E1A\u52A1\u5217\u8868\u9875\u5C1A\u672A\u63A5\u5165\uFF1B\u5F53\u524D\u53EA\u7528\u4EFB\u52A1\u6E05\u5355\u4E0E\u4EFB\u52A1\u8BE6\u60C5\u3002" })) : null, status.phase === 'ready' && (status.value?.token.expired === true || status.value?.token.invalid === true) ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u4EE4\u724C\u5DF2\u5931\u6548\uFF0C\u91CD\u65B0\u7B7E\u53D1\u5E76\u91CD\u542F\u540E\u518D\u8BD5\u3002" })) : null] })) : null] }), state.chatCollapsed ? null : ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-chat-col", "aria-label": "\u5DE5\u4F5C\u52A9\u624B", children: [(0, jsx_runtime_1.jsxs)("header", { className: "rmb-chat-head", children: [(0, jsx_runtime_1.jsx)("h2", { children: "\u5DE5\u4F5C\u52A9\u624B" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-chat-mode", children: selection.phase === 'ready' && binding !== undefined
                                             ? binding.label
                                             : state.pageSessionId !== null
                                                 ? '页面会话'
@@ -1307,6 +1653,78 @@ function apply(ctx) {
     }, 'rmb-workspace: select panel');
 }
 		},
+		"invoice-import": function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.InvoiceImport = InvoiceImport;
+const jsx_runtime_1 = require("react/jsx-runtime");
+/**
+ * 发票导入：页面级入口，不挂任务（UC-16-01 V7、REV-EXP-59）。
+ *
+ * 文件是员工工作区里的发票记录原件：试算与导入都由 host 读字节、服务端解析，页面不自己拆行。
+ * 整批原子：任何一行验真/主体/查重不通过就整批拒绝，改好原件再导；试算只读，
+ * 第一次导入只拿服务端摘要，员工点「确认导入」才执行。
+ */
+const react_1 = require("react");
+const store_1 = require("./store");
+const KIND_LABELS = {
+    newRow: '可入库',
+    duplicate: '重复',
+    error: '异常',
+};
+function useWorkbench() {
+    return (0, react_1.useSyncExternalStore)(store_1.workbench.subscribe, store_1.workbench.getState, store_1.workbench.getState);
+}
+function messageOf(error) {
+    if (error instanceof Error && error.message !== '')
+        return error.message;
+    return String(error);
+}
+function amountOf(row) {
+    return row.amount === null ? '价税合计未知' : `¥${String(row.amount)}`;
+}
+function rowFacts(row) {
+    const parts = [];
+    if (row.invoiceNo !== null) {
+        parts.push(row.invoiceCode === null ? row.invoiceNo : `${row.invoiceNo}（${row.invoiceCode}）`);
+    }
+    if (row.issuedAt !== null)
+        parts.push(`开票 ${row.issuedAt}`);
+    return parts.join(' · ');
+}
+function InvoiceImport() {
+    const state = useWorkbench();
+    const slice = state.invoiceImport;
+    const preview = slice.preview ?? null;
+    const confirmation = slice.confirmation;
+    const [busy, setBusy] = (0, react_1.useState)(false);
+    const [error, setError] = (0, react_1.useState)(null);
+    const canImport = preview !== null &&
+        preview.errorCount === 0 &&
+        preview.newCount > 0 &&
+        slice.phase === 'ready' &&
+        state.pageSessionId !== null &&
+        confirmation === null;
+    const run = async (action) => {
+        if (busy)
+            return;
+        setBusy(true);
+        setError(null);
+        try {
+            await action();
+        }
+        catch (caught) {
+            setError(messageOf(caught));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    return ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-browse-head", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u53D1\u7968\u5BFC\u5165" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u670D\u52A1\u7AEF\u89E3\u6790\u539F\u4EF6\uFF1B\u6574\u6279\u539F\u5B50\u2014\u2014\u4EFB\u4F55\u4E00\u5F20\u9A8C\u771F\u6216\u4E3B\u4F53\u4E0D\u901A\u8FC7\u5C31\u6574\u6279\u62D2\u7EDD\uFF0C\u91CD\u590D\u884C\u53EA\u8DF3\u8FC7" })] }), (0, jsx_runtime_1.jsxs)("label", { className: "rmb-field", children: [(0, jsx_runtime_1.jsx)("span", { children: "\u5DE5\u4F5C\u533A\u91CC\u7684\u53D1\u7968\u8BB0\u5F55\u6587\u4EF6\uFF08.xls / .xlsx\uFF0C\u76F8\u5BF9\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\uFF09" }), (0, jsx_runtime_1.jsx)("input", { className: "rmb-input", value: slice.file, onChange: (event) => store_1.workbench.setInvoiceImportFile(event.target.value), placeholder: "\u4F8B\u5982\uFF1A\u53D1\u7968\u8BB0\u5F55-2026-11.xlsx", disabled: busy })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy || slice.phase === 'loading' || slice.file.trim() === '', onClick: () => void run(() => store_1.workbench.previewInvoiceImport().then(() => undefined)), children: slice.phase === 'loading' ? '试算中…' : '读取并试算' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: busy || !canImport, onClick: () => void run(() => store_1.workbench.importInvoices()), children: busy ? '导入中…' : '导入整批' }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: state.pageSessionId === null
+                            ? '页面会话还没建好，暂时不能导入；稍等或按「读取并试算」重试。'
+                            : '试算不落库；导入前的摘要由服务端生成。' })] }), error === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: error }), slice.phase === 'error' && slice.error !== undefined ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u8BD5\u7B97\u6CA1\u6709\u901A\u8FC7" }), (0, jsx_runtime_1.jsx)("p", { children: slice.error }), (0, jsx_runtime_1.jsx)("p", { children: "\u6587\u4EF6\u6CA1\u6709\u88AB\u5BFC\u5165\uFF1B\u6539\u597D\u539F\u4EF6\u6216\u8DEF\u5F84\u540E\u518D\u8BD5\u3002" })] })) : null, slice.phase === 'loading' ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u5DE5\u4F5C\u533A\u6587\u4EF6\u5E76\u8BD5\u7B97\u2026" }) : null, preview === null ? null : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: preview.fileName ?? slice.resolved?.relative ?? slice.file }), slice.resolved === undefined ? null : ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: [slice.resolved.relative, " \u00B7 ", (slice.resolved.size / 1024).toFixed(1), " KB"] })), (0, jsx_runtime_1.jsx)("p", { children: preview.headerRowNo === null ? '' : `表头在第 ${preview.headerRowNo} 行` }), (0, jsx_runtime_1.jsxs)("p", { children: ["\u7968\u636E ", preview.total, " \u5F20\uFF1A\u53EF\u5165\u5E93 ", preview.newCount, "\uFF0C\u91CD\u590D ", preview.duplicateCount, "\uFF0C\u5F02\u5E38 ", preview.errorCount] }), preview.errorCount > 0 || preview.duplicateCount > 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u6574\u6279\u539F\u5B50\uFF1A\u5F02\u5E38\u884C\u4F1A\u8BA9\u6574\u6279\u88AB\u62D2\uFF1B\u91CD\u590D\u884C\u53EA\u8BA1\u6570\u3001\u4E0D\u518D\u5165\u5E93\u3002\u6539\u597D\u539F\u4EF6\u518D\u8BD5\u7B97\u3002" })) : null, preview.errorCount === 0 && preview.newCount === 0 ? ((0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u6CA1\u6709\u53EF\u5165\u5E93\u7684\u65B0\u7968\u636E\uFF0C\u6574\u6279\u4E0D\u4F1A\u6267\u884C\u3002" })) : null, preview.items.length === 0 ? null : ((0, jsx_runtime_1.jsx)("div", { className: "rmb-list", "aria-label": "\u8BD5\u7B97\u660E\u7EC6", children: preview.items.map((row, index) => ((0, jsx_runtime_1.jsx)("div", { className: "rmb-list-row", children: (0, jsx_runtime_1.jsxs)("div", { className: "rmb-list-open", children: [(0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-main", children: [(0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-purpose", children: [row.rowNo === null ? '行号未知' : `第 ${row.rowNo} 行`, row.kind === null ? '' : ` · ${KIND_LABELS[row.kind] ?? row.kind}`] }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-amount", children: amountOf(row) })] }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-sub", children: rowFacts(row) === '' ? '—' : rowFacts(row) }), row.reason === null ? null : (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-sub", children: row.reason })] }) }, `${row.rowNo ?? index}`))) }))] })), confirmation === null ? null : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-confirm", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-confirm-title", children: confirmation.title }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-proposal", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-proposal-title", children: "\u670D\u52A1\u7AEF\u751F\u6210\u7684\u786E\u8BA4\u6458\u8981\uFF08\u8FD8\u6CA1\u6267\u884C\uFF09" }), (0, jsx_runtime_1.jsx)("ul", { className: "rmb-proposal-fields", children: confirmation.items.map((item) => ((0, jsx_runtime_1.jsxs)("li", { children: [item.label, "\uFF1A", item.value] }, item.label))) }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: busy || confirmation.confirmationId === null, onClick: () => void run(() => store_1.workbench.confirmInvoiceImport()), children: busy ? '导入中…' : '确认导入' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy, onClick: () => store_1.workbench.closeInvoiceConfirmation(), children: "\u53D6\u6D88" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u6458\u8981\u7531\u52A9\u624B\u901A\u9053\u6309\u6587\u4EF6\u4E8B\u5B9E\u751F\u6210\uFF1B\u786E\u8BA4\u51ED\u636E\u4E00\u6B21\u6027\u3001\u4E24\u5206\u949F\u6709\u6548\uFF0C\u6587\u4EF6\u88AB\u6362\u8FC7\u5373\u5931\u6548\u3002" })] })] })] })), slice.note === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: slice.note })] }));
+}
+		},
 		"match-editor": function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1336,6 +1754,13 @@ function MatchEditor(props) {
         setError(null);
     }, [props.resetSeq, editor.arrangementId]);
     const candidates = editor.candidates.ok ? editor.candidates.items : [];
+    (0, react_1.useEffect)(() => {
+        const pending = props.pendingSelection;
+        if (pending === null || pending === undefined)
+            return;
+        // 只预选此刻仍在候选里的流水：建议是按建议那一刻的候选给的
+        setSelected(pending.statementIds.filter((id) => candidates.some((item) => item.id === id)));
+    }, [props.pendingSelection?.seq]);
     const selectedStatements = (0, react_1.useMemo)(() => candidates.filter((item) => selected.includes(item.id)), [candidates, selected]);
     const net = (0, react_1.useMemo)(() => netOf(selectedStatements, arrangement), [selectedStatements, arrangement]);
     const canManual = selected.length > 0 && (net === null || net.ok);
@@ -1436,6 +1861,7 @@ function centsText(cents) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.ObjectForm = ObjectForm;
+exports.resolveFieldValue = resolveFieldValue;
 const jsx_runtime_1 = require("react/jsx-runtime");
 /**
  * 按对象类型的可编辑表单：字段、必填与格式都来自 host 的表单规格（`GET /forms`）。
@@ -1451,6 +1877,7 @@ const jsx_runtime_1 = require("react/jsx-runtime");
  */
 const react_1 = require("react");
 const DECIMAL = /^\d+(\.\d{1,2})?$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 function ObjectForm(props) {
     const { spec, options } = props;
     const [values, setValues] = (0, react_1.useState)(() => initialValues(spec, props.initial, options));
@@ -1471,6 +1898,7 @@ function ObjectForm(props) {
             return;
         const applied = [];
         const skipped = [];
+        const unresolved = [];
         const next = {};
         for (const field of spec.fields) {
             const value = fill[field.key];
@@ -1480,19 +1908,28 @@ function ObjectForm(props) {
                 skipped.push(field.label);
                 continue;
             }
-            next[field.key] = value;
+            const resolved = resolveFieldValue(field, options, value);
+            if (resolved === null) {
+                unresolved.push(field.label);
+                continue;
+            }
+            next[field.key] = resolved;
             applied.push(field.label);
         }
         if (Object.keys(next).length > 0)
             setValues((current) => ({ ...current, ...next }));
-        onFillResult?.({ applied, skipped });
+        onFillResult?.({ applied, skipped, unresolved });
     }, [fillKey]);
-    /** 只提示「填了但格式不对」的项；必填没填靠保存按钮禁用，不逐项红字。 */
+    /** 只提示「填了但格式不对」的项。 */
     const problems = spec.fields
         .filter((field) => (values[field.key] ?? '').trim() !== '')
-        .map((field) => problemOf(field, values[field.key] ?? ''))
+        .map((field) => problemOf(field, options, values[field.key] ?? ''))
         .filter((problem) => problem !== null);
-    const canSave = spec.fields.every((field) => problemOf(field, values[field.key] ?? '') === null) && !busy;
+    /** 必填但还空着的项：按钮禁用时给出可执行的原因，否则看不出还差什么。 */
+    const missing = spec.fields
+        .filter((field) => field.required && (values[field.key] ?? '').trim() === '')
+        .map((field) => field.label);
+    const canSave = spec.fields.every((field) => problemOf(field, options, values[field.key] ?? '') === null) && !busy;
     const submit = async () => {
         if (!canSave)
             return;
@@ -1539,8 +1976,8 @@ function ObjectForm(props) {
     return ((0, jsx_runtime_1.jsxs)("section", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: spec.title }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-form", children: [spec.fields.map((field) => {
                         const candidates = optionListOf(field, options);
                         const value = values[field.key] ?? '';
-                        return ((0, jsx_runtime_1.jsxs)("label", { className: "rmb-field", children: [(0, jsx_runtime_1.jsx)("span", { children: labelOf(field, options) }), field.kind === 'select' && candidates !== null ? ((0, jsx_runtime_1.jsx)("select", { className: "rmb-input", value: value, onChange: (event) => set(field.key, event.target.value), children: candidates.map((candidate) => ((0, jsx_runtime_1.jsxs)("option", { value: candidate.code, children: [candidate.name, "\uFF08", candidate.code, "\uFF09"] }, candidate.code))) })) : ((0, jsx_runtime_1.jsx)("input", { className: "rmb-input", inputMode: field.kind === 'decimal' ? 'decimal' : undefined, value: value, maxLength: field.maxLength, placeholder: field.placeholder, onChange: (event) => set(field.key, event.target.value) })), field.kind === 'select' && candidates === null ? ((0, jsx_runtime_1.jsxs)("span", { className: "rmb-muted", children: ["\u5019\u9009\u6E05\u5355\u300C", field.options ?? '?', "\u300D\u6CA1\u8BFB\u5230\uFF0C\u5148\u624B\u586B\u3002"] })) : null] }, field.key));
-                    }), spec.statics.map((item) => ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-field", children: [(0, jsx_runtime_1.jsxs)("span", { children: [item.label, item.note === undefined ? '' : `（${item.note}）`] }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-static", children: staticTextOf(item, options) })] }, item.source)))] }), problems.map((problem) => ((0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: problem }, problem))), error === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: error }), props.onSendDraft === undefined ? null : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-handoff", children: [(0, jsx_runtime_1.jsx)("div", { className: "rmb-handoff-title", children: "\u628A\u8349\u7A3F\u4EA4\u7ED9\u52A9\u624B" }), (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u53EA\u53D1\u4F60\u52FE\u9009\u7684\u9879\uFF0C\u5E26\u300C\u672A\u4FDD\u5B58\u300D\u6807\u8BC6\uFF1B\u4E0D\u52FE\u5C31\u4E0D\u53D1\uFF0C\u6574\u5F20\u8868\u5355\u4E0D\u4F1A\u81EA\u52A8\u4E0A\u4F20\u3002" }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-handoff-fields", children: spec.fields.map((field) => ((0, jsx_runtime_1.jsxs)("label", { className: "rmb-check", children: [(0, jsx_runtime_1.jsx)("input", { type: "checkbox", checked: picked[field.key] === true, onChange: (event) => {
+                        return ((0, jsx_runtime_1.jsxs)("label", { className: "rmb-field", children: [(0, jsx_runtime_1.jsx)("span", { children: labelOf(field, options) }), field.kind === 'select' && candidates !== null ? ((0, jsx_runtime_1.jsx)("select", { className: "rmb-input", value: value, onChange: (event) => set(field.key, event.target.value), children: candidates.map((candidate) => ((0, jsx_runtime_1.jsxs)("option", { value: candidate.code, children: [candidate.name, "\uFF08", candidate.code, "\uFF09"] }, candidate.code))) })) : field.kind === 'date' ? ((0, jsx_runtime_1.jsx)("input", { className: "rmb-input", type: "date", value: value, onChange: (event) => set(field.key, event.target.value) })) : ((0, jsx_runtime_1.jsx)("input", { className: "rmb-input", inputMode: field.kind === 'decimal' ? 'decimal' : undefined, value: value, maxLength: field.maxLength, placeholder: field.placeholder, onChange: (event) => set(field.key, event.target.value) })), field.kind === 'select' && candidates === null ? ((0, jsx_runtime_1.jsxs)("span", { className: "rmb-muted", children: ["\u5019\u9009\u6E05\u5355\u300C", field.options ?? '?', "\u300D\u6CA1\u8BFB\u5230\uFF0C\u5148\u624B\u586B\u3002"] })) : null] }, field.key));
+                    }), spec.statics.map((item) => ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-field", children: [(0, jsx_runtime_1.jsxs)("span", { children: [item.label, item.note === undefined ? '' : `（${item.note}）`] }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-static", children: staticTextOf(item, options) })] }, item.source)))] }), problems.map((problem) => ((0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: problem }, problem))), missing.length === 0 ? null : ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: ["\u8FD8\u5DEE\u5FC5\u586B\u9879\uFF1A", missing.join('、'), "\u3002\u8865\u9F50\u540E\u624D\u80FD\u6309\u300C", props.saveLabel, "\u300D\u3002"] })), error === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: error }), props.onSendDraft === undefined ? null : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-handoff", children: [(0, jsx_runtime_1.jsx)("div", { className: "rmb-handoff-title", children: "\u628A\u8349\u7A3F\u4EA4\u7ED9\u52A9\u624B" }), (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: "\u53EA\u53D1\u4F60\u52FE\u9009\u7684\u9879\uFF0C\u5E26\u300C\u672A\u4FDD\u5B58\u300D\u6807\u8BC6\uFF1B\u4E0D\u52FE\u5C31\u4E0D\u53D1\uFF0C\u6574\u5F20\u8868\u5355\u4E0D\u4F1A\u81EA\u52A8\u4E0A\u4F20\u3002" }), (0, jsx_runtime_1.jsx)("div", { className: "rmb-handoff-fields", children: spec.fields.map((field) => ((0, jsx_runtime_1.jsxs)("label", { className: "rmb-check", children: [(0, jsx_runtime_1.jsx)("input", { type: "checkbox", checked: picked[field.key] === true, onChange: (event) => {
                                         const checked = event.target.checked;
                                         setSendNote(null);
                                         setPicked((current) => ({ ...current, [field.key]: checked }));
@@ -1565,14 +2002,42 @@ function optionListOf(field, options) {
         return null;
     return options?.costCenters ?? null;
 }
-function problemOf(field, raw) {
+function problemOf(field, options, raw) {
     const text = raw.trim();
     if (text === '')
         return field.required ? `${field.label}必填` : null;
+    if (field.kind === 'date') {
+        const instant = new Date(`${text}T00:00:00Z`);
+        if (!DATE.test(text) || Number.isNaN(instant.getTime()) || instant.toISOString().slice(0, 10) !== text) {
+            return `${field.label}要写成有效的 yyyy-MM-dd 日期`;
+        }
+        return null;
+    }
     if (field.kind === 'decimal' && (!DECIMAL.test(text) || Number(text) <= 0)) {
         return `${field.label}要写成十进制数字（最多两位小数），且大于 0`;
     }
+    const candidates = optionListOf(field, options);
+    if (candidates !== null && !candidates.some((candidate) => candidate.code === text)) {
+        return `${field.label}要选候选清单里的项`;
+    }
     return null;
+}
+/**
+ * 填入值归一：有候选清单的项只接受候选里的值——编码原样命中，否则按名称精确命中。
+ *
+ * 助手与员工都可能说名称（「研发中心-平台组」），而下拉项的值是编码；直接塞进去会让
+ * 下拉显示成空、保存时又把名称当编码存进草稿，提交那一刻才被拒。命不中就返回 null，
+ * 由调用方如实回报，不猜也不硬填。
+ */
+function resolveFieldValue(field, options, raw) {
+    const candidates = optionListOf(field, options);
+    if (candidates === null)
+        return raw;
+    const byCode = candidates.find((candidate) => candidate.code === raw);
+    if (byCode !== undefined)
+        return byCode.code;
+    const byName = candidates.find((candidate) => candidate.name === raw);
+    return byName === undefined ? null : byName.code;
 }
 function labelOf(field, options) {
     const parts = [field.label];
@@ -1598,6 +2063,8 @@ function staticTextOf(item, options) {
         }
         return `${options.receivingAccountName} · ${options.receivingAccountNo ?? ''}`;
     }
+    if (item.source === 'invoiceCurrency')
+        return 'CNY（人民币）';
     return `（来源「${item.source}」未接入）`;
 }
 		},
@@ -1924,6 +2391,69 @@ function releaseQuietly(reference) {
     }
 }
 		},
+		"statement-import": function (module, exports, require) {
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.StatementImport = StatementImport;
+const jsx_runtime_1 = require("react/jsx-runtime");
+/**
+ * 流水导入：页面级入口，不挂任务。
+ *
+ * 文件是员工工作区里的原件：试算与导入都由 host 读字节、服务端解析，页面不自己拆行。
+ * 试算只读；导入是整批入库或整批拒绝，第一次调用只拿服务端摘要，员工点「确认导入」才执行。
+ */
+const react_1 = require("react");
+const store_1 = require("./store");
+function useWorkbench() {
+    return (0, react_1.useSyncExternalStore)(store_1.workbench.subscribe, store_1.workbench.getState, store_1.workbench.getState);
+}
+function messageOf(error) {
+    if (error instanceof Error && error.message !== '')
+        return error.message;
+    return String(error);
+}
+function amountOf(row) {
+    const amount = row.amount === null ? '—' : String(row.amount);
+    return row.currency === null ? amount : `${amount} ${row.currency}`;
+}
+function rowFacts(row) {
+    const parts = [];
+    if (row.fundDirection !== null)
+        parts.push(row.fundDirection);
+    if (row.kind !== null)
+        parts.push(row.kind);
+    if (row.occurredAt !== null)
+        parts.push(row.occurredAt);
+    if (row.bankRef !== null)
+        parts.push(`流水号 ${row.bankRef}`);
+    return parts.join(' · ');
+}
+function StatementImport() {
+    const state = useWorkbench();
+    const statement = state.statement;
+    const preview = statement.preview ?? null;
+    const confirmation = statement.confirmation;
+    const [busy, setBusy] = (0, react_1.useState)(false);
+    const [error, setError] = (0, react_1.useState)(null);
+    const canImport = preview !== null && statement.phase === 'ready' && state.pageSessionId !== null && confirmation === null;
+    const run = async (action) => {
+        if (busy)
+            return;
+        setBusy(true);
+        setError(null);
+        try {
+            await action();
+        }
+        catch (caught) {
+            setError(messageOf(caught));
+        }
+        finally {
+            setBusy(false);
+        }
+    };
+    return ((0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("div", { className: "rmb-browse-head", children: [(0, jsx_runtime_1.jsx)("h3", { children: "\u6D41\u6C34\u5BFC\u5165" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u670D\u52A1\u7AEF\u89E3\u6790\u539F\u4EF6\uFF1B\u6574\u6279\u5165\u5E93\u6216\u6574\u6279\u62D2\u7EDD\uFF0C\u91CD\u590D\u6D41\u6C34\u4F1A\u88AB\u6321\u4E0B" })] }), (0, jsx_runtime_1.jsxs)("label", { className: "rmb-field", children: [(0, jsx_runtime_1.jsx)("span", { children: "\u5DE5\u4F5C\u533A\u91CC\u7684\u6D41\u6C34\u6587\u4EF6\uFF08.xls / .xlsx\uFF0C\u76F8\u5BF9\u5DE5\u4F5C\u533A\u6839\u76EE\u5F55\uFF09" }), (0, jsx_runtime_1.jsx)("input", { className: "rmb-input", value: statement.file, onChange: (event) => store_1.workbench.setStatementFile(event.target.value), placeholder: "\u4F8B\u5982\uFF1A\u94F6\u884C\u6D41\u6C34-2026-11.xlsx", disabled: busy })] }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy || statement.phase === 'loading' || statement.file.trim() === '', onClick: () => void run(() => store_1.workbench.previewStatements().then(() => undefined)), children: statement.phase === 'loading' ? '试算中…' : '读取并试算' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: busy || !canImport, onClick: () => void run(() => store_1.workbench.importStatements()), children: busy ? '导入中…' : '导入整批' }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: state.pageSessionId === null ? '页面会话还没建好，暂时不能导入；稍等或按「读取并试算」重试。' : '试算不落库；导入前的摘要由服务端生成。' })] }), error === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-error", children: error }), statement.phase === 'error' && statement.error !== undefined ? ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-banner", "data-tone": "error", children: [(0, jsx_runtime_1.jsx)("strong", { children: "\u8BD5\u7B97\u6CA1\u6709\u901A\u8FC7" }), (0, jsx_runtime_1.jsx)("p", { children: statement.error }), (0, jsx_runtime_1.jsx)("p", { children: "\u6587\u4EF6\u6CA1\u6709\u88AB\u5BFC\u5165\uFF1B\u6539\u597D\u539F\u4EF6\u6216\u8DEF\u5F84\u540E\u518D\u8BD5\u3002" })] })) : null, statement.phase === 'loading' ? (0, jsx_runtime_1.jsx)("p", { className: "rmb-loading", children: "\u6B63\u5728\u8BFB\u53D6\u5DE5\u4F5C\u533A\u6587\u4EF6\u5E76\u8BD5\u7B97\u2026" }) : null, preview === null ? null : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-card", children: [(0, jsx_runtime_1.jsx)("h3", { children: preview.fileName ?? statement.resolved?.relative ?? statement.file }), statement.resolved === undefined ? null : ((0, jsx_runtime_1.jsxs)("p", { className: "rmb-muted", children: [statement.resolved.relative, " \u00B7 ", (statement.resolved.size / 1024).toFixed(1), " KB"] })), (0, jsx_runtime_1.jsxs)("p", { children: ["\u62AC\u5934\uFF1A", preview.accountName ?? '未识别', " / ", preview.accountNo ?? '未识别', preview.headerRowNo === null ? '' : `（表头在第 ${preview.headerRowNo} 行）`] }), (0, jsx_runtime_1.jsxs)("p", { children: ["\u660E\u7EC6 ", preview.total, " \u7B14\uFF1A\u65B0\u589E ", preview.newCount, "\uFF0C\u91CD\u590D ", preview.duplicateCount, "\uFF0C\u9519\u8BEF ", preview.errorCount] }), preview.items.length === 0 ? null : ((0, jsx_runtime_1.jsx)("div", { className: "rmb-list", "aria-label": "\u8BD5\u7B97\u660E\u7EC6", children: preview.items.map((row, index) => ((0, jsx_runtime_1.jsx)("div", { className: "rmb-list-row", children: (0, jsx_runtime_1.jsxs)("div", { className: "rmb-list-open", children: [(0, jsx_runtime_1.jsxs)("span", { className: "rmb-list-main", children: [(0, jsx_runtime_1.jsx)("span", { className: "rmb-list-purpose", children: row.rowNo === null ? '行号未知' : `第 ${row.rowNo} 行` }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-amount", children: amountOf(row) })] }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-sub", children: rowFacts(row) === '' ? '—' : rowFacts(row) }), row.reason === null ? null : (0, jsx_runtime_1.jsx)("span", { className: "rmb-list-sub", children: row.reason })] }) }, `${row.rowNo ?? index}`))) }))] })), confirmation === null ? null : ((0, jsx_runtime_1.jsxs)("div", { className: "rmb-confirm", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-confirm-title", children: confirmation.title }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-proposal", children: [(0, jsx_runtime_1.jsx)("p", { className: "rmb-proposal-title", children: "\u670D\u52A1\u7AEF\u751F\u6210\u7684\u786E\u8BA4\u6458\u8981\uFF08\u8FD8\u6CA1\u6267\u884C\uFF09" }), (0, jsx_runtime_1.jsx)("ul", { className: "rmb-proposal-fields", children: confirmation.items.map((item) => ((0, jsx_runtime_1.jsxs)("li", { children: [item.label, "\uFF1A", item.value] }, item.label))) }), (0, jsx_runtime_1.jsxs)("div", { className: "rmb-action-row", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn rmb-btn-primary", disabled: busy || confirmation.confirmationId === null, onClick: () => void run(() => store_1.workbench.confirmStatementImport()), children: busy ? '导入中…' : '确认导入' }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "rmb-btn", disabled: busy, onClick: () => store_1.workbench.closeStatementConfirmation(), children: "\u53D6\u6D88" }), (0, jsx_runtime_1.jsx)("span", { className: "rmb-muted", children: "\u6458\u8981\u7531\u52A9\u624B\u901A\u9053\u6309\u6587\u4EF6\u4E8B\u5B9E\u751F\u6210\uFF1B\u786E\u8BA4\u51ED\u636E\u4E00\u6B21\u6027\u3001\u4E24\u5206\u949F\u6709\u6548\uFF0C\u6587\u4EF6\u88AB\u6362\u8FC7\u5373\u5931\u6548\u3002" })] })] })] })), statement.note === null ? null : (0, jsx_runtime_1.jsx)("p", { className: "rmb-muted", children: statement.note })] }));
+}
+		},
 		"store": function (module, exports, require) {
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
@@ -1946,6 +2476,22 @@ const idleFiling = { phase: 'idle', dirty: false, resetSeq: 0 };
 const idleMatch = { phase: 'idle', resetSeq: 0 };
 const idleApplications = { phase: 'idle', page: 0, size: 20, hasMore: false, items: [] };
 const idleApplicationDetail = { phase: 'idle', applicationId: null };
+const idleInvoiceBoard = { phase: 'idle', items: [], company: null };
+const idleEntryBoard = { phase: 'idle' };
+const idleStatement = {
+    phase: 'idle',
+    file: '',
+    confirmation: null,
+    batch: null,
+    note: null,
+};
+const idleInvoiceImport = {
+    phase: 'idle',
+    file: '',
+    confirmation: null,
+    batch: null,
+    note: null,
+};
 /** 页面会话还没建好时，先记在这个键下；会话建好后迁移到真实 id。 */
 const PENDING_REFERENCE_SCOPE = '@pending';
 /** 列表页大小上下限与 host 一致，避免前端先请求一个必被拒绝的页码。 */
@@ -1968,6 +2514,7 @@ const initialState = {
     applicationOptions: null,
     pageSessionId: null,
     proposal: null,
+    actionProposal: null,
     pendingFill: null,
     filling: null,
     fillNote: null,
@@ -1975,6 +2522,13 @@ const initialState = {
     match: idleMatch,
     applications: idleApplications,
     applicationDetail: idleApplicationDetail,
+    invoiceBoard: idleInvoiceBoard,
+    invoiceEditing: null,
+    invoiceNote: null,
+    entryBoard: idleEntryBoard,
+    entryFormOpen: false,
+    statement: idleStatement,
+    invoiceImport: idleInvoiceImport,
     references: {},
 };
 /**
@@ -1991,6 +2545,10 @@ class WorkbenchStore {
     matchSeq = 0;
     applicationsSeq = 0;
     applicationDetailSeq = 0;
+    invoiceSeq = 0;
+    entrySeq = 0;
+    statementSeq = 0;
+    invoiceImportSeq = 0;
     /** 已经应用过的导航指令：同一条 commandId 只应用一次（SSE 重放不能翻两次页）。 */
     appliedCommands = new Set();
     /** 正在执行的导航指令：重复投递不能同时执行两遍，结局由第一次执行统一回报。 */
@@ -2058,11 +2616,15 @@ class WorkbenchStore {
             return;
         }
         this.set({ confirmation: null });
-        await this.refreshDetail();
+        // 先刷清单：落锤后任务可能已办结离开清单，此时再读详情只会拿到 404；
+        // 清单刷新会把已离开的选中项退回未选中，只有仍在清单里才补读详情。
         await this.refreshTasks();
+        if (this.state.selection.taskId !== null)
+            await this.refreshDetail();
         // 落锤改的是单据状态（提交后不再是草稿）：编辑器要按后端事实重读
         await this.loadFilingEditor();
         await this.loadMatchEditor();
+        await this.loadEntryBoard();
     }
     /**
      * 订阅 host 的写变化通知：**后端成功**之后才发，不是模型说「办完了」。
@@ -2083,6 +2645,25 @@ class WorkbenchStore {
                     } });
                 return;
             }
+            if (event.kind === 'action-proposal') {
+                // 办理建议同样只认当前会话、且必须落在当前选中的任务上：别把别的任务的建议
+                // 展开到这条任务的办理框里。落锤仍由员工自己按，这里不做任何业务调用。
+                const current = this.state.sessionId ?? this.state.pageSessionId;
+                if (event.sessionId !== undefined && event.sessionId !== current)
+                    return;
+                if (typeof event.taskId !== 'number' || event.taskId !== this.state.selection.taskId)
+                    return;
+                this.set({ actionProposal: {
+                        sessionId: String(event.sessionId ?? ''),
+                        proposalId: String(event.proposalId ?? ''),
+                        taskId: event.taskId,
+                        action: String(event.action ?? ''),
+                        label: String(event.label ?? event.action ?? ''),
+                        comment: String(event.comment ?? ''),
+                        statementIds: event.statementIds ?? [],
+                    } });
+                return;
+            }
             if (event.kind === 'navigate') {
                 // 会话驱动导航：只认当前这条会话的请求，别把别的任务的跳转执行到这张页面上
                 if (this.isStaleNavigation(event))
@@ -2094,16 +2675,17 @@ class WorkbenchStore {
                 return;
             const current = this.state.selection.taskId;
             this.set({ refreshedAt: event.at });
-            if (typeof event.taskId === 'number' && event.taskId === current) {
+            // 命中当前任务、且不是自己点的那几次写：先刷清单，落锤后任务可能已办结离开清单，
+            // 清单刷新会把已离开的选中项退回未选中，只有仍在清单里才补读详情（否则对着已办结任务拿 404）。
+            const mine = typeof event.taskId === 'number' && event.taskId === current && event.origin !== 'workbench';
+            void this.refreshTasks().then(() => {
+                if (!mine || this.state.selection.taskId !== event.taskId)
+                    return;
                 void this.refreshDetail();
-                // 别人（助手／工具）改了单据：编辑器整单重读。自己点的那几次写已经在返回值里
-                // 拿到新事实了，再重读一遍会把本地还没保存的草稿行冲掉。
-                if (event.origin !== 'workbench') {
-                    void this.loadFilingEditor();
-                    void this.loadMatchEditor();
-                }
-            }
-            void this.refreshTasks();
+                void this.loadFilingEditor();
+                void this.loadMatchEditor();
+                void this.loadEntryBoard();
+            });
             this.refreshBrowse();
         });
     }
@@ -2127,14 +2709,16 @@ class WorkbenchStore {
     }
     /** 已呈现的浏览视图重读当前页/当前笔；没打开就不预读。 */
     refreshBrowse() {
-        if (this.state.menu !== 'advances')
-            return;
-        const list = this.state.applications;
-        if (list.phase === 'ready')
-            void this.openApplications(list.page, list.size);
-        const detail = this.state.applicationDetail;
-        if (detail.phase === 'ready' && detail.applicationId !== null)
-            void this.openApplication(detail.applicationId);
+        if (this.state.menu === 'advances') {
+            const list = this.state.applications;
+            if (list.phase === 'ready')
+                void this.openApplications(list.page, list.size);
+            const detail = this.state.applicationDetail;
+            if (detail.phase === 'ready' && detail.applicationId !== null)
+                void this.openApplication(detail.applicationId);
+        }
+        if (this.state.menu === 'invoices' && this.state.invoiceBoard.phase === 'ready')
+            void this.openInvoices();
     }
     /** SSE 可能重放：同一条 commandId 已处理过就不再执行。 */
     isStaleNavigation(event) {
@@ -2172,11 +2756,13 @@ class WorkbenchStore {
             // Host 重启后命令已不在登记表里：页面照常可用，不把回执失败报给员工
         }
     }
-    /** 切菜单；备用金菜单顺手加载第一页（浏览是只读，不建会话、不写业务）。 */
+    /** 切菜单；列表类菜单顺手加载第一页（浏览是只读，不建会话、不写业务）。 */
     async openMenu(menu) {
         this.setMenu(menu);
         if (menu === 'advances')
             await this.openApplications(0);
+        if (menu === 'invoices')
+            await this.openInvoices();
     }
     /** 从任务上下文切进浏览页：当前不是「备用金 + 无任务」就先清掉选择。 */
     enterBrowse() {
@@ -2266,6 +2852,337 @@ class WorkbenchStore {
     closeApplication() {
         this.applicationDetailSeq += 1;
         this.set({ applicationDetail: idleApplicationDetail });
+    }
+    /* ---- 收票（UC-16-01） ---- */
+    /** 打开票据板：读本人票据与公司抬头；抬头读不到只影响预填。 */
+    async openInvoices() {
+        if (this.state.menu !== 'invoices' || this.state.selection.taskId !== null)
+            this.setMenu('invoices');
+        const seq = ++this.invoiceSeq;
+        this.set({ invoiceBoard: { ...this.state.invoiceBoard, phase: 'loading', error: undefined } });
+        try {
+            const response = await (0, api_1.fetchInvoiceBoard)();
+            if (seq !== this.invoiceSeq)
+                return 'superseded';
+            this.set({
+                invoiceBoard: {
+                    phase: 'ready',
+                    asOf: response.asOf ?? undefined,
+                    items: response.items,
+                    company: response.company,
+                },
+            });
+            return 'applied';
+        }
+        catch (error) {
+            if (seq !== this.invoiceSeq)
+                return 'superseded';
+            this.set({ invoiceBoard: { ...this.state.invoiceBoard, phase: 'error', error: messageOf(error) } });
+            return 'failed';
+        }
+    }
+    /** 打开一张空白的收票表单；抬头由界面用票据板上的公司登记预填。 */
+    startInvoiceIntake() {
+        this.set({ invoiceEditing: { id: null }, invoiceNote: null, pendingFill: null, fillNote: null });
+    }
+    /** 纠正某张被拒票据的票面并重验；票据必须仍在当前票据板上。 */
+    startInvoiceRecheck(invoiceId) {
+        const item = this.state.invoiceBoard.items.find((invoice) => invoice.id === invoiceId);
+        if (item === undefined)
+            throw new Error(`票据 #${invoiceId} 不在当前票据板上：刷新后再试`);
+        this.set({ invoiceEditing: { id: invoiceId }, invoiceNote: null, pendingFill: null, fillNote: null });
+    }
+    closeInvoiceEditor() {
+        this.set({ invoiceEditing: null, pendingFill: null, fillNote: null });
+    }
+    /**
+     * 保存收票表单：新票走「验真并收票」，已拒票走「纠正后重验」。
+     * 两种结局都如实说明——被拒不是失败，票面纠正后还能再验。
+     */
+    async saveInvoice(material) {
+        const editing = this.state.invoiceEditing;
+        if (editing === null)
+            throw new Error('没有正在填的收票表单');
+        let invoice;
+        try {
+            invoice = editing.id === null ? await (0, api_1.receiveInvoice)(material) : await (0, api_1.recheckInvoice)(editing.id, material);
+        }
+        catch (error) {
+            throw new Error(messageOf(error));
+        }
+        const label = invoice.invoiceNo ?? `#${invoice.id}`;
+        const note = invoice.status === 'admitted'
+            ? `票据 ${label} 已验真并准入。`
+            : invoice.status === 'rejected'
+                ? `票据 ${label} 未通过验真：${invoice.rejectionReason ?? '未给原因'}。可纠正票面后重验。`
+                : `票据 ${label} 已登记，状态「${invoice.status ?? '未知'}」。`;
+        this.set({ invoiceEditing: null, invoiceNote: note, pendingFill: null, fillNote: null });
+        await this.openInvoices();
+    }
+    /* ---- 消费登记（UC-02-01） ---- */
+    /** 当前选中的任务能不能登记消费：只有直报/备用金的报销草稿才可以。 */
+    entryTargetOf() {
+        const detail = this.state.selection.detail;
+        const sessionId = this.state.sessionId;
+        if (detail === undefined || sessionId === null)
+            return null;
+        const orderId = detail.objectId;
+        const type = detail.objectType;
+        if ((type !== 'advanceFiling' && type !== 'directFiling') || orderId === null)
+            return null;
+        return { taskId: detail.task.taskId, orderId, sessionId };
+    }
+    /** 读本单已登记的消费；不是报销填报任务就清空（不拿别的任务的消费冒充）。 */
+    async loadEntryBoard() {
+        const target = this.entryTargetOf();
+        if (target === null) {
+            this.entrySeq += 1;
+            this.set({ entryBoard: idleEntryBoard, entryFormOpen: false });
+            return;
+        }
+        const seq = ++this.entrySeq;
+        this.set({ entryBoard: { ...this.state.entryBoard, phase: 'loading', error: undefined } });
+        try {
+            const board = await (0, api_1.fetchEntries)(target.sessionId);
+            if (seq !== this.entrySeq)
+                return;
+            this.set({
+                entryBoard: { phase: 'ready', taskId: board.taskId, orderId: board.orderId, entries: board.entries },
+            });
+        }
+        catch (error) {
+            if (seq !== this.entrySeq)
+                return;
+            this.set({ entryBoard: { ...this.state.entryBoard, phase: 'error', error: messageOf(error) } });
+        }
+    }
+    startEntryIntake() {
+        if (this.entryTargetOf() === null)
+            throw new Error('当前任务不是可登记消费的报销填报');
+        this.set({ entryFormOpen: true });
+    }
+    closeEntryIntake() {
+        this.set({ entryFormOpen: false });
+    }
+    /** 在绑定的草稿报销单里登记一笔消费；登记后重读本单消费（并刷新填报候选）。 */
+    async saveEntry(material) {
+        const target = this.entryTargetOf();
+        if (target === null)
+            throw new Error('当前任务不是可登记消费的报销填报');
+        try {
+            await (0, api_1.createEntry)(target.sessionId, material);
+        }
+        catch (error) {
+            throw new Error(messageOf(error));
+        }
+        this.set({ entryFormOpen: false });
+        await this.loadEntryBoard();
+        if (this.state.selection.detail?.objectType === 'advanceFiling')
+            await this.loadFilingEditor();
+    }
+    /* ---- 流水导入 ---- */
+    /** 打开流水导入页；带文件路径就顺手试算一次（不落库）。 */
+    async openStatements(file) {
+        this.setMenu('statements');
+        const next = (file ?? '').trim();
+        if (next === '')
+            return 'applied';
+        this.set({ statement: { ...this.state.statement, file: next } });
+        return this.previewStatements();
+    }
+    /** 改文件路径：旧的试算与导入结果都属于上一个文件，一并清掉。 */
+    setStatementFile(file) {
+        this.statementSeq += 1;
+        this.set({ statement: { ...idleStatement, file } });
+    }
+    /** 按路径读工作区文件并试算：服务端解析原件，助手和页面都不自己拆行。 */
+    async previewStatements() {
+        const file = this.state.statement.file.trim();
+        if (file === '') {
+            this.set({
+                statement: { ...this.state.statement, phase: 'error', error: '先填工作区里的流水文件路径' },
+            });
+            return 'failed';
+        }
+        const seq = ++this.statementSeq;
+        this.set({
+            statement: {
+                ...this.state.statement,
+                file,
+                phase: 'loading',
+                error: undefined,
+                note: null,
+                confirmation: null,
+            },
+        });
+        try {
+            const response = await (0, api_1.fetchStatementPreview)(file);
+            if (seq !== this.statementSeq)
+                return 'superseded';
+            this.set({
+                statement: {
+                    ...this.state.statement,
+                    phase: 'ready',
+                    file,
+                    resolved: response.file,
+                    preview: response.preview,
+                    batch: null,
+                    error: undefined,
+                },
+            });
+            return 'applied';
+        }
+        catch (error) {
+            if (seq !== this.statementSeq)
+                return 'superseded';
+            this.set({ statement: { ...this.state.statement, phase: 'error', error: messageOf(error) } });
+            return 'failed';
+        }
+    }
+    /**
+     * 整批导入：第一次调用拿 428 摘要，员工在页面里点头后再带 confirmationId 调一次。
+     * 重试仍读同一路径的文件；后端按文件摘要绑确认，文件被换过即失效。
+     */
+    async importStatements(confirmationId) {
+        const file = this.state.statement.file.trim();
+        if (file === '')
+            throw new Error('先读取并试算一次，确认文件能被接收');
+        const sessionId = this.state.pageSessionId;
+        if (sessionId === null)
+            throw new Error('页面会话还没建好：稍等再试');
+        let result;
+        try {
+            result = await (0, api_1.importStatements)({ sessionId, file, confirmationId });
+        }
+        catch (error) {
+            throw new Error(messageOf(error));
+        }
+        if (result.needConfirmation === true) {
+            this.set({
+                statement: { ...this.state.statement, confirmation: result.confirmation ?? null, note: null },
+            });
+            return;
+        }
+        const batch = result.batch ?? null;
+        this.set({
+            statement: {
+                ...this.state.statement,
+                confirmation: null,
+                batch,
+                note: batch === null ? '整批已入库。' : statementBatchNote(batch),
+            },
+        });
+    }
+    async confirmStatementImport() {
+        const confirmationId = this.state.statement.confirmation?.confirmationId;
+        if (confirmationId === undefined || confirmationId === null)
+            throw new Error('没有待确认的导入');
+        await this.importStatements(confirmationId);
+    }
+    closeStatementConfirmation() {
+        this.set({ statement: { ...this.state.statement, confirmation: null } });
+    }
+    /* ---- 发票导入（UC-16-01 V7、REV-EXP-59）---- */
+    /** 打开发票导入页；带文件路径就顺手试算一次（不落库）。 */
+    async openInvoiceImport(file) {
+        this.setMenu('invoices-import');
+        const next = (file ?? '').trim();
+        if (next === '')
+            return 'applied';
+        this.set({ invoiceImport: { ...this.state.invoiceImport, file: next } });
+        return this.previewInvoiceImport();
+    }
+    /** 改文件路径：旧的试算与导入结果都属于上一个文件，一并清掉。 */
+    setInvoiceImportFile(file) {
+        this.invoiceImportSeq += 1;
+        this.set({ invoiceImport: { ...idleInvoiceImport, file } });
+    }
+    /** 按路径读工作区文件并试算：服务端解析原件并逐行分类，页面不自己拆行。 */
+    async previewInvoiceImport() {
+        const file = this.state.invoiceImport.file.trim();
+        if (file === '') {
+            this.set({
+                invoiceImport: { ...this.state.invoiceImport, phase: 'error', error: '先填工作区里的发票记录文件路径' },
+            });
+            return 'failed';
+        }
+        const seq = ++this.invoiceImportSeq;
+        this.set({
+            invoiceImport: {
+                ...this.state.invoiceImport,
+                file,
+                phase: 'loading',
+                error: undefined,
+                note: null,
+                confirmation: null,
+            },
+        });
+        try {
+            const response = await (0, api_1.fetchInvoicePreview)(file);
+            if (seq !== this.invoiceImportSeq)
+                return 'superseded';
+            this.set({
+                invoiceImport: {
+                    ...this.state.invoiceImport,
+                    phase: 'ready',
+                    file,
+                    resolved: response.file,
+                    preview: response.preview,
+                    batch: null,
+                    error: undefined,
+                },
+            });
+            return 'applied';
+        }
+        catch (error) {
+            if (seq !== this.invoiceImportSeq)
+                return 'superseded';
+            this.set({ invoiceImport: { ...this.state.invoiceImport, phase: 'error', error: messageOf(error) } });
+            return 'failed';
+        }
+    }
+    /**
+     * 整批导入：第一次调用拿 428 摘要，员工在页面里点头后再带 confirmationId 调一次。
+     * 重试仍读同一路径的文件；后端按文件摘要绑确认，文件被换过即失效。
+     */
+    async importInvoices(confirmationId) {
+        const file = this.state.invoiceImport.file.trim();
+        if (file === '')
+            throw new Error('先读取并试算一次，确认文件能被接收');
+        const sessionId = this.state.pageSessionId;
+        if (sessionId === null)
+            throw new Error('页面会话还没建好：稍等再试');
+        let result;
+        try {
+            result = await (0, api_1.importInvoices)({ sessionId, file, confirmationId });
+        }
+        catch (error) {
+            throw new Error(messageOf(error));
+        }
+        if (result.needConfirmation === true) {
+            this.set({
+                invoiceImport: { ...this.state.invoiceImport, confirmation: result.confirmation ?? null, note: null },
+            });
+            return;
+        }
+        const batch = result.batch ?? null;
+        this.set({
+            invoiceImport: {
+                ...this.state.invoiceImport,
+                confirmation: null,
+                batch,
+                note: batch === null ? '整批已入库。' : invoiceBatchNote(batch),
+            },
+        });
+    }
+    async confirmInvoiceImport() {
+        const confirmationId = this.state.invoiceImport.confirmation?.confirmationId;
+        if (confirmationId === undefined || confirmationId === null)
+            throw new Error('没有待确认的导入');
+        await this.importInvoices(confirmationId);
+    }
+    closeInvoiceConfirmation() {
+        this.set({ invoiceImport: { ...this.state.invoiceImport, confirmation: null } });
     }
     /** 当前会话的待发引用；页面会话还没建好时先看暂存键。 */
     currentReferences() {
@@ -2473,10 +3390,18 @@ class WorkbenchStore {
         const editor = this.state.filing.editor;
         if (editor === undefined)
             return;
+        // 候选票据的「已选」跟着单据事实走：否则选入后按钮仍写「选入本单」，人会重复点同一张。
+        const selectedIds = new Set(filing.selectedInvoices.map((invoice) => invoice.id));
+        const invoices = editor.invoices.ok
+            ? {
+                ...editor.invoices,
+                items: editor.invoices.items.map((invoice) => ({ ...invoice, selected: selectedIds.has(invoice.id) })),
+            }
+            : editor.invoices;
         this.set({
             filing: {
                 phase: 'ready',
-                editor: { ...editor, filing },
+                editor: { ...editor, filing, invoices },
                 error: undefined,
                 dirty: mode === 'reset' ? false : this.state.filing.dirty,
                 resetSeq: mode === 'reset' ? this.state.filing.resetSeq + 1 : this.state.filing.resetSeq,
@@ -2602,6 +3527,31 @@ class WorkbenchStore {
                 await this.reportNavigation(event, loadStatus(await this.openApplication(applicationId)));
                 return;
             }
+            if (event.target === 'invoice-intake') {
+                // 收票表单挂在票据板上：先切进收票菜单并读出票据板（抬头预填也用它）
+                const loaded = loadStatus(await this.openInvoices());
+                if (loaded !== 'applied') {
+                    await this.reportNavigation(event, loaded);
+                    return;
+                }
+                this.startInvoiceIntake();
+                if (form !== null)
+                    this.set({ pendingFill: form });
+                await this.reportNavigation(event, 'applied');
+                return;
+            }
+            if (event.target === 'statement-import') {
+                // 流水导入挂在页面级：带路径就顺手试算，员工再决定整批导入
+                const file = typeof form?.file === 'string' ? form.file.trim() : '';
+                await this.reportNavigation(event, loadStatus(await this.openStatements(file === '' ? undefined : file)));
+                return;
+            }
+            if (event.target === 'invoice-import') {
+                // 发票导入同样挂在页面级：带路径就顺手试算，员工再决定整批入库
+                const file = typeof form?.file === 'string' ? form.file.trim() : '';
+                await this.reportNavigation(event, loadStatus(await this.openInvoiceImport(file === '' ? undefined : file)));
+                return;
+            }
             if (event.target === 'open-task' && typeof event.taskId === 'number') {
                 // 选中失败不能回报 applied：回执要说明这次导航实际有没有落到目标上
                 const outcome = await this.select(event.taskId);
@@ -2683,22 +3633,43 @@ class WorkbenchStore {
             return;
         this.set({ pendingFill: proposal.fields, filling: proposal });
     }
-    /** 表单回报这次填了哪些、保留了哪些。 */
+    /**
+     * 跨页面采用：为了打开表单先切了页面，提案卡片已随导航收起，但字段还要交给新表单。
+     *
+     * 与 `acceptProposal` 的差别：拿的是点击时捕获的提案（`state.proposal` 已被清空），
+     * 且立即向 host 回执「已采用」——卡片不在了，不能再等表单回报。
+     */
+    async applyProposalFields(proposal) {
+        this.set({ pendingFill: proposal.fields, filling: null, proposal: null, fillNote: null });
+        try {
+            await (0, api_1.settleProposal)(proposal.sessionId, proposal.proposalId, 'accepted');
+        }
+        catch {
+            // 回执失败不影响填表：字段已经交给表单
+        }
+    }
+    /** 表单回报这次填了哪些、保留了哪些、哪些填不进去。 */
     async reportFill(result) {
         const proposal = this.state.filling;
         this.set({ pendingFill: null, filling: null });
-        if (result.applied.length === 0 && result.skipped.length === 0)
+        const { applied, skipped, unresolved } = result;
+        if (applied.length === 0 && skipped.length === 0 && unresolved.length === 0)
             return;
-        if (result.applied.length === 0) {
-            this.set({ fillNote: '这几项你已经改过了，助手的建议没有可填的字段；卡片还留着，可以手动填或忽略。' });
-            return;
-        }
-        const kept = result.skipped.length > 0 ? `；保留你自己的修改：${result.skipped.join('、')}` : '';
+        const parts = [];
+        if (applied.length > 0)
+            parts.push(`已填入：${applied.join('、')}`);
+        if (skipped.length > 0)
+            parts.push(`保留你自己的修改：${skipped.join('、')}`);
+        if (unresolved.length > 0)
+            parts.push(`助手给的${unresolved.join('、')}不在你的可选范围内，没有填入`);
+        // 还有没填进去的项时卡片留着：员工可以自己改，也可以忽略
+        const settled = applied.length > 0 && unresolved.length === 0;
+        const kept = proposal !== null && !settled ? '；卡片还留着，可以手动填或忽略' : '';
         this.set({
-            fillNote: `已填入：${result.applied.join('、')}${kept}`,
-            proposal: proposal === null ? this.state.proposal : null,
+            fillNote: `${parts.join('；')}${kept}。`,
+            proposal: proposal === null || !settled ? this.state.proposal : null,
         });
-        if (proposal === null)
+        if (proposal === null || !settled)
             return;
         try {
             await (0, api_1.settleProposal)(proposal.sessionId, proposal.proposalId, 'accepted');
@@ -2718,6 +3689,10 @@ class WorkbenchStore {
         catch {
             // 同上：本地收卡片即可
         }
+    }
+    /** 收起办理建议卡片：本地收卡即可，host 侧不记状态、也没有回执要发。 */
+    dismissActionProposal() {
+        this.set({ actionProposal: null });
     }
     /** 收起待确认摘要（员工放弃这次落锤）。 */
     closeConfirmation() {
@@ -2768,6 +3743,10 @@ class WorkbenchStore {
         this.seq += 1;
         this.applicationsSeq += 1;
         this.applicationDetailSeq += 1;
+        this.invoiceSeq += 1;
+        this.entrySeq += 1;
+        this.statementSeq += 1;
+        this.invoiceImportSeq += 1;
         this.appliedCommands.clear();
         this.navigationsInFlight.clear();
         this.set({
@@ -2779,6 +3758,7 @@ class WorkbenchStore {
             refreshedAt: null,
             confirmation: null,
             proposal: null,
+            actionProposal: null,
             pendingFill: null,
             filling: null,
             fillNote: null,
@@ -2786,6 +3766,13 @@ class WorkbenchStore {
             applicationOptions: null,
             applications: { ...idleApplications, size: this.state.applications.size },
             applicationDetail: idleApplicationDetail,
+            invoiceBoard: idleInvoiceBoard,
+            invoiceEditing: null,
+            invoiceNote: null,
+            entryBoard: idleEntryBoard,
+            entryFormOpen: false,
+            statement: idleStatement,
+            invoiceImport: idleInvoiceImport,
             references: {},
             filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
             match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
@@ -2805,12 +3792,15 @@ class WorkbenchStore {
                     sessionId: null,
                     confirmation: null,
                     proposal: null,
+                    actionProposal: null,
                     editing: null,
                     pendingFill: null,
                     filling: null,
                     fillNote: null,
                     filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
                     match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+                    entryBoard: idleEntryBoard,
+                    entryFormOpen: false,
                 });
             }
         }
@@ -2834,12 +3824,17 @@ class WorkbenchStore {
             // 换任务就是换上下文：上一条任务的待确认摘要、填表建议、打开的表单都不能带到新任务上
             confirmation: null,
             proposal: null,
+            actionProposal: null,
             editing: null,
             pendingFill: null,
             filling: null,
             fillNote: null,
             filing: { ...idleFiling, resetSeq: this.state.filing.resetSeq },
             match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
+            invoiceEditing: null,
+            invoiceNote: null,
+            entryBoard: idleEntryBoard,
+            entryFormOpen: false,
         });
         try {
             const response = await (0, api_1.selectTask)(taskId);
@@ -2860,6 +3855,10 @@ class WorkbenchStore {
                 void this.loadFilingEditor();
             if (response.detail.objectType === 'fundArrangement')
                 void this.loadMatchEditor();
+            // 直报与备用金的报销草稿都可以在详情里登记消费
+            if (response.detail.objectType === 'advanceFiling' || response.detail.objectType === 'directFiling') {
+                void this.loadEntryBoard();
+            }
             return 'applied';
         }
         catch (error) {
@@ -2895,6 +3894,10 @@ class WorkbenchStore {
         this.seq += 1;
         this.applicationsSeq += 1;
         this.applicationDetailSeq += 1;
+        this.invoiceSeq += 1;
+        this.entrySeq += 1;
+        this.statementSeq += 1;
+        this.invoiceImportSeq += 1;
         this.set({
             menu,
             selection: { phase: 'idle', taskId: null },
@@ -2902,6 +3905,7 @@ class WorkbenchStore {
             sessionError: null,
             confirmation: null,
             proposal: null,
+            actionProposal: null,
             editing: null,
             pendingFill: null,
             filling: null,
@@ -2910,6 +3914,13 @@ class WorkbenchStore {
             match: { ...idleMatch, resetSeq: this.state.match.resetSeq },
             // 换页就退出详情；列表缓存留着，回来时先显示旧页再按第一页重读
             applicationDetail: idleApplicationDetail,
+            // 收票表单是页面级草稿：换页即收起；票据板缓存留着，回来先显示旧页再重读
+            invoiceEditing: null,
+            invoiceNote: null,
+            entryBoard: idleEntryBoard,
+            entryFormOpen: false,
+            statement: idleStatement,
+            invoiceImport: idleInvoiceImport,
         });
     }
 }
@@ -2954,6 +3965,28 @@ function messageOf(error) {
     if (error instanceof Error && error.message !== '')
         return error.message;
     return String(error);
+}
+/** 导入批次的结局说明：入库笔数按服务端事实讲，不把「没有新增」说成成功以外的含义。 */
+function statementBatchNote(batch) {
+    const parts = [
+        `批次 #${batch.id} 已受理`,
+        `入库 ${batch.newCount} 笔`,
+        `重复 ${batch.duplicateCount} 笔`,
+        `错误 ${batch.errorCount} 笔`,
+    ];
+    const tail = batch.errorMessage === null || batch.errorMessage === '' ? '' : `；${batch.errorMessage}`;
+    return `${parts.join('，')}${tail}。`;
+}
+/** 发票批次的结局说明：整批原子，被拒时讲清原因而不是只说失败。 */
+function invoiceBatchNote(batch) {
+    const parts = [
+        `批次 #${batch.id} ${batch.result === 'stored' ? '已入库' : '整批拒绝'}`,
+        `新增 ${batch.newCount} 张`,
+        `重复 ${batch.duplicateCount} 张`,
+        `错误 ${batch.errorCount} 张`,
+    ];
+    const tail = batch.errorMessage === null || batch.errorMessage === '' ? '' : `；${batch.errorMessage}`;
+    return `${parts.join('，')}${tail}。`;
 }
 /** 一次浏览加载的结局 → 导航回执状态：被更新导航取代记 inactive，加载失败记 unavailable。 */
 function loadStatus(result) {

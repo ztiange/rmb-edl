@@ -103,6 +103,74 @@ package rmb.domain.evidence {
             assertEquals(first, invoiceDAO.findAdmittedByDedupKey('taxInvoice:0441:UC1601-004'))
         }
 
+        // 员工提交票面清单批量收票：试算不落库，确认后整批准入并留批次，重复行跳过（UC-16-01 V7、REV-EXP-59）。
+        test-op importsInvoiceBatch() : void {
+            // 1. 准备员工、公司主体、验真结果，并先准入一张已入池票据
+            val employee := employeeDAO.^create('UC1601-BATCH', '批量收票员工')
+            val company := companyDAO.^create('示例公司', '91310000TEST')
+            taxVerifyDAO.^create('UC1601-100', true)
+            taxVerifyDAO.^create('UC1601-101', true)
+            taxVerifyDAO.^create('UC1601-102', true)
+            admissionService.check(receive(employee, 'UC1601-100', '0441', 'CNY', '示例公司', '91310000TEST'), company, new Date())
+
+            // 2. 提交含重复行与新增行的清单，先试算再确认导入
+            val rows := new java.util.ArrayList<InvoiceIntakeRow>()
+            rows.add(intakeRow(1, 'UC1601-100'))
+            rows.add(intakeRow(2, 'UC1601-101'))
+            rows.add(intakeRow(3, 'UC1601-102'))
+            val preview := admissionService.previewRows(company, rows)
+            assertEquals(InvoiceIntakeRowKind.duplicate, preview.get(0).kind)
+            assertNull(invoiceDAO.findAdmittedByDedupKey('taxInvoice:0441:UC1601-101'))
+            val importBatch := admissionService.importRows('发票记录.xlsx', applicantRef(employee), new Date(), company, rows)
+
+            // 3. 检查整批准入、归属导入人、重复计数与批次回溯
+            assertEquals(InvoiceIntakeBatchResult.stored, importBatch.result)
+            assertEquals(2, importBatch.newCount)
+            assertEquals(1, importBatch.duplicateCount)
+            val first := invoiceDAO.findAdmittedByDedupKey('taxInvoice:0441:UC1601-101')
+            val second := invoiceDAO.findAdmittedByDedupKey('taxInvoice:0441:UC1601-102')
+            assertNotNull(first)
+            assertNotNull(second)
+            assertEquals(employee.getId(), first.owner.getId())
+            assertEquals(importBatch, first.intakeBatch)
+            assertEquals(importBatch, second.intakeBatch)
+        }
+
+        // 清单中一行验真失败，确认后整批拒绝、无票据入池，批次留痕（UC-16-01 V7、V2）。
+        test-op rejectsWholeInvoiceBatchOnFailedRow() : void {
+            // 1. 准备一行验真通过、一行验真失败的清单
+            val employee := employeeDAO.^create('UC1601-BATCHFAIL', '批量拒绝员工')
+            val company := companyDAO.^create('示例公司', '91310000TEST')
+            taxVerifyDAO.^create('UC1601-103', true)
+            taxVerifyDAO.^create('UC1601-104', false)
+            val rows := new java.util.ArrayList<InvoiceIntakeRow>()
+            rows.add(intakeRow(1, 'UC1601-103'))
+            rows.add(intakeRow(2, 'UC1601-104'))
+
+            // 2. 确认导入 → 应整批拒绝
+            val importBatch := admissionService.importRows('发票记录.xlsx', applicantRef(employee), new Date(), company, rows)
+
+            // 3. 检查批次拒绝留痕、合格行也未入池
+            assertEquals(InvoiceIntakeBatchResult.rejected, importBatch.result)
+            assertEquals(1, importBatch.errorCount)
+            assertEquals(0, importBatch.newCount)
+            assertNotNull(importBatch.errorMessage)
+            assertNull(invoiceDAO.findAdmittedByDedupKey('taxInvoice:0441:UC1601-103'))
+            assertNull(invoiceDAO.findAdmittedByDedupKey('taxInvoice:0441:UC1601-104'))
+        }
+
+        private op intakeRow(rowNo : Integer, no : String) : InvoiceIntakeRow {
+            val row := new InvoiceIntakeRow
+            row.rowNo := rowNo
+            row.invoiceNo := no
+            row.invoiceCode := '0441'
+            row.issuedAt := new Date()
+            row.faceAmount := new BigDecimal('100')
+            row.buyerName := '示例公司'
+            row.buyerTaxpayerNo := '91310000TEST'
+            row
+        }
+
         private op receive(employee : Employee, no : String, code : String, currency : String,
                 buyerName : String, taxpayerNo : String) : Invoice {
             invoiceDAO.^create(applicantRef(employee), no, code, new Date(), new BigDecimal('100'), currency, buyerName, taxpayerNo)

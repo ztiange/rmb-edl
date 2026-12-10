@@ -131,6 +131,25 @@ package rmb.domain.fundexecution {
             assertEquals(0, returned.amount.amount.compareTo(new BigDecimal('200')))
         }
 
+        // 对方账号只在空格上不同也视为同一账号：候选可取、确认成立，双方原值都不改写（UC-13-02 §7，2026-12-09 口径）。
+        test-op matchesAccountIgnoringWhitespace() : void {
+            // 1. 准备对方账号带空格的已办理安排，以及同账号无空格的已入库流水
+            val arrangement := newPaymentArrangement('whitespace', '6222 0202 0000 1234', '1000')
+            arrangement.declare('出纳A', new Date())
+            val statement := importStatement('COMPANY-WHITESPACE', 'B-WHITESPACE', '6222020200001234', '-1000')
+
+            // 2. 候选筛选去掉空白后比较 → 该流水成为候选
+            val candidates := confirmationService.candidatesFor(arrangement)
+            assertEquals(1, candidates.size)
+            assertEquals(statement, candidates.get(0))
+
+            // 3. 确认校验同样去掉空白 → 匹配组成立，流水与安排的账号原值保持导入/主数据时的样子
+            val matchedGroup := confirmationService.confirm(newArrayList(statement), newArrayList(arrangement), '出纳A', new Date())
+            assertTrue(matchedGroup.isActive)
+            assertEquals('6222020200001234', statement.counterpartyAccount)
+            assertEquals('6222 0202 0000 1234', arrangement.counterpartyAccount)
+        }
+
         // 金额、对方账号或日期不符时不成立匹配，不改变安排和流水占用（UC-13-02 V1、V5、§7）。
         test-op rejectsMismatchWithoutPartialMatch() : void {
             // 1. 准备已办理安排和金额不足的流水

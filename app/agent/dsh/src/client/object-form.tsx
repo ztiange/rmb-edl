@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ApplicationOptions, FormFieldSpec, FormSpec, FormStaticSpec } from './api'
 
 const DECIMAL = /^\d+(\.\d{1,2})?$/
+const DATE = /^\d{4}-\d{2}-\d{2}$/
 
 interface Props {
   spec: FormSpec
@@ -29,8 +30,8 @@ interface Props {
    * 这样「采用建议」不会把人刚敲的字冲掉。
    */
   pendingFill?: Record<string, string> | null
-  /** 填入结果回报（填了哪些、保留了哪些）；由调用方决定怎么说明、收不收卡片。 */
-  onFillResult?: (result: { applied: string[]; skipped: string[] }) => void
+  /** 填入结果回报（填了哪些、保留了哪些、哪些填不进去）；由调用方决定怎么说明、收不收卡片。 */
+  onFillResult?: (result: { applied: string[]; skipped: string[]; unresolved: string[] }) => void
   /**
    * 把**选定**的字段交给助手（§3.4「草稿交给助手」）。
    *
@@ -65,6 +66,7 @@ export function ObjectForm(props: Props): ReactNode {
     if (fill === null || fill === undefined) return
     const applied: string[] = []
     const skipped: string[] = []
+    const unresolved: string[] = []
     const next: Record<string, string> = {}
     for (const field of spec.fields) {
       const value = fill[field.key]
@@ -73,19 +75,28 @@ export function ObjectForm(props: Props): ReactNode {
         skipped.push(field.label)
         continue
       }
-      next[field.key] = value
+      const resolved = resolveFieldValue(field, options, value)
+      if (resolved === null) {
+        unresolved.push(field.label)
+        continue
+      }
+      next[field.key] = resolved
       applied.push(field.label)
     }
     if (Object.keys(next).length > 0) setValues((current) => ({ ...current, ...next }))
-    onFillResult?.({ applied, skipped })
+    onFillResult?.({ applied, skipped, unresolved })
   }, [fillKey])
 
-  /** 只提示「填了但格式不对」的项；必填没填靠保存按钮禁用，不逐项红字。 */
+  /** 只提示「填了但格式不对」的项。 */
   const problems = spec.fields
     .filter((field) => (values[field.key] ?? '').trim() !== '')
-    .map((field) => problemOf(field, values[field.key] ?? ''))
+    .map((field) => problemOf(field, options, values[field.key] ?? ''))
     .filter((problem): problem is string => problem !== null)
-  const canSave = spec.fields.every((field) => problemOf(field, values[field.key] ?? '') === null) && !busy
+  /** 必填但还空着的项：按钮禁用时给出可执行的原因，否则看不出还差什么。 */
+  const missing = spec.fields
+    .filter((field) => field.required && (values[field.key] ?? '').trim() === '')
+    .map((field) => field.label)
+  const canSave = spec.fields.every((field) => problemOf(field, options, values[field.key] ?? '') === null) && !busy
 
   const submit = async (): Promise<void> => {
     if (!canSave) return
@@ -143,6 +154,13 @@ export function ObjectForm(props: Props): ReactNode {
                     </option>
                   ))}
                 </select>
+              ) : field.kind === 'date' ? (
+                <input
+                  className="rmb-input"
+                  type="date"
+                  value={value}
+                  onChange={(event) => set(field.key, event.target.value)}
+                />
               ) : (
                 <input
                   className="rmb-input"
@@ -174,6 +192,9 @@ export function ObjectForm(props: Props): ReactNode {
           {problem}
         </p>
       ))}
+      {missing.length === 0 ? null : (
+        <p className="rmb-muted">还差必填项：{missing.join('、')}。补齐后才能按「{props.saveLabel}」。</p>
+      )}
       {error === null ? null : <p className="rmb-error">{error}</p>}
       {props.onSendDraft === undefined ? null : (
         <div className="rmb-handoff">
@@ -251,13 +272,44 @@ function optionListOf(
   return options?.costCenters ?? null
 }
 
-function problemOf(field: FormFieldSpec, raw: string): string | null {
+function problemOf(field: FormFieldSpec, options: ApplicationOptions | null, raw: string): string | null {
   const text = raw.trim()
   if (text === '') return field.required ? `${field.label}必填` : null
+  if (field.kind === 'date') {
+    const instant = new Date(`${text}T00:00:00Z`)
+    if (!DATE.test(text) || Number.isNaN(instant.getTime()) || instant.toISOString().slice(0, 10) !== text) {
+      return `${field.label}要写成有效的 yyyy-MM-dd 日期`
+    }
+    return null
+  }
   if (field.kind === 'decimal' && (!DECIMAL.test(text) || Number(text) <= 0)) {
     return `${field.label}要写成十进制数字（最多两位小数），且大于 0`
   }
+  const candidates = optionListOf(field, options)
+  if (candidates !== null && !candidates.some((candidate) => candidate.code === text)) {
+    return `${field.label}要选候选清单里的项`
+  }
   return null
+}
+
+/**
+ * 填入值归一：有候选清单的项只接受候选里的值——编码原样命中，否则按名称精确命中。
+ *
+ * 助手与员工都可能说名称（「研发中心-平台组」），而下拉项的值是编码；直接塞进去会让
+ * 下拉显示成空、保存时又把名称当编码存进草稿，提交那一刻才被拒。命不中就返回 null，
+ * 由调用方如实回报，不猜也不硬填。
+ */
+export function resolveFieldValue(
+  field: FormFieldSpec,
+  options: ApplicationOptions | null,
+  raw: string,
+): string | null {
+  const candidates = optionListOf(field, options)
+  if (candidates === null) return raw
+  const byCode = candidates.find((candidate) => candidate.code === raw)
+  if (byCode !== undefined) return byCode.code
+  const byName = candidates.find((candidate) => candidate.name === raw)
+  return byName === undefined ? null : byName.code
 }
 
 function labelOf(field: FormFieldSpec, options: ApplicationOptions | null): string {
@@ -282,5 +334,6 @@ function staticTextOf(item: FormStaticSpec, options: ApplicationOptions | null):
     }
     return `${options.receivingAccountName} · ${options.receivingAccountNo ?? ''}`
   }
+  if (item.source === 'invoiceCurrency') return 'CNY（人民币）'
   return `（来源「${item.source}」未接入）`
 }

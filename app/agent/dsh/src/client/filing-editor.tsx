@@ -186,7 +186,7 @@ export function FilingEditor(props: Props): ReactNode {
         {editor.entries.ok === false ? (
           <p className="rmb-error">候选消费读不到：{editor.entries.message}（不能加新行，已有行仍可保存）</p>
         ) : entries.length === 0 ? (
-          <p className="rmb-muted">本单名下还没有登记消费明细，先去页面通道登记后再来填。</p>
+          <p className="rmb-muted">本单还没有登记消费：先在下方「登记消费」补记，再回到这里加明细行。</p>
         ) : null}
         {rows.length === 0 ? <p className="rmb-muted">还没有明细行。</p> : null}
         {rows.map((row, index) => {
@@ -297,7 +297,7 @@ export function FilingEditor(props: Props): ReactNode {
         {editor.invoices.ok === false ? (
           <p className="rmb-error">候选票据读不到：{editor.invoices.message}（仍可在本单已选票据之间配对）</p>
         ) : editor.invoices.items.length === 0 ? (
-          <p className="rmb-muted">名下没有票据，先去页面通道收票。</p>
+          <p className="rmb-muted">名下还没有票据：先在左栏「收票」验真收票，再回来选入本单。</p>
         ) : (
           <ul className="rmb-filing-list">
             {editor.invoices.items.map((invoice) => (
