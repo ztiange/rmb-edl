@@ -1,0 +1,6 @@
+# Hello World 的 DSH 宿主插件层：把这一行插进 profile 的配置树。
+# host-only 插件：没有 client 面，壳是我们自己用 prefix 路由托管的静态页。
+- insert:
+    - id: hello-world-agentic-ui
+      name: dsh-hello-world-agentic-ui
+      config: {}

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>hello-world · Agentic UI 最小示例</title>
+  <style>
+    :root {
+      --line: #e3e7ec;
+      --muted: #6b7684;
+      --accent: #2563eb;
+      --ok: #0f7b4f;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: #f6f7f9;
+      color: #1b232c;
+      font: 14px/1.65 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    .frame {
+      width: min(720px, 100%);
+      background: #fff;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 24px 26px 20px;
+    }
+    .top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 12px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    .top b { color: #1b232c; font-size: 13px; }
+    .stage {
+      margin: 22px 0;
+      padding: 40px 20px;
+      border: 1px dashed var(--line);
+      border-radius: 10px;
+      text-align: center;
+      transition: border-color .2s ease;
+    }
+    .stage.idle { color: var(--muted); }
+    .stage.open { border-color: #c7d7f7; border-style: solid; background: #fbfcfe; }
+    .stage strong {
+      display: block;
+      font-size: 40px;
+      line-height: 1.2;
+      letter-spacing: -1px;
+      color: #111827;
+    }
+    .stage.idle strong { font-size: 16px; letter-spacing: 0; color: var(--muted); font-weight: 500; }
+    .stage .sub { display: block; margin-top: 10px; color: var(--muted); font-size: 12px; }
+    .row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+    .hint { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+    button {
+      padding: 9px 16px;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #fff;
+      font: inherit;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: .5; cursor: default; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 12px;
+      background: #f1f3f5;
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+    .ok { color: var(--ok); }
+    ol.log { margin: 14px 0 0; padding: 0 0 0 18px; color: var(--muted); font-size: 12px; }
+    ol.log li::marker { color: #b6bdc6; }
+  </style>
+</head>
+<body>
+  <main class="frame">
+    <div class="top">
+      <span><b>hello-world</b> · Agentic UI 最小示例</span>
+      <span id="status">连接中…</span>
+    </div>
+
+    <div class="stage idle" id="stage">
+      <strong id="stage-text">还没有打开任何界面</strong>
+      <span class="sub" id="stage-sub">这个框里的东西只能由 navigate 事件放进来</span>
+    </div>
+
+    <p class="hint">
+      助手调的是登记派生出来的 <code id="tool-name">…</code>；界面不是被链接打开的，是被事件打开的。
+    </p>
+    <div class="row">
+      <button id="say" disabled>对助手说：打开 Hello World</button>
+      <span class="sub" id="say-note"></span>
+    </div>
+
+    <ol class="log" id="log"></ol>
+  </main>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
