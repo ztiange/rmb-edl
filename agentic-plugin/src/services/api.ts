@@ -7,7 +7,7 @@ import {
   verifyManagementIdentity,
 } from './identity.ts'
 
-async function connectAccount(actorId: string) {
+export async function connectAccount(actorId: string) {
   const { account, token } = credentialsFor(actorId)
   const api = createAgentClient({ token })
   const identity = verifyAccount(account, await api.me(randomUUID()))

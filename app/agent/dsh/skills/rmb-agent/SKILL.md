@@ -157,6 +157,23 @@ version: 2
 | 流水导入批次 | `rmb_read {objectType:'statementBatches'}` |
 | 公司开票抬头与税号 | `rmb_read {objectType:'company'}` → `fullName`、`taxpayerNo`、`configured` |
 
+### 2.2a 组合式事实查询（泛化查询）
+
+「张三有哪些角色」「哪些员工拥有出纳角色」「张三承担哪些职责」这类跨概念问题，
+用 `rmb_describe` + `rmb_query` 回答，不要说「查不了」，也不要拿单概念工具凑答案：
+
+1. 先 `rmb_describe`（可传 concept）看可查询概念、字段、关系与口径；
+2. 再 `rmb_query {query}` 执行只读 GraphQL，例如
+   `{ employees(name: "张三") { items { employeeId name assignedRoles { code name status } } } }`；
+3. 姓名命中多人时列出候选工号请员工选定，再用 `employeeId` 精确查询，不自动选第一人。
+
+口径纪律：
+- 「有哪些角色」返回全部已分配角色（含停用、标注状态）；这不等于「当前有效权限」。
+- 「谁承担某职责」看 Duty 指定结果，不从角色成员推断；「能否办理某业务」不由查询回答，看任务详情 `actions`。
+- 管理查询需 management.read 令牌与对应权限，被拒绝就如实转达，不换参数重试。
+- 本人角色用 `{ myRoles { code name status } }`，基础 read 令牌即可。
+- 查询报错就是失败，不要把错误说成「没有记录」。
+
 ### 2.3 把任务转给 UI（界面即工具）
 
 **识别**：员工的话落在下面两类时，把任务转给工作台已登记的界面——不要在对话里描述操作步骤，

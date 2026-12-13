@@ -81,7 +81,7 @@ export async function managementFixture() {
     },
   }
   const requests = []
-  const state = { denyManagement: false, wrongEmployeeId: null, wrongRoleCode: null }
+  const state = { denyManagement: false, wrongEmployeeId: null, wrongRoleCode: null, graphErrors: null }
   const server = createServer(async (req, res) => {
     const { pathname, searchParams } = new URL(req.url, 'http://localhost')
     const send = (status, data) => {
@@ -91,6 +91,36 @@ export async function managementFixture() {
     if (req.headers.authorization !== 'Bearer ' + token) return send(401, { message: 'secret ' + token })
     requests.push({ path: req.url, method: req.method, id: req.headers['x-request-id'] })
     if (pathname === '/api/agent/me') return send(200, me)
+    if (pathname === '/api/agent/graphql') {
+      if (state.denyManagement) return send(403, { code: 'FORBIDDEN', message: 'denied' })
+      if (state.graphErrors) return send(200, { errors: state.graphErrors })
+      let body = ''
+      for await (const chunk of req) body += chunk
+      const { query } = JSON.parse(body)
+      if (query.includes('myRoles')) {
+        return send(200, { data: { myRoles: [{ code: 'auditor', name: '审核员', status: 'active' }] } })
+      }
+      return send(200, {
+        data: {
+          employees: {
+            asOf: new Date().toISOString(),
+            page: 0,
+            size: 20,
+            total: 1,
+            items: [{
+              employeeId: '00101',
+              name: '张三',
+              status: 'onjob',
+              accountBound: true,
+              assignedRoles: [
+                { code: 'auditor', name: '审核员', status: 'active' },
+                { code: 'legacy-admin', name: '旧版管理员', status: 'disabled' },
+              ],
+            }],
+          },
+        },
+      })
+    }
     if (pathname.startsWith('/api/agent/organization/') || pathname.startsWith('/api/agent/accessctl/')) {
       if (state.denyManagement) return send(403, { code: 'FORBIDDEN', message: 'denied' })
       if (pathname === '/api/agent/organization/employees') {

@@ -77,9 +77,11 @@ test('会话隔离、建议采用与忽略、界面提交及重复请求', async
   assert.deepEqual(textTools, [
     'rmb_application',
     'rmb_applications',
+    'rmb_describe',
     'rmb_duties',
     'rmb_employee',
     'rmb_employees',
+    'rmb_query',
     'rmb_role',
     'rmb_roles',
   ])

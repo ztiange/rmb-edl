@@ -68,7 +68,7 @@ EDL DAO / Criteria / 既有查询服务（EmployeeQuery、RoleQuery、DutyQuery�
 
 遗留到 P2：错误分类与 `errors` 出站白名单、深度/复杂度限制、DataLoader 批量化、本人查询入口、审计查询标识。
 
-### P2 查询服务与 GraphQL 端点
+### P2 查询服务与 GraphQL 端点（2026-12-13 服务端已落地）
 
 - `app/core` 新增关系查询服务：员工→角色（经 `EmployeeAccounts` 与 `RoleAssignment`）、角色→成员反向、职责指定沿用 `DutyQuery`；两端共享口径。
 - SDL 覆盖四概念与受控 filter（eq/in/contains、exists/none）；深度 ≤ 2、至多一个 to-many、分页上限、复杂度限制（沿用 plan-v2 D8）；DataLoader 防 N+1。
@@ -78,12 +78,18 @@ EDL DAO / Criteria / 既有查询服务（EmployeeQuery、RoleQuery、DutyQuery�
 - Java 测试含负向：缺 scope、缺 RBAC、令牌撤销、账号停用、待首改、关系穿越越权、深度与复杂度超限。
 - 退出：`mvn -pl app/web/server,app/agent/server -am test` 全绿，负向全部可复现拒绝。
 
-### P3 插件接入
+- 落地记录：`app/core/query/FactQueryService`（批量关系解析）、`rmb.agent.query.QueryAccess`（逐关系鉴权）、`QueryScopeInstrumentation`（根查询 Scope）、`QueryExceptionResolver`（稳定错误码）；Schema 覆盖四概念与 myRoles；`AgentGraphQueryTest` 7 项通过，两端回归 158 项全绿。
+- 未落地（待 P0 评审后补）：Q08 统计口径、深度/复杂度限制、审计查询标识细化。
+
+### P3 插件接入（2026-12-13 已落地）
 
 - 新增 `rmb_describe`（按需返回可查类型、字段、关系、参数与业务说明）与 `rmb_query`（只读 GraphQL）；现有工具与 View 保留过渡。
 - `rmb-agent` skill 增查询段：同名先澄清工号；不把角色分配推断为有效权限；不把职责指定推断为办理权。
 - 界面登记与 `sync.mjs` 快照机制不动；查询工具不注册写通道。
 - 退出：`npm test`、`npm run test:session`、`npm pack` 与隔离安装通过；文字会话能答 Q01。
+
+- 落地记录：`rmb_query` Capability 提供 `rmb_describe`（概念目录与口径）与 `rmb_query`（只读 GraphQL，errors 按失败处理）；`api.mjs` 增 graphql 客户端并同步 vendor 快照；skill 增 §2.2a 组合式查询段。插件 23 项测试、会话集成 2 项、旧工作台 113 项、npm pack 均通过。
+- 未验证：隔离 DSH 安装与真实模型对话（P4 联调）；文字会话答 Q01 须以真实联调为证。
 
 ### P4 验收
 

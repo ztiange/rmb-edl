@@ -101,6 +101,19 @@ export function createAgentClient(options = {}) {
     company: (requestId) => call('GET', '/api/agent/company', { requestId }),
 
     // 读：组织与访问控制管理事实（需 read + management.read，并由后端复核 RBAC）
+    // 泛化查询：只读 GraphQL（TECH-20261213-01）。errors 一律按失败抛出，不解释为空结果。
+    graphql: async (query, variables, requestId) => {
+      const data = await call('POST', '/api/agent/graphql', {
+        body: variables === undefined ? { query } : { query, variables },
+        requestId,
+      })
+      if (data?.errors?.length) {
+        const first = data.errors[0]
+        throw new AgentApiError(200, first?.extensions?.code ?? 'QUERY_FAILED',
+          first?.message ?? '查询失败', data)
+      }
+      return data.data
+    },
     employees: (filters = {}, requestId) =>
       call('GET', `/api/agent/organization/employees${queryOf(filters)}`, { requestId }),
     employee: (employeeId, requestId) =>
