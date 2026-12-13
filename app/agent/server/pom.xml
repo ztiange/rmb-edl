@@ -55,6 +55,12 @@
       <artifactId>spring-boot-starter-web</artifactId>
       <version>${boot.version}</version>
     </dependency>
+    <!-- 泛化查询 spike（TECH-20261213-01 P1）：langlab BOM 把 starter 锁在 2.7.18，必须显式钉版本 -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-graphql</artifactId>
+      <version>${boot.version}</version>
+    </dependency>
     <dependency>
       <groupId>org.slf4j</groupId>
       <artifactId>jcl-over-slf4j</artifactId>

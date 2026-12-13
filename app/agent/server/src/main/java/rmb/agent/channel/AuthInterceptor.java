@@ -4,14 +4,17 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.method.HandlerMethod;
+import org.springframework.web.servlet.function.HandlerFunction;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import rmb.agent.query.QueryGraphController;
 import rmb.app.auth.RequestAttributes;
 import rmb.app.auth.PermissionGate;
 import rmb.app.common.audit.AuditContext;
 import rmb.app.core.token.AgentTokenService;
+import rmb.app.core.token.AgentScopes;
 import rmb.app.core.token.RequiresAgentScope;
 import rmb.app.common.HttpJson;
 import rmb.domain.accessctl.Account;
@@ -79,6 +82,23 @@ public class AuthInterceptor implements HandlerInterceptor {
         request.setAttribute(AuditContext.AGENT_TOKEN_ID, token.tokenId());
 
         // 3. 令牌能力：第一档只有 read
+        // GraphQL 端点由 Boot 自动装配注册为函数式路由，方法注解不在 handler 上；
+        // spike 期按路由属性显式声明 scope 与根查询权限，字段级 RBAC 在 DataFetcher 内判定（P2 泛化）。
+        if (handler instanceof HandlerFunction<?>
+                && request.getAttribute(
+                        org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE)
+                        instanceof String pattern && pattern.contains("/graphql")) {
+            if (!token.scopes().contains(AgentScopes.MANAGEMENT_READ)) {
+                HttpJson.writeError(response, 403, "AGENT_SCOPE_REQUIRED",
+                        "助手令牌缺少所需能力：" + AgentScopes.MANAGEMENT_READ);
+                return false;
+            }
+            if (!permissionGate.allows(account.getAccountId(), graphQueryMethod())) {
+                HttpJson.writeError(response, 403, "FORBIDDEN", "无此操作权限");
+                return false;
+            }
+            return true;
+        }
         if (handler instanceof HandlerMethod handlerMethod) {
             RequiresAgentScope scope = handlerMethod.getMethodAnnotation(RequiresAgentScope.class);
             if (scope != null && !token.scopes().contains(scope.value())) {
@@ -94,6 +114,14 @@ public class AuthInterceptor implements HandlerInterceptor {
             return false;
         }
         return true;
+    }
+
+    private java.lang.reflect.Method graphQueryMethod() {
+        try {
+            return QueryGraphController.class.getMethod("employees", String.class);
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("GraphQL 根查询方法缺失", e);
+        }
     }
 
     private String bearerToken(HttpServletRequest request) {

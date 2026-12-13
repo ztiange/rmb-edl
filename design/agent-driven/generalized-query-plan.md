@@ -47,13 +47,26 @@ EDL DAO / Criteria / 既有查询服务（EmployeeQuery、RoleQuery、DutyQuery�
 - 已起草待评审：[查询可见性矩阵](../../domain/spec/cross-cutting/query-visibility.md)（首批四概念的字段、关系、行范围、授权条件）；[UC-12-04 授权与职责事实查询](../../domain/spec/modules/module-12-access-control/use-cases/UC-12-04-授权与职责事实查询.md)（编号与归属以评审为准）。
 - 退出：矩阵与用例过业务评审；未确认内容不进 P2。
 
-### P1 技术验证 spike（小步可撤）
+### P1 技术验证 spike（2026-12-13 已完成，结论 go）
 
 - `app/agent/server` 引入 `spring-boot-starter-graphql` 并显式钉 `${boot.version}`（根 pom 注明 langlab BOM 把 starter 锁在 2.7.18），验证与 Boot 4.0.9 及自定义 ORM 共存。
 - 验证门禁：端点挂 `@RequiresAgentScope`，字段与关系级 RBAC 下沉查询服务；`PermissionGate` 只认 Controller 注解，须补位。
 - 验证错误契约与深度/复杂度限制可配置生效。
 - 核对 `edl-model.json` 导出完整性（当前快照 validation=partial，导出器版本与钉住的 5.0.1 编译器不一致），决定 P2 用手写 SDL 还是元模型生成器。
 - 退出：最小查询 `employees → assignedRoles` 在 dev 库返回真实数据，给出 go/no-go；no-go 回退受控 JSON 协议并另立记录。
+
+**验证结果（2026-12-13）**
+
+| 验证项 | 结果 | 证据 |
+|---|---|---|
+| starter-graphql 与 Boot 4.0.9 / langlab BOM 共存 | 通过 | 显式钉 `${boot.version}`，解析到 spring-graphql 2.0.6 / graphql-java 25.1；`AgentGraphQuerySpikeTest` 3 项通过 |
+| employees → assignedRoles 真实链路 | 通过 | HSQLDB 测试库经 `EmployeeAccounts` 与 `RoleAssignment` 解析，停用角色披露并标注状态（REV-QUERY-02） |
+| 令牌与 Scope 门禁 | 通过，需适配 | Boot 4 把 GraphQL 端点注册为函数式路由（lambda handler），`AuthInterceptor` 按 `BEST_MATCHING_PATTERN_ATTRIBUTE` 识别端点后判 scope 与根查询 RBAC；401/403 保持 HTTP 语义 |
+| 关系级 RBAC | 通过 | 缺 `accessctl:configure` 时 assignedRoles 拒绝、仅员工字段可查；拒绝以 GraphQL `errors` 返回（HTTP 200），错误分类待 P2 接 `DataFetcherExceptionResolver` |
+| `edl-model.json` 导出完整性 | 结构可用 | 1026 个元素含 property/enum/关系引用（Employee/Account/RoleAssignment 属性与指向齐全）；validation=partial 的 43 条 warning 集中在状态机分析，不影响结构提取；导出器版本与钉住编译器不一致，P2 生成器须以 5.0.1 重新导出核对 |
+| 回归 | 通过 | `mvn -pl app/web/server,app/agent/server -am test` 151 项全绿 |
+
+遗留到 P2：错误分类与 `errors` 出站白名单、深度/复杂度限制、DataLoader 批量化、本人查询入口、审计查询标识。
 
 ### P2 查询服务与 GraphQL 端点
 

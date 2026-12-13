@@ -1,0 +1,18 @@
+# 泛化查询 spike（TECH-20261213-01 P1）：最小 Schema，验证 Spring GraphQL 与本工程共存。
+# 正式 Schema 以查询可见性矩阵为唯一授权输入（P2），本文件只覆盖 employees → assignedRoles。
+type Query {
+  employees(name: String): [Employee!]!
+}
+
+type Employee {
+  employeeId: ID!
+  name: String!
+  status: String!
+  assignedRoles: [Role!]!
+}
+
+type Role {
+  code: ID!
+  name: String!
+  status: String!
+}
