@@ -1,18 +1,58 @@
-# 泛化查询 spike（TECH-20261213-01 P1）：最小 Schema，验证 Spring GraphQL 与本工程共存。
-# 正式 Schema 以查询可见性矩阵为唯一授权输入（P2），本文件只覆盖 employees → assignedRoles。
+# 泛化查询 Schema（TECH-20261213-01 P2）。
+# 可查询字段与关系以查询可见性矩阵为唯一授权输入；授权在 QueryAccess 逐关系判定。
+# 角色分配含停用并标注状态（REV-QUERY-02）；有效权限与能否办理不在本 Schema 回答。
 type Query {
-  employees(name: String): [Employee!]!
+  employees(employeeId: String, name: String, status: String, page: Int = 0, size: Int = 20): EmployeePage!
+  roles(info: String, page: Int = 0, size: Int = 20): RolePage!
+  duties: [Duty!]!
+  myRoles: [Role!]!
+}
+
+type EmployeePage {
+  asOf: String!
+  page: Int!
+  size: Int!
+  total: Int!
+  items: [Employee!]!
+}
+
+type RolePage {
+  asOf: String!
+  page: Int!
+  size: Int!
+  total: Int!
+  items: [Role!]!
 }
 
 type Employee {
   employeeId: ID!
   name: String!
   status: String!
+  accountBound: Boolean!
   assignedRoles: [Role!]!
+  duties: [Duty!]!
 }
 
 type Role {
   code: ID!
   name: String!
   status: String!
+  members: [Employee!]!
+  grants: [Grant!]!
+}
+
+type Grant {
+  resourceCode: String!
+  resourceName: String!
+  actionCode: String!
+  actionName: String!
+  status: String!
+}
+
+type Duty {
+  code: ID!
+  label: String!
+  assigneeEmployeeId: String
+  assigneeName: String
+  assignedAt: String
 }

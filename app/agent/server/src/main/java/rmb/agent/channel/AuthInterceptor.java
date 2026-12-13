@@ -9,7 +9,6 @@ import org.springframework.web.servlet.HandlerInterceptor;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-import rmb.agent.query.QueryGraphController;
 import rmb.app.auth.RequestAttributes;
 import rmb.app.auth.PermissionGate;
 import rmb.app.common.audit.AuditContext;
@@ -83,18 +82,15 @@ public class AuthInterceptor implements HandlerInterceptor {
 
         // 3. 令牌能力：第一档只有 read
         // GraphQL 端点由 Boot 自动装配注册为函数式路由，方法注解不在 handler 上；
-        // spike 期按路由属性显式声明 scope 与根查询权限，字段级 RBAC 在 DataFetcher 内判定（P2 泛化）。
+        // 通道级只要求基础 read，management.read 与概念/关系 RBAC 由
+        // QueryGraphController 的方法注解和 QueryAccess 逐查询判定（P2）。
         if (handler instanceof HandlerFunction<?>
                 && request.getAttribute(
                         org.springframework.web.servlet.HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE)
                         instanceof String pattern && pattern.contains("/graphql")) {
-            if (!token.scopes().contains(AgentScopes.MANAGEMENT_READ)) {
+            if (!token.scopes().contains(AgentScopes.READ)) {
                 HttpJson.writeError(response, 403, "AGENT_SCOPE_REQUIRED",
-                        "助手令牌缺少所需能力：" + AgentScopes.MANAGEMENT_READ);
-                return false;
-            }
-            if (!permissionGate.allows(account.getAccountId(), graphQueryMethod())) {
-                HttpJson.writeError(response, 403, "FORBIDDEN", "无此操作权限");
+                        "助手令牌缺少所需能力：" + AgentScopes.READ);
                 return false;
             }
             return true;
@@ -114,14 +110,6 @@ public class AuthInterceptor implements HandlerInterceptor {
             return false;
         }
         return true;
-    }
-
-    private java.lang.reflect.Method graphQueryMethod() {
-        try {
-            return QueryGraphController.class.getMethod("employees", String.class);
-        } catch (NoSuchMethodException e) {
-            throw new IllegalStateException("GraphQL 根查询方法缺失", e);
-        }
     }
 
     private String bearerToken(HttpServletRequest request) {
