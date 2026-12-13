@@ -89,7 +89,7 @@ EDL DAO / Criteria / 既有查询服务（EmployeeQuery、RoleQuery、DutyQuery�
 - 退出：`npm test`、`npm run test:session`、`npm pack` 与隔离安装通过；文字会话能答 Q01。
 
 - 落地记录：`rmb_query` Capability 提供 `rmb_describe`（概念目录与口径）与 `rmb_query`（只读 GraphQL，errors 按失败处理）；`api.mjs` 增 graphql 客户端并同步 vendor 快照；skill 增 §2.2a 组合式查询段。插件 23 项测试、会话集成 2 项、旧工作台 113 项、npm pack 均通过。
-- 未验证：隔离 DSH 安装与真实模型对话（P4 联调）；文字会话答 Q01 须以真实联调为证。
+- 隔离 DSH 安装与真实模型对话已在 P4 完成，见下方验收记录。
 
 ### P4 验收
 
@@ -111,6 +111,51 @@ EDL DAO / Criteria / 既有查询服务（EmployeeQuery、RoleQuery、DutyQuery�
 泛化判据：hold-out 问题集（登记概念上的新组合）零代码改动可答。
 
 真实联调走 `scripts/rmb-agent-dev.sh up / ask / smoke`，核对助手通道审计；区分业务桩与真实联调结果，出验收记录。
+
+**验收记录（2026-12-13，真实联调）**
+
+环境：`scripts/rmb-dev.sh start` 起页面通道 8081 与助手通道 8082，PostgreSQL `rmb_edl` 库；隔离 DSH 实例（`dsh-agenticui-workspace` 宿主 + `dsh-rmb-edl` 新包，端口 7818，E1001 员工身份，DeepSeek-V41-Flash 模型）。管理查询用 admin 令牌（read + management.read）经 HTTP 验证；员工查询用 E1001 令牌（read + management.read，无管理 RBAC）。
+
+正向八问（HTTP 层，admin 令牌，全部通过）：
+
+| 编号 | 结果 |
+|---|---|
+| Q01 | 张三（E1001）返回 expense-claimant（active）与 p4-legacy（disabled）两角色，停用标注状态 |
+| Q02 | 出纳成员返回李四（E1002） |
+| Q03 | 无角色在职员工返回空列表 |
+| Q04 | p4-legacy 停用角色成员含张三 |
+| Q05 | 出纳返回 3 条授权（fundexecution 三动作） |
+| Q06 | expense-approver 含 approveFiling 授权 |
+| Q07 | 李四双职责（财务审批、出纳） |
+| Q08 | roleMemberCounts 按员工去重、只计在职（onjobEmployeeCount）、停用角色单列并标注 roleStatus |
+
+真实模型对话（隔离 DSH 工作台会话，E1001 员工身份）：
+
+- Q01 经 `rmb_describe` → `rmb_query` 回答。模型先尝试管理查询（employees/roles/duties），收到 FORBIDDEN 后如实转达缺权，回退 `{ myRoles { code name status } }` 读回本人两角色（含停用标注），并说明「若张三即当前账号则此为全部已分配角色，否则需管理权限按工号查」。未把错误说成空结果，未换身份绕过。
+- 普通 DSH 会话（非工作台）不注册 rmb_* 工具，模型走 shell 直连只读层也能答 Q01，但路径不受控；验收以工作台会话为准。
+
+负向（HTTP 层 + 集成测试）：
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| 同名员工先澄清 | employees(name:"张三") 返回 E1001 与 E1003 两候选；skill §2.2a 要求列候选工号请员工选定 | 临时建档 E1003 同名张三验证后已离职清理 |
+| 账号标识不等于工号 | admin 账号无员工绑定，myRoles 返回账号自身管理角色（duty-admin 等），不冒充员工 | admin 令牌实测 |
+| 未绑定账号 | 临时解绑 E1003 账号后 accountBound=false、assignedRoles=[]，查询照常披露；验证后恢复绑定 | HTTP 实测 |
+| E1001 越权 | employees/roles/duties/roleMemberCounts 及 myRoles.grants/members 全部 FORBIDDEN（HTTP 200 + errors.code） | 审计 rest-audit-agent.jsonl |
+| 会话中途撤权 | 令牌撤销后即时 401 | AgentGraphQueryTest.tokenGateAndRevocationTakeEffectImmediately |
+| 停用账号 | 账号停用后即时 401 | 同上测试 |
+| 待首改 | PASSWORD_CHANGE_REQUIRED 403 | 审计 |
+| 本人查询不得枚举他人 | E1001 无管理 RBAC 时 employees 拒绝；myRoles 仅返回令牌绑定账号角色 | 审计 + selfRolesWithReadOnlyTokenAndNoManagementScope |
+| 深度超限 | 三层查询返回 QUERY_TOO_DEEP | 审计 + queryDeeperThanTwoLevelsRejectedBeforeFetching |
+
+泛化判据：hold-out 新组合（角色→成员→授权项嵌套、职责列表反查）零代码改动可答。
+
+已知限制与残留：
+
+- 隔离 DSH 宿主演示身份硬编码 E1001，插件拒绝 admin 绑定（README 已注明）；管理员侧真实模型对话未验证，管理查询以 admin 令牌 HTTP 层为证。共享部署须由可信宿主提供真实操作者身份。
+- dev 库手工修复两处：dutyassignment 两条遗留 NULL assignment 行置 0（DevSeed NPE）；admin 密码重置为 AdminDev2026x（原密码丢失）。
+- 测试残留：p4-legacy 停用角色（成员 E1001）留在 dev 库供后续演示；E1003 同名张三已离职、账号已终止，作为同名澄清的持久样例。
+- 预检脚本 `check-dsh.mjs` 扩展支持 rmb_describe / rmb_query（最小只读文档验证令牌与端点连通）。
 
 ### P5 后续扩展（另行立项，不进本轮）
 
