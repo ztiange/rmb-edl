@@ -30,3 +30,6 @@ domain/tools/
 /logs/
 edl-model.json
 .qoder/
+
+# 发布构建产物（fat jar 副本与镜像上下文，不入库）
+deploy/.build/

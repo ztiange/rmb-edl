@@ -1,0 +1,91 @@
+# rmb-edl 生产拓扑（application-architecture §7.2）：mysql8 + 页面通道 + 助手通道，同一库。
+# 启动顺序由 healthcheck 与 depends_on 保证：mysql 就绪 → web 完成首启引导与升级链 → agent。
+# 双进程同时首启会撞升级链的唯一约束（resource.code 等），故 agent 必须等 web 健康后再起。
+#
+# 用法：
+#   scripts/rmb-release.sh build        构建 jar 与镜像
+#   docker compose -f deploy/docker-compose.yml up -d
+# 首次部署须提供 RMB_ADMIN_INITIAL_PASSWORD（强密码），admin 首登后立即修改并从环境移除。
+
+services:
+  mysql:
+    image: mysql:8.0
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?set MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-rmb}
+      MYSQL_USER: ${MYSQL_USER:-rmb}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?set MYSQL_PASSWORD}
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 表结构唯一来源：生产 db.ddl=validate，DDL 由本脚本初始化。
+      - ./ddl/01-schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-u", "root", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    restart: unless-stopped
+
+  rmb-web:
+    image: rmb-web:${RMB_IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        JAR_FILE: deploy/.build/rmb-web.jar
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-rmb}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      DB_USER: ${MYSQL_USER:-rmb}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+      RMB_ADMIN_INITIAL_PASSWORD: ${RMB_ADMIN_INITIAL_PASSWORD:-}
+      COMPANY_NAME: ${COMPANY_NAME:-}
+      COMPANY_TAXPAYER_NO: ${COMPANY_TAXPAYER_NO:-}
+    command: ["--server.port=8081", "--app.audit.file=/app/logs/rest-audit-web.jsonl"]
+    ports:
+      - "${RMB_WEB_PORT:-8081}:8081"
+    volumes:
+      - web-logs:/app/logs
+    healthcheck:
+      # JRE 镜像无 curl/wget，用 bash 的 /dev/tcp 探端口；Tomcat 起监听即视为就绪。
+      test: ["CMD-SHELL", "bash -c 'echo > /dev/tcp/127.0.0.1/8081' || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+    restart: unless-stopped
+
+  rmb-agent:
+    image: rmb-agent:${RMB_IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+      args:
+        JAR_FILE: deploy/.build/rmb-agent.jar
+    depends_on:
+      mysql:
+        condition: service_healthy
+      # 等 web 完成首启引导与升级链，避免双进程并发播种撞唯一约束。
+      rmb-web:
+        condition: service_healthy
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      DB_URL: jdbc:mysql://mysql:3306/${MYSQL_DATABASE:-rmb}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      DB_USER: ${MYSQL_USER:-rmb}
+      DB_PASSWORD: ${MYSQL_PASSWORD}
+    command: ["--server.port=8082", "--app.audit.file=/app/logs/rest-audit-agent.jsonl"]
+    ports:
+      - "${RMB_AGENT_PORT:-8082}:8082"
+    volumes:
+      - agent-logs:/app/logs
+    restart: unless-stopped
+
+volumes:
+  mysql-data:
+  web-logs:
+  agent-logs:

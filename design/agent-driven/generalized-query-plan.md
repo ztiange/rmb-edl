@@ -157,6 +157,26 @@ EDL DAO / Criteria / 既有查询服务（EmployeeQuery、RoleQuery、DutyQuery�
 - 测试残留：p4-legacy 停用角色（成员 E1001）留在 dev 库供后续演示；E1003 同名张三已离职、账号已终止，作为同名澄清的持久样例。
 - 预检脚本 `check-dsh.mjs` 扩展支持 rmb_describe / rmb_query（最小只读文档验证令牌与端点连通）。
 
+**发布与可视化联调（2026-12-13，生产配置 MySQL 8）**
+
+发布工程落地 `deploy/`（Dockerfile、docker-compose.yml、ddl/01-schema.sql、README）与 `scripts/rmb-release.sh`。
+本机 MySQL 8.0.46 完整验证：干净库导入 DDL → prod + validate 起双通道 → admin 首登改密 → 签发令牌 →
+建档员工自动开通账号 → 角色分配/停用/职责指定 → GraphQL 八问全过 → 负向（越权/深度/撤权即时 401）全过。
+compose 栈按 healthcheck 顺序起（mysql → web 完成首启引导与升级链 → agent），整栈复核通过。
+
+可视化（agentic UI 工作台会话，E1001 员工身份，指向生产栈）：
+
+| 问题类型 | 工具 | 呈现 |
+|---|---|---|
+| 泛化查询「张三有哪些角色」 | rmb_describe / rmb_query | 纯文字回答，工作台区无 View |
+| 单概念「打开我的备用金申请列表」 | rmb_applications（带 surface） | 工作台区渲染列表 View（空态 + 分页），事件流收到导航 rmb.application.list |
+
+可视化限制（本轮设计如此，非缺陷）：
+
+- 泛化查询工具不注册 surface/View，结果只以文字返回；通用查询结果 View 归 P5。
+- 单概念管理 View（员工/角色/职责列表与详情）需 management.read + 对应 RBAC；员工身份只有 read 时这些 View 打不开，本人备用金 View 可用。
+- 宿主演示身份硬编码 E1001，管理员侧 View 与对话未在本机验证（同上已知限制）。
+
 ### P5 后续扩展（另行立项，不进本轮）
 
 - 业务概念扩面（备用金、报销单、票据、资金安排）并注入本人行范围；派生字段接现有服务。
