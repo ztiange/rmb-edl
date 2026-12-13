@@ -81,6 +81,15 @@ public class QueryGraphController {
         return facts.assignedRolesOfAccount(access.currentAccount());
     }
 
+    /** 角色成员统计（QV-R8）：按员工去重、只计在职；停用角色单列并标注状态。 */
+    @QueryMapping
+    @RequiresAgentScope(AgentScopes.MANAGEMENT_READ)
+    @Transactional(readOnly = true)
+    public List<FactQueryService.RoleMemberCount> roleMemberCounts() {
+        access.requireEmployeeRoleRelation();
+        return facts.roleMemberCounts();
+    }
+
     @BatchMapping(typeName = "Employee", field = "assignedRoles")
     @Transactional(readOnly = true)
     public Map<EmployeeNode, List<RoleNode>> assignedRoles(List<EmployeeNode> employees) {

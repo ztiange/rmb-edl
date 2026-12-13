@@ -52,6 +52,9 @@ public class FactQueryService {
             String assignedAt) {
     }
 
+    public record RoleMemberCount(String roleCode, String roleName, String roleStatus, int onjobEmployeeCount) {
+    }
+
     @Autowired
     private EmployeeQuery employeeQuery;
 
@@ -210,6 +213,33 @@ public class FactQueryService {
     }
 
     /** 本人授权角色：目标账号由调用方从令牌绑定取得，本方法只按账号读分配全集。 */
+    /** 角色成员统计（QV-R8）：按员工去重、只计在职；停用角色单列并标注状态。 */
+    @Transactional(readOnly = true)
+    public List<RoleMemberCount> roleMemberCounts() {
+        Map<Role, java.util.Set<String>> onjobByRole = new LinkedHashMap<>();
+        List<Role> ordered = new ArrayList<>();
+        for (Role role : objectFactory.createQueryCriteria(rmb.domain.accessctl.RoleCriteria.class).list()) {
+            ordered.add(role);
+            onjobByRole.put(role, new java.util.HashSet<>());
+        }
+        ordered.sort(Comparator.comparing(Role::getCode));
+        IParameterizedQuery<RoleAssignment> query = objectFactory.createGenericQuery(RoleAssignment.class,
+                "select ra from rmb.domain.accessctl.RoleAssignment as ra");
+        for (RoleAssignment assignment : query.list()) {
+            Employee employee = employeeAccounts.employeeOf(assignment.getAccount());
+            if (employee != null && Boolean.TRUE.equals(employee.isOnjob())
+                    && onjobByRole.containsKey(assignment.getRole())) {
+                onjobByRole.get(assignment.getRole()).add(employee.getEmployeeId());
+            }
+        }
+        List<RoleMemberCount> counts = new ArrayList<>();
+        for (Role role : ordered) {
+            counts.add(new RoleMemberCount(role.getCode(), role.getName(), RoleQuery.statusOf(role),
+                    onjobByRole.get(role).size()));
+        }
+        return List.copyOf(counts);
+    }
+
     @Transactional(readOnly = true)
     public List<RoleNode> assignedRolesOfAccount(Account account) {
         if (account == null) {

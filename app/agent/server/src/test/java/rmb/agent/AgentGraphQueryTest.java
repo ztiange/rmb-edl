@@ -223,6 +223,44 @@ class AgentGraphQueryTest {
                 .andExpect(jsonPath("$.errors[0].message").isNotEmpty());
     }
 
+    @Test
+    void q08RoleMemberCountsDeduplicateOnjobAndListDisabledSeparately() throws Exception {
+        Account admin = managementAdmin("gq-count-admin");
+        newEmployee("00108", "吴一");
+        newEmployee("00109", "吴二");
+        newEmployee("00110", "吴三");
+        employeeDAO.resign("00110");
+        Role cashier = roleDAO.findByCode("cashier");
+        Role disabled = roleDAO.create("gq-count-legacy", "停用统计角色");
+        disabled.disable();
+        accountDAO.findByAccountId("00108").assignRole(cashier);
+        accountDAO.findByAccountId("00109").assignRole(cashier);
+        accountDAO.findByAccountId("00110").assignRole(cashier);
+        accountDAO.findByAccountId("00108").assignRole(disabled);
+
+        graphql(managementToken(admin.getAccountId()),
+                "{ roleMemberCounts { roleCode roleStatus onjobEmployeeCount } }")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.errors").doesNotExist())
+                .andExpect(jsonPath("$.data.roleMemberCounts[?(@.roleCode=='cashier')].onjobEmployeeCount")
+                        .value(2))
+                .andExpect(jsonPath("$.data.roleMemberCounts[?(@.roleCode=='gq-count-legacy')].roleStatus")
+                        .value("disabled"))
+                .andExpect(jsonPath("$.data.roleMemberCounts[?(@.roleCode=='gq-count-legacy')].onjobEmployeeCount")
+                        .value(1));
+    }
+
+    @Test
+    void queryDeeperThanTwoLevelsRejectedBeforeFetching() throws Exception {
+        Account admin = managementAdmin("gq-depth-admin");
+        newEmployee("00111", "郑一");
+        graphql(managementToken(admin.getAccountId()),
+                "{ employees { items { assignedRoles { members { employeeId } } } } }")
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").doesNotExist())
+                .andExpect(jsonPath("$.errors[0].extensions.code").value("QUERY_TOO_DEEP"));
+    }
+
     private org.springframework.test.web.servlet.ResultActions graphql(String token, String query) throws Exception {
         String escaped = query.replace("\\", "\\\\").replace("\"", "\\\"");
         String body = "{\"query\":\"" + escaped + "\"}";

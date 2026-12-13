@@ -6,6 +6,7 @@ type Query {
   roles(info: String, page: Int = 0, size: Int = 20): RolePage!
   duties: [Duty!]!
   myRoles: [Role!]!
+  roleMemberCounts: [RoleMemberCount!]!
 }
 
 type EmployeePage {
@@ -55,4 +56,11 @@ type Duty {
   assigneeEmployeeId: String
   assigneeName: String
   assignedAt: String
+}
+
+type RoleMemberCount {
+  roleCode: ID!
+  roleName: String!
+  roleStatus: String!
+  onjobEmployeeCount: Int!
 }

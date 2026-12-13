@@ -13,12 +13,15 @@ const OVERVIEW = `可查询概念（管理查询需 management.read 令牌与对
 - roles(info, page, size) → RolePage{asOf,page,size,total,items}
 - duties → [Duty]
 - myRoles → [Role]（本人已分配角色，基础 read 令牌即可）
+- roleMemberCounts → [RoleMemberCount{roleCode,roleName,roleStatus,onjobEmployeeCount}]
+  （每个角色的在职成员数：按员工去重、只计在职；停用角色单列并标注状态）
 
 口径提醒：
 - 「有哪些角色」返回全部已分配角色并标注启用/停用；这不是「当前有效权限」。
 - 「谁承担某职责」看 Duty 指定结果，不从角色成员推断；「能否办理」不由本查询回答。
 - 姓名可能重名：命中多人时请用户选定工号，再用 employeeId 精确查询。
-- 查询失败会报错，不会返回空结果冒充「没有」。`
+- 查询失败会报错，不会返回空结果冒充「没有」。
+- 查询层级最多两层（根查询 → 关系 → 叶子字段），更深会被拒绝，请拆成多次查询。`
 
 const CONCEPTS: Record<string, string> = {
   employee: `Employee 员工

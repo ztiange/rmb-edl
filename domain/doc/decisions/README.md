@@ -108,6 +108,7 @@
 | [REV-QUERY-01：助手查询的授权组合与本人角色可见性](2026-12-13-agent-query-authorization.md) | 跨员工查询 = management.read ∩ 对应 RBAC（多概念取交集）；员工凭 read 可查本人角色分配 |
 | [REV-QUERY-02：「有哪些角色」默认披露全部已分配角色并标注状态](2026-12-13-role-assignment-disclosure.md) | 角色分配含停用并标注状态；有效角色、有效权限、流程职责、能否办理分别回答 |
 | [TECH-20261213-01：助手泛化查询读侧采用 GraphQL（有条件）](2026-12-13-graphql-read-protocol.md) | 只读 GraphQL 查询层，spike 验证后生效，失败回退受控 JSON 协议；部分取代 plan.md D2 / plan-v2 D7，其余决策继续适用 |
+| [REV-QUERY-03：泛化查询 P0 评审确认](2026-12-13-query-review-confirmation.md) | 矩阵与 UC-12-04 定稿；Q08 按员工去重、只计在职、停用角色单列；深度 ≤ 2；本人查询仅角色清单 |
 
 原表存在已演进的口径。例如 [UC1-N1](2026-11-14-import.md#uc1-n1) 更新了 [UC2-N1](2026-11-14-import.md#uc2-n1) 的直报入口；UC2-T2、UC2-T12 明确取代了没有独立编号的早期口径。后续发现或确认的替代关系通过新增记录表达。
 
