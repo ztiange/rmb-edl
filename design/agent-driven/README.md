@@ -69,7 +69,7 @@
 - **任务转交**：`rmb_ui_*` → Host 校验会话范围、任务绑定与可达条件 → 派发 `navigate` 或提案事件 → UI 回报实际视图/采用结果。打开只导航，草稿只进本地状态。
 - **业务落锤**：UI → 业务命令端点 → 服务端校验并生成摘要 → 员工确认 → 业务写入 → 事实刷新。把结果投影回原会话需要持久回执，目前尚未实现。
 
-本节的接缝已另写成可执行的框架契约与最小第二域样例：[design/agentic-ui/README.md](../agentic-ui/README.md)、[app/agent/framework/README.md](../../app/agent/framework/README.md)。本节的状态结论不变：RMB 实例代码未因此改动。
+本节的接缝已另写成可执行的框架契约与最小第二域样例：[design/agentic-ui/README.md](../agentic-ui/README.md)、[agenticui/README.md](../../agenticui/README.md)。本节的状态结论不变：RMB 实例代码未因此改动。
 
 ## 5. 当前状态
 

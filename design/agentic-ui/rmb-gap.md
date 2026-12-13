@@ -4,7 +4,7 @@
 
 依据：`app/agent/dsh/lib/workspace/` 的文件职责与 [design/agent-driven/README.md §4](../agent-driven/README.md) 的接缝表。
 **未逐行核对实现细节** —— 每项在迁移前必须回到代码复核；本清单是迁移的起点，不是迁移方案。
-契约侧的权威见 [app/agent/framework/README.md](../../app/agent/framework/README.md)。
+契约侧的权威见 [agenticui/README.md](../../agenticui/README.md)。
 
 ## 1. 可平移（已是通用件，机制可直接承接）
 
