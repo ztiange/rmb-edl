@@ -106,6 +106,7 @@
 | [agent-ui-collaboration.md](agent-ui-collaboration.md) | 按动作填写六项契约、参与方职责、双向交互协议 | 新增协作动作时的检查表 |
 | [browse-collaboration-design.md](browse-collaboration-design.md) | 只读浏览、查询入口、实体引用、B01–B10 验收矩阵 | 状态行「待实施」滞后，P1–P3 已落地 |
 | [agentic-plugin-p1.md](agentic-plugin-p1.md) | RMB 应用插件 P1，组织管理与访问控制的五个只读界面 | 含员工详情、已落地的管理读取授权、验证记录和独立框架任务边界 |
+| [generalized-query-plan.md](generalized-query-plan.md) | 泛化查询（GraphQL 读侧）实施计划，P0–P5 与验收八问 | 2026-12-13 立项；协议与两项业务口径已裁决（TECH-20261213-01、REV-QUERY-01/02），spec 矩阵与用例为草案待评审 |
 | [form-collaboration-design.md](form-collaboration-design.md) | 表单预填/采用/提交、表单实例与回执、F01–F19 矩阵 | 状态行「尚未实施」只对部分阶段成立；已落地与未落地见本文 §5 |
 | [manual-test-runbook.md](manual-test-runbook.md) | 工作台手工验证步骤与负向用例 | 步骤可复用；结果证据需另存 |
 | [rounds/](rounds/) | 各轮验证的环境、脚本与产物 | 不代表逐项通过 |

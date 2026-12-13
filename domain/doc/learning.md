@@ -47,6 +47,8 @@
 
 术语区分为“授权角色”“流程职责”“流程节点责任人”：分别表达应用功能权限集合、节点需要承担的工作、具体承担工作的员工。当前流程职责相对稳定，授权角色可在运行时配置，但职责边界以授权和人员确定的责任区分，不以是否可动态配置区分。确认记录见 [REV-ORG-01B](decisions/2026-11-15-role-duty-terminology.md)。
 
+查询披露进一步区分四类问法：「有哪些角色」指全部角色分配（含停用、标注状态）；「有效角色／有效权限」按权限判定四条件；「谁承担某职责」按职责指定结果；「能否办理某业务」还须结合任务归属与业务守卫。四类事实不得混答，确认记录见 [REV-QUERY-02](decisions/2026-12-13-role-assignment-disclosure.md)，授权组合见 [REV-QUERY-01](decisions/2026-12-13-agent-query-authorization.md)。
+
 本期各业务流程提供自己的责任人查询接口，可通过 RBAC 角色成员或额外配置确定人员。统一输入、唯一结果、异常及改派边界归[流程引擎公共衔接说明](../spec/cross-cutting/workflow-integration.md)。员工建档与离职联动已按 [REV-ORG-03](decisions/2026-11-19-restore-employee-management.md) 恢复，责任人与职责查询仍不恢复（UC-11-04），业务中的申请人、借款人和归属人身份引用继续保留；确认依据见 [REV-ORG-01D](decisions/2026-11-15-workflow-owned-assignee-query.md)。
 
 当前工作范围进一步收敛为识别流程及节点所需责任人，并根据上下文取得人员。申请人只是申请、报销场景的上下文，批量资金业务还存在没有单一申请人的情况。组织维度细节不作为这一梳理的前提，流程职责入口见[流程与责任人索引](../spec/cross-cutting/process-responsibilities.md)，依据见 [REV-ORG-01C](decisions/2026-11-15-process-responsibility-scope.md)。
