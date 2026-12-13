@@ -27,7 +27,7 @@ import { formSpecOf } from './forms.mjs'
  *   title: string,
  *   intent: string,
  *   kind: 'form' | 'view' | 'panel' | 'editor',
- *   target: 'new-application' | 'edit-application' | 'open-task' | 'applications' | 'application' | 'invoice-intake' | 'invoice-import' | 'statement-import',
+ *   target: 'new-application' | 'edit-application' | 'open-task' | 'applications' | 'application' | 'invoice-intake' | 'invoice-import' | 'statement-import' | 'organization-employees' | 'organization-employee' | 'organization-duties' | 'accessctl-roles' | 'accessctl-role',
  *   objectTypes: string[],
  *   taskTypes?: string[],
  *   params: SurfaceParam[],
@@ -42,7 +42,7 @@ const APPROVAL_TEXT = '审批意见'
 const ABANDON_TEXT = '作废原因'
 
 /** @type {Surface[]} */
-const SURFACES = [
+const LEGACY_SURFACES = [
   {
     id: 'application.new',
     title: '新建备用金申请',
@@ -247,8 +247,98 @@ const SURFACES = [
   },
 ]
 
-/** 登记过的全部界面（按登记顺序）。 */
-export const UI_SURFACES = SURFACES
+/**
+ * Agentic UI 插件专用只读界面。旧工作台没有对应 renderer，不能注册成旧工作台入口。
+ * @type {Surface[]}
+ */
+const AGENTIC_UI_SURFACES = [
+  {
+    id: 'organization.employee.list',
+    title: '员工列表',
+    intent:
+      '管理员要按工号、姓名或在职状态查找员工。重名时只展示候选工号，不自动选定第一人。' +
+      '列表只读，行不可点击。筛选、翻页或打开详情均通过会话办理，查看详情时请用户在会话中指定完整工号。',
+    kind: 'view',
+    target: 'organization-employees',
+    objectTypes: [],
+    params: [
+      { name: 'employeeId', type: 'string', description: '按完整工号精确筛选；保留前导零。' },
+      { name: 'name', type: 'string', description: '按姓名包含筛选。' },
+      { name: 'status', type: 'string', description: '在职状态：onjob 或 resigned。' },
+      { name: 'page', type: 'number', description: '页码，从 0 开始；省略为第 0 页。' },
+      { name: 'size', type: 'number', description: '每页条数，1–100；省略为 20。' },
+    ],
+    draft: null,
+    lands: '只读浏览，不落任何业务写。',
+  },
+  {
+    id: 'organization.employee.detail',
+    title: '员工详情',
+    intent:
+      '管理员已经明确员工工号，要查看该员工的档案、账号绑定状态和可选费用归属。',
+    kind: 'view',
+    target: 'organization-employee',
+    objectTypes: [],
+    params: [
+      {
+        name: 'employeeId',
+        type: 'string',
+        required: true,
+        description: '要查看的完整工号，保留前导零。',
+      },
+    ],
+    draft: null,
+    lands: '只读浏览，不落任何业务写。',
+  },
+  {
+    id: 'organization.duty.list',
+    title: '流程职责列表',
+    intent: '管理员要查看财务审批和出纳当前分别由谁承担；未指定项也保留展示。',
+    kind: 'view',
+    target: 'organization-duties',
+    objectTypes: [],
+    params: [],
+    draft: null,
+    lands: '只读浏览，不落任何业务写。',
+  },
+  {
+    id: 'accessctl.role.list',
+    title: '授权角色列表',
+    intent:
+      '管理员要按角色码或名称查找角色，停用角色也保留展示。' +
+      '列表只读，行不可点击。筛选、翻页或打开详情均通过会话办理，查看详情时请用户在会话中指定完整角色码。',
+    kind: 'view',
+    target: 'accessctl-roles',
+    objectTypes: [],
+    params: [
+      { name: 'info', type: 'string', description: '按角色码或名称包含筛选。' },
+      { name: 'page', type: 'number', description: '页码，从 0 开始；省略为第 0 页。' },
+      { name: 'size', type: 'number', description: '每页条数，1–100；省略为 20。' },
+    ],
+    draft: null,
+    lands: '只读浏览，不落任何业务写。',
+  },
+  {
+    id: 'accessctl.role.detail',
+    title: '角色详情',
+    intent:
+      '管理员已经明确角色码，要分别查看角色状态、授权项状态和成员账号，不能从配置推断账号实际权限。',
+    kind: 'view',
+    target: 'accessctl-role',
+    objectTypes: [],
+    params: [
+      { name: 'code', type: 'string', required: true, description: '要查看的完整角色码。' },
+    ],
+    draft: null,
+    lands: '只读浏览，不落任何业务写。',
+  },
+]
+
+/** 旧工作台支持的界面。 */
+export const UI_SURFACES = LEGACY_SURFACES
+
+/** 全部登记界面，包括仅供 Agentic UI 插件使用的只读界面。 */
+export const ALL_UI_SURFACES = [...LEGACY_SURFACES, ...AGENTIC_UI_SURFACES]
 
 /**
  * 按 id 取一个界面；没登记就拒绝——助手不能凭空发明界面。
@@ -257,12 +347,12 @@ export const UI_SURFACES = SURFACES
  */
 export function surfaceOf(id) {
   const key = typeof id === 'string' ? id.trim() : ''
-  const surface = SURFACES.find((item) => item.id === key)
+  const surface = ALL_UI_SURFACES.find((item) => item.id === key)
   if (surface === undefined) {
     throw new WorkspaceError(
       400,
       'unknown-surface',
-      `工作台没有登记「${key || '(空)'}」这个界面：${SURFACES.map((item) => item.title).join('、')}`,
+      `工作台没有登记「${key || '(空)'}」这个界面：${ALL_UI_SURFACES.map((item) => item.title).join('、')}`,
     )
   }
   return surface
@@ -418,7 +508,7 @@ export function describeSurface(surface) {
  * @returns {{ name: string, surface: Surface, description: string, parameters: Record<string, unknown> }[]}
  */
 export function uiToolSpecs() {
-  return SURFACES.map((surface) => ({
+  return LEGACY_SURFACES.map((surface) => ({
     name: toolNameOf(surface),
     surface,
     description: describeSurface(surface),

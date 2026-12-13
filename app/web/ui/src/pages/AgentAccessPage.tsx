@@ -31,6 +31,11 @@ import { errorText, formatDate } from '../utils/format';
 // 能力档位的中文说法：页面只解释能力，不解释实现；confirm 不签发，故不在此列。
 const SCOPE_TEXT: Record<string, { label: string; color: string; hint: string }> = {
   read: { label: '只读', color: 'blue', hint: '读取申请、待办、余额等事实' },
+  'management.read': {
+    label: '管理读取',
+    color: 'purple',
+    hint: '读取员工、流程职责和授权角色；仍须具备相应管理权限',
+  },
   propose: { label: '提议', color: 'gold', hint: '建草稿、改稿、准备提交；落锤仍要确认' },
 };
 
@@ -91,7 +96,12 @@ export default function AgentAccessPage() {
   const queryClient = useQueryClient();
   const [issueOpen, setIssueOpen] = useState(false);
   const [issued, setIssued] = useState<IssuedAgentToken | null>(null);
-  const [form] = Form.useForm<{ propose: boolean; ttlSeconds: number; agentSessionId?: string }>();
+  const [form] = Form.useForm<{
+    managementRead: boolean;
+    propose: boolean;
+    ttlSeconds: number;
+    agentSessionId?: string;
+  }>();
 
   const policyQuery = useQuery({
     queryKey: ['agent-token-policy'],
@@ -103,12 +113,25 @@ export default function AgentAccessPage() {
   const options = useMemo(() => ttlOptions(policy), [policy]);
 
   const issueMutation = useMutation({
-    mutationFn: (values: { propose: boolean; ttlSeconds: number; agentSessionId?: string }) =>
-      agentTokensApi.issue({
-        scopes: values.propose ? ['read', 'propose'] : ['read'],
+    mutationFn: (values: {
+      managementRead: boolean;
+      propose: boolean;
+      ttlSeconds: number;
+      agentSessionId?: string;
+    }) => {
+      const scopes = ['read'];
+      if (values.managementRead) {
+        scopes.push('management.read');
+      }
+      if (values.propose) {
+        scopes.push('propose');
+      }
+      return agentTokensApi.issue({
+        scopes,
         ttlSeconds: values.ttlSeconds,
         agentSessionId: values.agentSessionId?.trim() || null,
-      }),
+      });
+    },
     onSuccess: async (token) => {
       setIssued(token);
       await queryClient.invalidateQueries({ queryKey: ['agent-tokens'] });
@@ -128,7 +151,11 @@ export default function AgentAccessPage() {
   const openIssue = () => {
     setIssued(null);
     form.resetFields();
-    form.setFieldsValue({ propose: false, ttlSeconds: policy?.defaultTtlSeconds });
+    form.setFieldsValue({
+      managementRead: false,
+      propose: false,
+      ttlSeconds: policy?.defaultTtlSeconds,
+    });
     setIssueOpen(true);
   };
 
@@ -360,6 +387,11 @@ export default function AgentAccessPage() {
                 <Checkbox checked disabled>
                   只读（必选）：{SCOPE_TEXT.read.hint}
                 </Checkbox>
+                <Form.Item name="managementRead" valuePropName="checked" noStyle>
+                  <Checkbox>
+                    管理读取：{SCOPE_TEXT['management.read'].hint}
+                  </Checkbox>
+                </Form.Item>
                 <Form.Item name="propose" valuePropName="checked" noStyle>
                   <Checkbox>提议：{SCOPE_TEXT.propose.hint}</Checkbox>
                 </Form.Item>

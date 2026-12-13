@@ -56,6 +56,9 @@ public class AgentTokenService {
             throw new IllegalArgumentException("令牌有效期必须为正");
         }
         Set<String> effective = scopes == null || scopes.isEmpty() ? Set.of(AgentScopes.READ) : Set.copyOf(scopes);
+        if (effective.contains(AgentScopes.MANAGEMENT_READ) && !effective.contains(AgentScopes.READ)) {
+            throw new IllegalArgumentException("管理读取令牌必须同时包含 read");
+        }
         Instant now = Instant.now();
         String rawToken = PREFIX + randomToken(32);
 

@@ -1,7 +1,6 @@
 package rmb.app.organization;
 
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 
@@ -15,19 +14,16 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
+import rmb.app.core.organization.EmployeeQuery;
 import rmb.domain.accessctl.Account;
 import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.accessctl.integration.EmployeeAccounts;
-import rmb.domain.organization.CostCenter;
 import rmb.domain.organization.Employee;
-import rmb.domain.organization.EmployeeCriteria;
 import rmb.domain.organization.EmployeeDAO;
 import rmb.domain.organization.EmployeeService;
-import rmb.domain.organization.ICostCenterCatalog;
 
 // 员工档案管理（步骤 3.5，UC-11-01 建档与维护、UC-11-02 离职）：
 // 建档联动开通登录账号（以工号为标识、REV-ORG-04）：账号由领域事件监听器在同一事务内自动开通，
@@ -38,8 +34,6 @@ import rmb.domain.organization.ICostCenterCatalog;
 @RestController
 @RequestMapping("/api/organization/employees")
 public class EmployeeAdminController {
-
-    private static final int MAX_PAGE_SIZE = 100;
 
     public record EmployeeRequest(String employeeId, String name, String accountNo, String accountName) {
     }
@@ -70,10 +64,7 @@ public class EmployeeAdminController {
     private EmployeeAccounts employeeAccounts;
 
     @Autowired
-    private ICostCenterCatalog costCenterCatalog;
-
-    @Autowired
-    private IObjectFactory objectFactory;
+    private EmployeeQuery employeeQuery;
 
     @GetMapping
     @RequiresPermission(resource = Permissions.ORGANIZATION, action = Permissions.MANAGE_EMPLOYEE)
@@ -83,37 +74,20 @@ public class EmployeeAdminController {
             @RequestParam(required = false) String employeeId,
             @RequestParam(required = false) String name,
             @RequestParam(required = false) String status) {
-        int safePage = Math.max(page, 0);
-        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
-        EmployeeCriteria criteria = objectFactory.createQueryCriteria(EmployeeCriteria.class);
-        if (employeeId != null && !employeeId.isBlank()) {
-            criteria.setEmployeeId(employeeId.trim());
-        }
-        if (name != null && !name.isBlank()) {
-            criteria.setName("%" + name.trim() + "%");
-        }
-        // 状态来自状态机，criteria 不解析该字段；员工规模小，筛选与分页在此完成
-        List<Employee> matched = new ArrayList<>();
-        for (Employee employee : criteria.list()) {
-            if (matchesStatus(employee, status)) {
-                matched.add(employee);
-            }
-        }
-        int total = matched.size();
-        int from = Math.min(safePage * safeSize, total);
-        int to = Math.min(from + safeSize, total);
+        EmployeeQuery.Page<EmployeeQuery.EmployeeFact> result = employeeQuery.list(
+                new EmployeeQuery.Filter(employeeId, name, status), page, size);
         List<EmployeeDto> items = new ArrayList<>();
-        for (Employee employee : matched.subList(from, to)) {
+        for (EmployeeQuery.EmployeeFact employee : result.items()) {
             items.add(toDto(employee));
         }
-        return Map.of("items", items, "total", total, "page", safePage, "size", safeSize);
+        return Map.of("items", items, "total", result.total(), "page", result.page(), "size", result.size());
     }
 
     @GetMapping("/{employeeId}")
     @RequiresPermission(resource = Permissions.ORGANIZATION, action = Permissions.MANAGE_EMPLOYEE)
     @Transactional(readOnly = true)
     public EmployeeDto detail(@PathVariable String employeeId) {
-        return toDto(requireEmployee(employeeId));
+        return toDto(employeeQuery.detail(employeeId));
     }
 
     @PostMapping
@@ -191,36 +165,16 @@ public class EmployeeAdminController {
         return employee;
     }
 
-    private boolean matchesStatus(Employee employee, String status) {
-        if (status == null || status.isBlank()) {
-            return true;
-        }
-        if ("onjob".equals(status)) {
-            return Boolean.TRUE.equals(employee.isOnjob());
-        }
-        if ("resigned".equals(status)) {
-            return Boolean.TRUE.equals(employee.isResigned());
-        }
-        return true;
-    }
-
     private EmployeeDto toDto(Employee employee) {
-        // 费用归属来自外部成本中心系统（REV-ORG-05）：本系统只读回显，不落档案、不提供维护入口
-        List<CostCenterDto> costCenters = new ArrayList<>();
-        Collection<CostCenter> candidates = costCenterCatalog.costCentersOf(employee.getEmployeeId());
-        if (candidates != null) {
-            for (CostCenter costCenter : candidates) {
-                costCenters.add(new CostCenterDto(costCenter.getCode(), costCenter.getName()));
-            }
-        }
-        return new EmployeeDto(employee.getEmployeeId(), employee.getName(), employee.getAccountNo(),
-                employee.getAccountName(), costCenters, employee.isResigned() ? "resigned" : "onjob",
-                findBoundAccountId(employee));
+        return toDto(employeeQuery.detail(employee.getEmployeeId()));
     }
 
-    // 流程身份绑定由访问控制维护（UC-12-02 流程 E），此处只读回显
-    private String findBoundAccountId(Employee employee) {
-        Account bound = employeeAccounts.accountOf(employee);
-        return bound == null ? null : bound.getAccountId();
+    private EmployeeDto toDto(EmployeeQuery.EmployeeFact employee) {
+        List<CostCenterDto> costCenters = new ArrayList<>();
+        for (EmployeeQuery.CostCenterFact costCenter : employee.costCenters()) {
+            costCenters.add(new CostCenterDto(costCenter.code(), costCenter.name()));
+        }
+        return new EmployeeDto(employee.employeeId(), employee.name(), employee.accountNo(),
+                employee.accountName(), costCenters, employee.status(), employee.boundAccountId());
     }
 }

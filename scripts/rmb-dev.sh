@@ -182,6 +182,11 @@ stage_jar() {
   info "${name}：已复制构建产物到运行目录（sha256 ${sha:0:12}）"
 }
 
+jar_has_postgres_driver() {
+  local jar=$1
+  jar tf "$jar" | grep '^BOOT-INF/lib/postgresql-.*\.jar$' >/dev/null
+}
+
 start_channel() {
   local name=$1 port=$2 jar="$STAGE/$1.jar" pidfile="$RUN_DIR/$1.pid" pid
   if adopt "$name" "$port"; then
@@ -190,9 +195,13 @@ start_channel() {
   fi
   # 相对路径（logs/、data/）都按 app/ 解析，必须在这里起
   cd "$APP"
-  # 正常构建会把 PostgreSQL 驱动打进 fat jar；未重建 jar 时可用 app/tools/ 或 ~/.m2 的驱动外挂。
+  # 正常构建会把 PostgreSQL 驱动打进 fat jar，此时必须直接 -jar。
+  # 若再从外部 classpath 外挂旧驱动，它会覆盖 BOOT-INF/lib 内的正式版本。
+  # 只有旧 jar 本身缺失驱动时，才回退到 app/tools/ 或 ~/.m2 外挂。
   local driver="${RMB_PG_DRIVER_JAR:-}"
-  if [ -z "$driver" ]; then
+  if jar_has_postgres_driver "$jar"; then
+    driver=""
+  elif [ -z "$driver" ]; then
     local candidate
     for candidate in "$APP"/tools/postgresql-*.jar; do
       [ -f "$candidate" ] && { driver="$candidate"; break; }

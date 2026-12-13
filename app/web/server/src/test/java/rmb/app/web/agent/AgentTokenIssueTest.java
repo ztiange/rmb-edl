@@ -180,9 +180,34 @@ class AgentTokenIssueTest {
                 .andExpect(jsonPath("$.defaultTtlSeconds").value(86400))
                 .andExpect(jsonPath("$.minTtlSeconds").value(60))
                 .andExpect(jsonPath("$.maxTtlSeconds").value(86400))
-                .andExpect(jsonPath("$.scopes.length()").value(2))
+                .andExpect(jsonPath("$.scopes.length()").value(3))
                 .andExpect(jsonPath("$.scopes[0]").value("read"))
-                .andExpect(jsonPath("$.scopes[1]").value("propose"));
+                .andExpect(jsonPath("$.scopes[1]").value("management.read"))
+                .andExpect(jsonPath("$.scopes[2]").value("propose"));
+    }
+
+    // 管理读取是显式扩权：必须与 read 同时签发，不能由旧令牌自动获得。
+    @Test
+    void requiresReadWhenIssuingManagementReadToken() throws Exception {
+        MockHttpSession employee = session("E1001");
+
+        mockMvc.perform(post(BASE)
+                        .session(employee)
+                        .header(CSRF_HEADER, CSRF_VALUE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scopes\":[\"management.read\"]}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("AGENT_SCOPE_COMBINATION_INVALID"));
+
+        mockMvc.perform(post(BASE)
+                        .session(employee)
+                        .header(CSRF_HEADER, CSRF_VALUE)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"scopes\":[\"read\",\"management.read\"]}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.scopes.length()").value(2))
+                .andExpect(jsonPath("$.scopes").value(
+                        org.hamcrest.Matchers.containsInAnyOrder("read", "management.read")));
     }
 
     private MockHttpSession session(String accountId) {

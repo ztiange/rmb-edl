@@ -79,6 +79,14 @@ export function createAgentClient(options = {}) {
   }
 
   const idOf = (id) => encodeURIComponent(id)
+  const queryOf = (values = {}) => {
+    const query = new URLSearchParams()
+    for (const [key, value] of Object.entries(values)) {
+      if (value !== undefined && value !== null && value !== '') query.set(key, String(value))
+    }
+    const text = query.toString()
+    return text ? '?' + text : ''
+  }
 
   return {
     base,
@@ -91,6 +99,17 @@ export function createAgentClient(options = {}) {
       call('GET', `/api/agent/applications/${idOf(id)}`, { requestId }),
     options: (requestId) => call('GET', '/api/agent/applications/options', { requestId }),
     company: (requestId) => call('GET', '/api/agent/company', { requestId }),
+
+    // 读：组织与访问控制管理事实（需 read + management.read，并由后端复核 RBAC）
+    employees: (filters = {}, requestId) =>
+      call('GET', `/api/agent/organization/employees${queryOf(filters)}`, { requestId }),
+    employee: (employeeId, requestId) =>
+      call('GET', `/api/agent/organization/employees/${idOf(employeeId)}`, { requestId }),
+    duties: (requestId) => call('GET', '/api/agent/organization/duties', { requestId }),
+    roles: (filters = {}, requestId) =>
+      call('GET', `/api/agent/accessctl/roles${queryOf(filters)}`, { requestId }),
+    role: (code, requestId) =>
+      call('GET', `/api/agent/accessctl/roles/${idOf(code)}`, { requestId }),
 
     // 读：统一任务清单与按 taskId 的详情入口（任务壳与业务详情分开）
     work: (requestId) => call('GET', '/api/agent/work', { requestId }),

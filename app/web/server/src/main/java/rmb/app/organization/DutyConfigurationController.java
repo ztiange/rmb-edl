@@ -2,7 +2,6 @@ package rmb.app.organization;
 
 import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -20,6 +19,7 @@ import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
+import rmb.app.core.organization.DutyQuery;
 import rmb.domain.organization.DutyAssignment;
 import rmb.domain.organization.DutyCode;
 import rmb.domain.organization.DutyAssignmentDAO;
@@ -50,24 +50,21 @@ public class DutyConfigurationController {
     @Autowired
     private IObjectFactory objectFactory;
 
+    @Autowired
+    private DutyQuery dutyQuery;
+
     // 职责目录 + 当前指定：目录按代码声明的职责码展开，未指定的职责指派人为空（不兜底）
     @GetMapping
     @RequiresPermission(resource = Permissions.DUTY, action = Permissions.CONFIGURE_DUTY)
     @Transactional(readOnly = true)
     public Map<String, Object> list() {
-        Map<DutyCode, DutyAssignment> assignments = new HashMap<>();
-        for (DutyAssignment assignment : dutyDAO.listAssignments()) {
-            assignments.put(assignment.getCode(), assignment);
-        }
+        DutyQuery.Result result = dutyQuery.list();
         List<DutyDto> items = new ArrayList<>();
-        for (DutyCode code : DutyCode.values()) {
-            DutyAssignment assignment = assignments.get(code);
-            items.add(new DutyDto(code.name(), labelOf(code),
-                    assignment == null ? null : assignment.getAssignee().getEmployeeId(),
-                    assignment == null ? null : assignment.getAssignee().getName(),
-                    assignment == null ? null : assignment.getAssignedAt()));
+        for (DutyQuery.DutyFact duty : result.items()) {
+            items.add(new DutyDto(duty.code(), duty.label(), duty.assigneeEmployeeId(),
+                    duty.assigneeName(), duty.assignedAt()));
         }
-        return Map.of("items", items, "total", items.size());
+        return Map.of("items", items, "total", result.total());
     }
 
     // 在职员工候选：规模小时按姓名模糊筛选后取前若干名，仅用于选择指定对象
@@ -100,7 +97,7 @@ public class DutyConfigurationController {
             throw ApiRejection.badRequest("EMPLOYEE_ID_REQUIRED", "请选择负责员工");
         }
         DutyAssignment assignment = dutyDAO.assign(dutyCode, employeeId);
-        return new DutyDto(dutyCode.name(), labelOf(dutyCode),
+        return new DutyDto(dutyCode.name(), DutyQuery.labelOf(dutyCode),
                 assignment.getAssignee().getEmployeeId(), assignment.getAssignee().getName(),
                 assignment.getAssignedAt());
     }
@@ -113,12 +110,5 @@ public class DutyConfigurationController {
             }
         }
         throw ApiRejection.notFound("DUTY_CODE_NOT_FOUND", "流程职责不存在");
-    }
-
-    private String labelOf(DutyCode code) {
-        return switch (code) {
-            case financeApproval -> "财务审批";
-            case cashier -> "出纳";
-        };
     }
 }

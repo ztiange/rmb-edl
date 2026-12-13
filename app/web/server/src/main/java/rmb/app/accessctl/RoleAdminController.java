@@ -1,7 +1,6 @@
 package rmb.app.accessctl;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -16,19 +15,17 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-import edu.fudan.mylang.pf.IObjectFactory;
 import rmb.app.auth.Permissions;
 import rmb.app.auth.RequiresPermission;
 import rmb.app.common.ApiRejection;
+import rmb.app.core.accessctl.RoleQuery;
 import rmb.domain.accessctl.Account;
-import rmb.domain.accessctl.AccountCriteria;
 import rmb.domain.accessctl.AccountDAO;
 import rmb.domain.accessctl.Action;
 import rmb.domain.accessctl.ActionDAO;
 import rmb.domain.accessctl.Grant;
 import rmb.domain.accessctl.ResourceDAO;
 import rmb.domain.accessctl.Role;
-import rmb.domain.accessctl.RoleCriteria;
 import rmb.domain.accessctl.RoleDAO;
 
 // 角色与授权配置（步骤 3，UC-12-01）：建角色、停用 / 启用角色、
@@ -38,8 +35,6 @@ import rmb.domain.accessctl.RoleDAO;
 @RestController
 @RequestMapping("/api/accessctl/roles")
 public class RoleAdminController {
-
-    private static final int MAX_PAGE_SIZE = 100;
 
     public record RoleRequest(String code, String name) {
     }
@@ -74,7 +69,7 @@ public class RoleAdminController {
     private AccountDAO accountDAO;
 
     @Autowired
-    private IObjectFactory objectFactory;
+    private RoleQuery roleQuery;
 
     @GetMapping
     @RequiresPermission(resource = Permissions.ACCESSCTL, action = Permissions.CONFIGURE)
@@ -82,20 +77,12 @@ public class RoleAdminController {
     public Map<String, Object> list(@RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size,
             @RequestParam(required = false) String info) {
-        int safePage = Math.max(page, 0);
-        int safeSize = Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
-        RoleCriteria criteria = objectFactory.createQueryCriteria(RoleCriteria.class);
-        if (info != null && !info.isBlank()) {
-            criteria.setInfo("%" + info.trim() + "%");
-        }
-        criteria.addASC("code");
-        criteria.setStart(safePage * safeSize);
-        criteria.setLimit(safeSize);
+        RoleQuery.Page result = roleQuery.list(info, page, size);
         List<RoleDto> items = new ArrayList<>();
-        for (Role role : criteria.list()) {
-            items.add(new RoleDto(role.getCode(), role.getName(), statusOf(role)));
+        for (RoleQuery.RoleFact role : result.items()) {
+            items.add(new RoleDto(role.code(), role.name(), role.status()));
         }
-        return Map.of("items", items, "total", criteria.count(), "page", safePage, "size", safeSize);
+        return Map.of("items", items, "total", result.total(), "page", result.page(), "size", result.size());
     }
 
     @PostMapping
@@ -114,24 +101,20 @@ public class RoleAdminController {
             throw ApiRejection.badRequest("ROLE_CODE_TAKEN", "角色码已被占用");
         }
         Role role = roleDAO.create(code, name);
-        return Map.of("code", role.getCode(), "status", statusOf(role));
+        return Map.of("code", role.getCode(), "status", RoleQuery.statusOf(role));
     }
 
     @GetMapping("/{code}")
     @RequiresPermission(resource = Permissions.ACCESSCTL, action = Permissions.CONFIGURE)
     @Transactional(readOnly = true)
     public RoleDetailDto detail(@PathVariable String code) {
-        Role role = requireRole(code);
+        RoleQuery.RoleDetail detail = roleQuery.detail(code);
         List<GrantDto> grants = new ArrayList<>();
-        for (Grant grant : capabilities(role)) {
-            Action action = grant.getAction();
-            grants.add(new GrantDto(
-                    action.getResource().getCode(), action.getResource().getName(),
-                    action.getCode(), action.getName(),
-                    Boolean.TRUE.equals(grant.isDisabled()) ? "disabled" : "active"));
+        for (RoleQuery.GrantFact grant : detail.grants()) {
+            grants.add(new GrantDto(grant.resourceCode(), grant.resourceName(),
+                    grant.actionCode(), grant.actionName(), grant.status()));
         }
-        grants.sort(Comparator.comparing(GrantDto::resourceCode).thenComparing(GrantDto::actionCode));
-        return new RoleDetailDto(role.getCode(), role.getName(), statusOf(role), grants, memberIds(role));
+        return new RoleDetailDto(detail.code(), detail.name(), detail.status(), grants, detail.members());
     }
 
     @PostMapping("/{code}/disable")
@@ -142,7 +125,7 @@ public class RoleAdminController {
         if (!Boolean.TRUE.equals(role.isDisabled())) {
             role.disable();
         }
-        return Map.of("ok", true, "status", statusOf(role));
+        return Map.of("ok", true, "status", RoleQuery.statusOf(role));
     }
 
     @PostMapping("/{code}/enable")
@@ -153,7 +136,7 @@ public class RoleAdminController {
         if (Boolean.TRUE.equals(role.isDisabled())) {
             role.enable();
         }
-        return Map.of("ok", true, "status", statusOf(role));
+        return Map.of("ok", true, "status", RoleQuery.statusOf(role));
     }
 
     @PostMapping("/{code}/grants")
@@ -257,24 +240,4 @@ public class RoleAdminController {
         return account;
     }
 
-    // 角色成员：账号只提供「账号 → 角色」方向，反向遍历账号过滤。
-    // 账号规模有限时可接受；若成员查询成为热点，再按 §2.3 提 RoleAssignmentCriteria 的 domain 变更。
-    private List<String> memberIds(Role role) {
-        AccountCriteria criteria = objectFactory.createQueryCriteria(AccountCriteria.class);
-        criteria.addASC("accountId");
-        List<String> ids = new ArrayList<>();
-        for (Account account : criteria.list()) {
-            for (Role assigned : account.roles()) {
-                if (role.getCode().equals(assigned.getCode())) {
-                    ids.add(account.getAccountId());
-                    break;
-                }
-            }
-        }
-        return ids;
-    }
-
-    private String statusOf(Role role) {
-        return Boolean.TRUE.equals(role.isDisabled()) ? "disabled" : "active";
-    }
 }

@@ -1,0 +1,45 @@
+{
+  "name": "dsh-rmb-edl",
+  "version": "0.1.0",
+  "type": "module",
+  "files": [
+    "lib",
+    "cordis.patch.yml",
+    "docs"
+  ],
+  "exports": {
+    ".": "./lib/host.js",
+    "./application": "./lib/application.js",
+    "./renderers": "./lib/renderers.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "dsh-agenticui-workspace"
+      ]
+    }
+  },
+  "scripts": {
+    "build": "node scripts/sync.mjs --check && tsc --noEmit && agentic-ui-build",
+    "check:dsh": "node scripts/check-dsh.mjs",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test \"test/**/*.test.mjs\"",
+    "sync": "node scripts/sync.mjs",
+    "test:session": "npm run build && node --test test/session.mjs"
+  },
+  "devDependencies": {
+    "@agentic-ui/sdk": "file:vendor/agentic-ui-sdk.tgz",
+    "@types/node": "22.20.7",
+    "@types/react": "19.3.3",
+    "esbuild": "0.28.1",
+    "react": "19.2.7",
+    "typescript": "5.7.2"
+  }
+}
